@@ -19,6 +19,14 @@ The following endpoints are **100% integrated, tested, and actively functioning*
 | **7** | `/api/v1/auth/me` | `PUT` | **LIVE** | [frontend/src/features/settings/subtabs/account.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/account.ts) | **Save Profile & Email Lockout**: Updates full name, job title, and phone in MySQL DB (`admin_users` or `dashboard_users`). Strictly enforces immutability on Work Email (rejects tampering with `400 Bad Request`). |
 | **8** | `/api/v1/auth/sessions` | `GET` | **LIVE** | [frontend/src/features/settings/subtabs/account.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/account.ts) | **Live Active Sessions**: Displays real sessions from MySQL `sessions` table with device/OS/browser, IP address, and "This device" tag. |
 | **9** | `/api/v1/auth/sessions/revoke-others` | `POST` | **LIVE** | [frontend/src/features/settings/subtabs/account.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/account.ts) | **Sign Out Other Devices**: Revokes all other active sessions in the database while keeping current device active. |
+| **10** | `/api/v1/admin/roles` | `GET` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Live Dynamic Roles**: Loads real MySQL roles and attached permissions into matrix table headers and member role switchers. |
+| **11** | `/api/v1/admin/roles/permissions` | `GET` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Granular CRUD Catalog**: Fetches all 20 standardized CRUD permissions categorized across Products, Orders, Customers, Purchasing, and Team modules. |
+| **12** | `/api/v1/admin/roles` | `POST` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Custom Role Creation**: Creates new roles with one-click CRUD presets (`Full CRUD`, `CRU [No Delete]`, `CRD [No Edit]`, `Read-Only`, `Clean Slate`). |
+| **13** | `/api/v1/admin/roles/:id` | `PUT` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **CRUD Matrix Sync & Dirty Tracking**: Batch-saves interactive permission toggles to MySQL `role_permissions` with "Unsaved changes" badge and "Discard" safety. |
+| **14** | `/api/v1/admin/dashboard-users` | `GET` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Live Staff Directory**: Renders real team members from MySQL `dashboard_users` with real-time search, role counts, and status indicators. |
+| **15** | `/api/v1/admin/dashboard-users` | `POST` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Teammate Invite Modal**: Onboards real staff into MySQL with name, email, phone, job title, and assigned role. |
+| **16** | `/api/v1/admin/dashboard-users/:id` | `PUT` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Live Role Assignment**: Instantly changes a staff member's role directly from the dropdown and updates MySQL. |
+| **17** | `/api/v1/admin/dashboard-users/:id/status` | `PATCH` | **LIVE** | [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts) | **Active/Inactive Status Toggle**: Activates or deactivates staff accounts with real-time pill badge and seats metric updates. |
 
 ---
 
@@ -79,27 +87,26 @@ Here is the exact analysis of the 3 requested pages:
 
 ---
 
-### 3️⃣ Team & Roles Settings (`http://localhost:5173/settings/team`)
+### 3️⃣ Team & Roles Settings (`http://localhost:5173/settings/team`) — **[INTEGRATED & LIVE]**
 * **Source File**: [frontend/src/features/settings/subtabs/team.ts](file:///e:/dashborad%20clone/frontend/src/features/settings/subtabs/team.ts)
-* **What it currently renders**:
-  1. **Team Metrics Banner**: 4 KPI cards showing Total Members, Active today, Pending invites, and Seats left.
-  2. **Members Roster Table**:
-     - Search input ("Search people…") with live filtering.
-     - Role filter chips (`Everyone`, `Admin`, `Manager`, `Staff`, `Viewer`).
-     - Staff list showing Name, Work location, Role, Status badge (`Active`, `Away`, `Invited`), and Action menu.
-  3. **Invite Teammate Action**: Opens the invite modal to create a new team user.
-  4. **Permissions Matrix Table ("What each role can do")**: Comprehensive capability table listing allowed features per role.
-  5. **Member Detail Drawer**: Clicking any staff member opens a slide-over drawer showing their details, role switcher, and remove button.
-* **Target Backend Mapping**:
-  * **100% Direct Match with our Backend API**:
-    * Members list & search: `GET /api/v1/admin/dashboard-users`
-    * Invite / Create staff: `POST /api/v1/admin/dashboard-users`
-    * Role switcher: `PUT /api/v1/admin/dashboard-users/:id`
-    * Toggle active / inactive status: `PATCH /api/v1/admin/dashboard-users/:id/status`
-    * Role Matrix & Permissions: `GET /api/v1/admin/roles` & `GET /api/v1/admin/roles/permissions`
+* **What is integrated & functioning**:
+  1. **Granular CRUD Permissions Matrix**:
+     - 20 standardized CRUD permissions across 5 business modules (Products, Orders, Customers, Purchasing, Team).
+     - Distinct color-coded CRUD badges: `[C]` Green (Create), `[R]` Blue (Read), `[U]` Amber (Update), `[D]` Rose (Delete).
+     - Owner column permanently locked with full permissions.
+     - Dynamic role columns loaded from MySQL `roles` table.
+     - Live checkbox toggling with GSAP micro-animations, dirty tracking, "Unsaved changes" badge, "Discard", and "Save changes" committing to `PUT /api/v1/admin/roles/:id`.
+  2. **Custom Role Creation**:
+     - "Create new role" modal with CRUD presets: `Full CRUD`, `CRU (No Delete)`, `CRD (No Edit)`, `Read-Only`, and `Clean slate`.
+     - Automatically calculates starting permission IDs and saves via `POST /api/v1/admin/roles`.
+  3. **Live Staff Directory & Invitation**:
+     - Members list rendered from MySQL `dashboard_users`.
+     - Inline role switcher triggering `PUT /api/v1/admin/dashboard-users/:id`.
+     - Inline status toggle triggering `PATCH /api/v1/admin/dashboard-users/:id/status`.
+     - "Invite teammate" modal onboarding users directly into MySQL via `POST /api/v1/admin/dashboard-users`.
 
 ---
 
 ## 📌 4. Next Integration Priority
-1. **Team & Roles (`/settings/team`)**: Wire the members table to live MySQL `dashboard_users` and role permissions from `roles` table.
-2. **Account Profile (`/settings/account`)**: Bind current logged-in Superadmin/Staff details and live password update endpoint.
+1. **Company Settings (`/settings/company`)**: Connect business information and inventory thresholds to backend MySQL storage.
+2. **Audit Logs & Telemetry (`/api/v1/admin/audit-logs`)**: Wire audit trails and login security attempts into a dedicated security inspection view.

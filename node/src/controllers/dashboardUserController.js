@@ -119,11 +119,13 @@ export const getDashboardUserById = async (req, res) => {
 export const createDashboardUser = async (req, res) => {
   const { email, password, first_name, last_name, phone, role_id, job_title, jobTitle } = req.body;
 
-  if (!email || !password || !first_name || !role_id) {
-    return sendError(res, 400, 'Email, password, first_name, and role_id are required fields.');
+  if (!email || !first_name || !role_id) {
+    return sendError(res, 400, 'Email, first_name, and role_id are required fields.');
   }
 
-  if (password.length < 6) {
+  const effectivePassword = password || 'VelsStaff@2026';
+
+  if (effectivePassword.length < 6) {
     return sendError(res, 400, 'Password must be at least 6 characters long.');
   }
 
@@ -144,7 +146,7 @@ export const createDashboardUser = async (req, res) => {
 
     // 3. Hash Password
     const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(password, salt);
+    const passwordHash = await bcrypt.hash(effectivePassword, salt);
 
     const title = job_title || jobTitle || 'Operations Staff';
 

@@ -8,9 +8,10 @@ export const createDashboardUserSchema = z
       .email('Please provide a valid email address')
       .max(191, 'Email cannot exceed 191 characters'),
     password: z
-      .string({ required_error: 'Password is required' })
+      .string()
       .min(6, 'Password must be at least 6 characters long')
-      .max(128, 'Password cannot exceed 128 characters'),
+      .max(128, 'Password cannot exceed 128 characters')
+      .optional(),
     first_name: z
       .string({ required_error: 'first_name is required' })
       .trim()
@@ -25,6 +26,16 @@ export const createDashboardUserSchema = z
       .string()
       .trim()
       .max(20, 'Phone cannot exceed 20 characters')
+      .optional(),
+    job_title: z
+      .string()
+      .trim()
+      .max(100, 'Job title cannot exceed 100 characters')
+      .optional(),
+    jobTitle: z
+      .string()
+      .trim()
+      .max(100, 'Job title cannot exceed 100 characters')
       .optional(),
     role_id: z
       .number({
@@ -41,6 +52,8 @@ export const updateDashboardUserSchema = z
     first_name: z.string().trim().min(1).max(100).optional(),
     last_name: z.string().trim().max(100).optional(),
     phone: z.string().trim().max(20).optional(),
+    job_title: z.string().trim().max(100).optional(),
+    jobTitle: z.string().trim().max(100).optional(),
     role_id: z
       .number({ invalid_type_error: 'role_id must be a numeric integer' })
       .int()
