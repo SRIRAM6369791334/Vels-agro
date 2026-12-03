@@ -16,7 +16,7 @@ Requirement IDs refer to document 03.
 |---|---|
 | Runtime | Express 5, ES modules, Zod validation, Helmet, CORS, rate limiting on `/api/v1/` |
 | Stack A (admin) | `mysql2` raw SQL and SQL migrations: `admin_users`, `dashboard_users`, `roles`, `permissions`, `role_permissions`, `sessions`, `audit_logs`, `login_attempts` |
-| Stack B (portal, uncommitted) | Prisma: `users` (super_admin, dealer, mechanic), `user_sessions`, `password_reset_requests`, `dealerships`, `settlement_accounts`, `sales_targets`; access and refresh tokens |
+| Stack B (portal) | Prisma: `users` (super_admin, dealer, mechanic), `user_sessions`, `password_reset_requests`, `dealerships`, `settlement_accounts`, `sales_targets`; access and refresh tokens |
 | Admin web | Auth and settings call the API. `PROJECT.md` describes mock seed data and browser storage |
 | Dealer web | React pages (Dashboard, Orders, Customers, Referrals, Reports, Settings, Login). A text search of `src/` found no API calls |
 | Commerce tables | No product, cart, order or payment tables found in either migration set |
@@ -239,7 +239,7 @@ Proposed: S3-compatible object storage; the database holds only file references.
 OQ-02, OQ-03 (document 03); hosting platform and file storage vendor.
 
 ## 11. Identified risks
-RSK-01 to RSK-05 (document 03), RSK-06 (section 2.1), and RSK-07: Stack B and several related files are not yet committed to version control.
+RSK-01 to RSK-05 (document 03), RSK-06 (section 2.1). RSK-07 (uncommitted portal work) is closed: the files are now in commit 45b690f.
 
 ## 12. Future enhancements
 Cache layer and dedicated search if the catalogue or traffic grows; separate worker process; iOS and web customer clients on the same Customer API.
