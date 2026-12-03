@@ -1,6 +1,6 @@
 # 12. Entity Relationship Diagrams
 
-Status: **Phase 4 draft for confirmation. Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.

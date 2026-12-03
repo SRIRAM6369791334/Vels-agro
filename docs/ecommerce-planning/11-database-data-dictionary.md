@@ -1,6 +1,6 @@
 # 11. Database Data Dictionary
 
-Status: **Phase 4 draft for confirmation. Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -9,7 +9,7 @@ No SQL or migration files are part of this phase.
 - MySQL, InnoDB, utf8mb4; times in UTC as DATETIME(3); money DECIMAL(12,2) in INR
 - New tables use BIGINT UNSIGNED ids; columns referencing existing `users` and `dealerships` use INT
 - Status values are VARCHAR with a check constraint, so new values need no column type change
-- CHECK constraints are enforced from MySQL 8.0.16; the server version must be confirmed (OQ-13). Services validate the same rules
+- Target server: MySQL 8.0 or above; CHECK constraints need 8.0.16 or later. Services validate the same rules
 - Key column: PK primary key, FK foreign key with delete rule, UQ unique. Example values are illustrations only
 
 ## Customer and identity
@@ -137,6 +137,10 @@ No SQL or migration files are part of this phase.
 | referral_code | VARCHAR(20) | Yes | NULL | UQ | Generated on approval; never reused | MEC0102 |
 | status | VARCHAR(20) | No | PENDING |  | PENDING, ACTIVE, REJECTED, DEACTIVATED | ACTIVE |
 | source | VARCHAR(10) | No | none |  | ADMIN or SELF | SELF |
+| address | VARCHAR(255) | No | none |  | From registration | 12, Bazaar Street |
+| area | VARCHAR(150) | No | none |  | From registration | Melur |
+| pincode | CHAR(6) | No | none |  | 6 digits | 625106 |
+| gstin | VARCHAR(15) | Yes | NULL |  | Required for dealers, optional for mechanics (proposed); format checked | (GSTIN) |
 | rejection_reason | VARCHAR(255) | Yes | NULL |  | Required when REJECTED | NULL |
 | approved_at | DATETIME(3) | Yes | NULL |  | Set on approval | 2026-12-03 06:30:00.000 |
 | approved_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
@@ -168,18 +172,19 @@ No SQL or migration files are part of this phase.
 - Referenced by: dealer_invoices, dealer_stock, fulfilments, return_requests, stock_movements, users
 
 ### users
-**Class:** Existing: reuse  
-**Purpose:** Dealer and mechanic logins (portal). No structural change proposed
+**Class:** Existing: modify  
+**Purpose:** Dealer and mechanic logins (portal). Only the added column and relevant existing columns are listed
 
 | Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
 |---|---|---|---|---|---|---|
 | id | INT | No | existing | PK | Existing column | 7 |
 | role | ENUM | No | existing |  | dealer or mechanic for partners | mechanic |
 | dealership_id | INT | Yes | existing | FK dealerships.id (on delete SET NULL) | Existing relation | 4 |
+| must_change_password | BOOLEAN | No | 0 |  | Set for admin-created accounts with a temporary password | 1 |
 
 - References: dealership_id -> dealerships.id
 - Referenced by: partner_profiles, settlement_accounts
-- Business rules: email and password_hash are mandatory today; see OQ-12
+- Business rules: email and password are required; phone is required for partners and unique; Phone and email are not OTP verified
 
 ### settlement_accounts
 **Class:** Existing: modify  

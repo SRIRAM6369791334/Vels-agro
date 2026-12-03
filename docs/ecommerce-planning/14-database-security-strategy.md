@@ -1,6 +1,6 @@
 # 14. Database Security Strategy
 
-Status: **Phase 4 draft for confirmation. Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
 Date: 2026-12-03
 
 ## 1. Confirmed requirements
@@ -38,13 +38,15 @@ Card data is never received or stored.
 - Production data is not copied to development without anonymisation
 
 ### 2.5 Account deletion
-Name, mobile, email, addresses, devices and sessions are removed or anonymised. Orders, invoices and payment records are retained for legal reasons for the period confirmed under OQ-14.
+Name, mobile, email, addresses, devices and sessions are removed or anonymised. Orders, invoices and payment records, including the name and address on them, are retained without time limit (OQ-14). The privacy policy must state this.
 
 ## 3. Pending requirements
-OQ-13 database server; OQ-14 retention periods; hosting platform; who holds the encryption keys.
+Hosting platform; who holds the encryption keys.
 
 ## 4. Identified risks
 - Losing the encryption key makes stored payout details unreadable
+- Keeping personal data on financial records without a time limit should be checked against privacy law
+- Partner phone and email are not OTP verified
 - The current health endpoint returns the database name and error text; it should be reduced before production
 - Admin and partner authentication share a signing secret in the current code (`portalEnv.accessSecret` uses the same value as the admin secret); separate secrets per identity type are proposed
 

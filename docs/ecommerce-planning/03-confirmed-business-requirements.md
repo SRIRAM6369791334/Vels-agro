@@ -1,7 +1,7 @@
 # 03. Confirmed Business Requirements
 
 Status: **Draft for review. Not finalized.**
-Basis: Phase 1 and Phase 2 answers, approval of P2-42 (requirements and PR-01 to PR-20), Phase 3 approval (P3-01) and answers OQ-05 to OQ-11. Independent review is pending.
+Basis: Phase 1 and Phase 2 answers, approval of P2-42 (requirements and PR-01 to PR-20), Phase 3 approval (P3-01), answers OQ-05 to OQ-15 and Phase 4 approval (P4-01) and Phase 5 approval (P5-01). Independent review is pending.
 Date: 2026-12-03
 
 ## 1. Confirmed requirements
@@ -127,6 +127,25 @@ Date: 2026-12-03
 | BR-SHP-04 | For a prepaid RTO the admin decides: re-ship, full refund, or refund less shipping |
 | BR-PAY-05 | The admin marks COD remittance manually, order by order |
 
+### 1.12 Answers after Phase 4
+| ID | Requirement |
+|---|---|
+| BR-REF-07 | Dealer/mechanic self-registration collects name, phone, email, area, pincode, address and GSTIN, with a password; no OTP verification; admin approval required |
+| BR-REF-08 | For admin-onboarded dealers and mechanics the admin issues a temporary password |
+| NFR-OPS-02 | Database: MySQL 8.0 or above |
+| NFR-DATA-01 | Order, invoice and payment records are never deleted |
+| BR-ADM-02 | Only Super Admin is a fixed role; the admin creates other roles and assigns permissions |
+| BR-ADM-03 | Only Super Admin can approve refunds |
+
+### 1.13 Confirmed at Phase 5 approval (P5-01)
+| ID | Requirement |
+|---|---|
+| BR-API-01 | Admin and staff sign-in moves under `/api/v1/admin/auth` and partner sign-in under `/api/v1/partner/auth`; both web applications change at the same time |
+| BR-API-02 | Token lifetimes: customer access 15 minutes with 30 day refresh; partner access 30 minutes with refresh; admin and staff 8 hours |
+| BR-API-03 | Every refund, including customer cancellation and late payment, is sent only after Super Admin approval |
+| BR-API-04 | A dealer sees the full customer delivery address only after accepting the assignment |
+| BR-API-05 | A dealer fulfilment payout can be marked paid only after the dealer invoice is verified |
+
 ## 2. Proposed technical decisions (not yet confirmed)
 | ID | Proposal |
 |---|---|
@@ -139,6 +158,9 @@ Date: 2026-12-03
 | PD-07 | A returned item cancels its dealer amount, or adjusts the next month if already paid |
 | PD-08 | COD RTO has no refund; stock returns after inspection; commission and dealer amount are cancelled |
 | PD-09 | Warn the admin when marking commission or dealer amount paid for an order whose COD remittance is not recorded |
+| PD-10 | GSTIN required for dealers, optional for mechanics; a temporary password must be changed at first login |
+| PD-11 | Purge technical data only: OTPs 30 days, completed jobs 30 days, webhook payloads 180 days; audit logs kept |
+| PD-12 | Commission and dealer payments are marked paid by any role holding that permission |
 
 ## 3. Pending requirements
 | ID | Question | Blocks |

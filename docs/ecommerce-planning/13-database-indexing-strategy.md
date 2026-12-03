@@ -1,6 +1,6 @@
 # 13. Database Indexing Strategy
 
-Status: **Phase 4 draft for confirmation. Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -86,7 +86,7 @@ Up to 1,000 products and 1,000 customers; typical API response under 1 second; s
 | background_jobs | dedupe_key | status, run_after |
 
 ## 5. Pending requirements
-OQ-13 database server and version.
+None for indexing. Database server: MySQL 8.0 or above.
 
 ## 6. Identified risks
 Reports over long date ranges may become slow as history grows.

@@ -13,7 +13,8 @@ Date: 2026-12-03
 - Admin stack: Super Admin, plus seeded roles Admin Manager, Inventory Specialist, Sales Representative, Read Only Auditor; permission codes such as `products.read`, `orders.update`
 - Portal stack: `super_admin`, `dealer`, `mechanic`; permission codes such as `orders:read`, `referrals:read`, fixed in code
 
-## 3. Proposed permission matrix (staff)
+## 3. Suggested permission matrix (staff)
+Confirmed: only Super Admin is fixed; the admin creates roles. The columns below are examples. Refund approval is Super Admin only.
 C = create, R = read, U = update, D = delete, A = approve or pay. Super Admin has everything. All roles remain editable in the existing permission matrix.
 
 | Permission module | Inventory Manager | Order Manager | Dealer Manager | Staff |
@@ -23,7 +24,7 @@ C = create, R = read, U = update, D = delete, A = approve or pay. Super Admin ha
 | orders, shipments | R | CRU | R | R |
 | cancellations, returns | R | RUA | R | R |
 | payments | - | R | - | - |
-| refunds | - | R | - | - |
+| refunds (approval: Super Admin only) | - | R | - | - |
 | invoices | - | R | R | - |
 | customers | - | RU | R | R |
 | dealers, mechanics | R | R | CRUA | - |
@@ -36,7 +37,7 @@ C = create, R = read, U = update, D = delete, A = approve or pay. Super Admin ha
 | reports | R (inventory) | R (orders, shipment) | R (dealer) | - |
 | settings, team, audit logs | - | - | - | - |
 
-Proposed: approving refunds, marking commission or dealer payments as paid, changing COD, commission rates and payout details are limited to Super Admin or roles explicitly granted a separate `A` permission.
+Confirmed: only Super Admin approves refunds. Proposed: marking commission or dealer payments as paid, changing COD, commission rates and payout details are limited to Super Admin or roles explicitly granted a separate `A` permission.
 
 ## 4. Partner permissions (own data only)
 | Capability | Dealer | Mechanic |
@@ -61,13 +62,12 @@ Own profile, addresses, cart, wishlist, orders, payments, returns, alerts and re
 4. Every approval, payment status change and manual override is audit logged
 
 ## 7. Pending requirements
-- Detail of what the generic "Staff" role may do
-- Whether the four existing seeded roles are kept, renamed or removed
-- Whether refunds need a second approver
+None open. The four existing seeded roles stay editable and receive no new e-commerce permissions automatically (proposed).
 
 ## 8. Identified risks
 - Two permission formats (`module.action` and `module:action`) can cause mistakes (RSK-05)
-- A single person can both approve and pay unless the roles are separated
+- A single person can both approve and pay commission or dealer amounts unless the roles are separated
+- Refunds wait when no Super Admin is available
 
 ## 9. Future enhancements
 Two-person approval for payments; two-factor login for staff.

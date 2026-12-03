@@ -1,6 +1,6 @@
 # 10. Database Schema
 
-Status: **Phase 4 draft for confirmation. Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -26,12 +26,12 @@ Based on migration files and the Prisma schema in the repository. **The live dat
 | user_sessions | Partner sessions |
 | password_reset_requests | Partner password reset |
 | sales_targets | Unrelated; unchanged |
-| users | Dealer and mechanic logins (portal). No structural change proposed |
 
 ### 2.2 Existing tables requiring modification
 | Table | Change |
 |---|---|
 | dealerships | Dealer business. Only added columns are listed; existing columns stay |
+| users | Dealer and mechanic logins (portal). Only the added column and relevant existing columns are listed |
 | settlement_accounts | Partner payout account. Bank columns become optional so a UPI-only mechanic can be paid |
 | audit_logs | Existing audit trail. Only the changed column is listed |
 
@@ -242,9 +242,9 @@ If the shipment provider succeeds but saving fails, a reconciliation job matches
 | Products, categories, subcategories, brands, offers, coupons, banners, addresses | Soft delete (`deleted_at`) |
 | Customers | Anonymise and mark DELETED; keep financial records |
 | Partners, warehouses | Deactivate |
-| Orders, payments, refunds, invoices, ledgers, stock movements, audit logs | Never deleted |
+| Orders, payments, refunds, invoices, ledgers, stock movements, audit logs | Never deleted (confirmed, OQ-14) |
 | Cart, wishlist, devices, sessions | Hard delete allowed |
-| OTPs, idempotency keys, completed jobs, processed webhooks | Purged after a retention period (proposed: 30, 2, 30 and 180 days) |
+| OTPs, idempotency keys, completed jobs, processed webhooks | Purged after a retention period (proposed: 30, 2, 30 and 180 days). Audit logs are not purged |
 
 Unique values of soft-deleted rows (SKU, coupon code, referral code) stay reserved. Category and subcategory names stay reserved too; restoring is preferred to re-creating.
 
@@ -258,7 +258,7 @@ See document 14.
 - Confirmed: daily backup
 - Proposed: daily full backup kept 30 days and a monthly copy kept 12 months; binary logging for point-in-time recovery; encrypted copy in a different location; file storage backed up too; restore test every quarter
 - Proposed targets: lose at most 15 minutes of data (needs binary logs), restore within 4 hours
-- Legal retention of invoices and accounts must be confirmed with the CA (OQ-14)
+- Confirmed: order, invoice and payment records are kept without time limit, so storage and backup size grow continuously
 
 ## 12. Scalability strategy
 The confirmed size fits one MySQL server. Proposed order if growth requires it: tune queries and indexes; connection pool sizing; cache catalogue reads; read replica for reports; archive old events, notifications and webhooks; summary tables; partition only very large history tables.
@@ -280,16 +280,13 @@ The confirmed size fits one MySQL server. Proposed order if growth requires it: 
 |---|---|
 | OQ-02 | SMS OTP provider |
 | OQ-03 | CA: dealer shipments, invoice number format, tax on shipping, supply state |
-| OQ-12 | Partner self-registration fields. Today `users` requires email and password |
-| OQ-13 | Database server and version (MySQL or MariaDB) |
-| OQ-14 | Data retention periods |
-| OQ-15 | Staff role detail, fate of the four seeded roles, second approver for refunds |
 
 ## 15. Identified risks
 - The live database may differ from the repository
 - Two migration histories (SQL runner and Prisma) must be reconciled before any new migration (AD-04)
 - A CA answer under OQ-03 may change invoice and dealer tables
-- Generated columns and checks behave differently across server versions
+- Local development must use the same MySQL major version as production
+- Dealer registration does not collect city and state, which `dealerships` requires; proposed: derive from pincode and let the admin correct at approval
 
 ## 16. Future enhancements
 See section 2.4.
