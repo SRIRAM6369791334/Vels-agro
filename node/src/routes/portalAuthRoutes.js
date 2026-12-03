@@ -1,0 +1,29 @@
+import express from 'express';
+import { portalAuthenticate } from '../middlewares/portalAuth.js';
+import { portalValidate } from '../middlewares/portalValidate.js';
+import * as portalAuthController from '../controllers/portalAuthController.js';
+import {
+  changePasswordSchema,
+  forgotPasswordSchema,
+  loginSchema,
+  refreshSchema,
+  resetPasswordSchema,
+  sessionIdParamSchema,
+} from '../validators/portalAuthValidator.js';
+
+const router = express.Router();
+
+router.post('/login', portalValidate(loginSchema), portalAuthController.login);
+router.post('/refresh', portalValidate(refreshSchema), portalAuthController.refresh);
+router.post('/forgot-password', portalValidate(forgotPasswordSchema), portalAuthController.forgotPassword);
+router.post('/reset-password', portalValidate(resetPasswordSchema), portalAuthController.resetPassword);
+
+router.get('/me', portalAuthenticate, portalAuthController.me);
+router.put('/password', portalAuthenticate, portalValidate(changePasswordSchema), portalAuthController.changePassword);
+router.get('/sessions', portalAuthenticate, portalAuthController.listSessions);
+router.delete('/sessions/others', portalAuthenticate, portalAuthController.revokeOtherSessions);
+router.post('/sessions/revoke-others', portalAuthenticate, portalAuthController.revokeOtherSessions);
+router.delete('/sessions/:id', portalAuthenticate, portalValidate(sessionIdParamSchema, 'params'), portalAuthController.revokeSession);
+router.post('/logout', portalAuthenticate, portalAuthController.logout);
+
+export default router;

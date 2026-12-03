@@ -1,0 +1,133 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  super_admin
+  dealer
+  mechanic
+}
+
+model User {
+  id               Int                    @id @default(autoincrement()) @map("id")
+  email            String                 @unique @db.VarChar(255)
+  phone            String?                @unique @db.VarChar(30)
+  passwordHash     String                 @map("password_hash") @db.VarChar(255)
+  fullName         String                 @map("full_name") @db.VarChar(150)
+  jobTitle         String?                @map("job_title") @db.VarChar(150)
+  initials         String?                @db.VarChar(2)
+  role             Role
+  accountTier      String?                @map("account_tier") @db.VarChar(150)
+  securityProtocol String?                @map("security_protocol") @db.VarChar(100)
+  dealershipId     Int?                   @map("dealership_id")
+  dealership       Dealership?            @relation(fields: [dealershipId], references: [id], onDelete: SetNull)
+  createdAt        DateTime               @default(now()) @map("created_at")
+  updatedAt        DateTime               @updatedAt @map("updated_at")
+
+  sessions          UserSession[]
+  passwordResets    PasswordResetRequest[]
+  settlementAccounts SettlementAccount[]
+  salesTargets      SalesTarget[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  userId           Int       @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @map("refresh_token_hash") @db.VarChar(255)
+  deviceLabel      String    @map("device_label") @db.VarChar(180)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
+  location         String?   @db.VarChar(150)
+  userAgent        String?   @map("user_agent") @db.VarChar(255)
+  rememberMe       Boolean   @default(false) @map("remember_me")
+  expiresAt        DateTime  @map("expires_at")
+  lastActiveAt     DateTime  @default(now()) @map("last_active_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([refreshTokenHash])
+  @@map("user_sessions")
+}
+
+model PasswordResetRequest {
+  id        String    @id @default(uuid()) @db.VarChar(36)
+  userId    Int       @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @map("token_hash") @db.VarChar(255)
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("password_reset_requests")
+}
+
+model Dealership {
+  id               Int                  @id @default(autoincrement()) @map("id")
+  dealerCode       String               @unique @map("dealer_code") @db.VarChar(50)
+  tradeName        String               @map("trade_name") @db.VarChar(180)
+  legalName        String               @map("legal_name") @db.VarChar(180)
+  gstin            String?              @db.VarChar(20)
+  category         String?              @db.VarChar(100)
+  address          String               @db.VarChar(255)
+  city             String               @db.VarChar(100)
+  state            String               @db.VarChar(80)
+  postalPin        String               @map("postal_pin") @db.VarChar(10)
+  hubPhone         String?              @map("hub_phone") @db.VarChar(30)
+  hubEmail         String?              @map("hub_email") @db.VarChar(255)
+  territory        String?              @db.VarChar(255)
+  serviceBays      String?              @map("service_bays") @db.VarChar(150)
+  sparesArea       String?              @map("spares_area") @db.VarChar(150)
+  certification    String?              @db.VarChar(100)
+  workingHours     String?              @map("working_hours") @db.VarChar(180)
+  emergencyHotline String?              @map("emergency_hotline") @db.VarChar(30)
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+
+  users               User[]
+  settlementAccounts SettlementAccount[]
+
+  @@map("dealerships")
+}
+
+model SettlementAccount {
+  id            Int         @id @default(autoincrement()) @map("id")
+  userId        Int         @map("user_id")
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dealershipId  Int?        @map("dealership_id")
+  dealership    Dealership? @relation(fields: [dealershipId], references: [id], onDelete: SetNull)
+  accountNumber String      @map("account_number") @db.VarChar(255)
+  holderName    String      @map("holder_name") @db.VarChar(180)
+  bankName      String      @map("bank_name") @db.VarChar(120)
+  branch        String?     @db.VarChar(180)
+  ifsc          String      @db.VarChar(20)
+  accountType   String      @map("account_type") @db.VarChar(80)
+  upiId         String?     @map("upi_id") @db.VarChar(120)
+  autoSchedule  String?     @map("auto_schedule") @db.VarChar(80)
+  minThreshold  Decimal?    @map("min_threshold") @db.Decimal(12, 2)
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@index([dealershipId])
+  @@map("settlement_accounts")
+}
+
+model SalesTarget {
+  id           Int     @id @default(autoincrement()) @map("id")
+  userId       Int     @map("user_id")
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  period       String  @db.VarChar(7)
+  targetAmount Decimal @map("target_amount") @db.Decimal(12, 2)
+
+  @@unique([userId, period])
+  @@map("sales_targets")
+}

@@ -12,12 +12,20 @@
     "test:playwright": "node tests/playwright_api_chaos.cjs",
     "test:benchmark": "node tests/benchmark_speed.cjs",
     "test:benchmark:all": "node tests/benchmark_all_apis.cjs",
-    "test:stress": "node tests/stress_100_logins.cjs"
+    "test:stress": "node tests/stress_100_logins.cjs",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "migrate:prisma": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "test:auth": "node --test tests/portalAuth.test.js",
+    "test:settings": "node --test tests/portalSettings.test.js",
+    "test:portal": "node --test tests/portalAuth.test.js tests/portalSettings.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@prisma/client": "^6.19.0",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
@@ -31,6 +39,7 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.14",
-    "playwright": "^1.65.0"
+    "playwright": "^1.65.0",
+    "prisma": "^6.19.0"
   }
 }

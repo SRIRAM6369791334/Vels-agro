@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Vels — Dealer & Mechanic Portal. Exact Mini Version of Vels Admin Panel -->
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Vels — Dealer & Mechanic Portal</title>
+    <meta name="description" content="Vels Dealer and Mechanic Portal - Onboarded customers, orders, reports and referral network." />
+    <meta name="theme-color" content="#eef0ec" />
+
+    <!-- Google Font: Urbanist (Exact font of Vels Admin Panel) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+    <script>
+      /* Restore saved theme and sidebar state before paint to prevent flicker */
+      (function (d) {
+        try {
+          var t = localStorage.getItem('Vels:theme') || 'light';
+          d.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+          if (localStorage.getItem('Vels:side') === '1') {
+            d.classList.add('side-open');
+          }
+        } catch (e) {}
+      })(document.documentElement);
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
