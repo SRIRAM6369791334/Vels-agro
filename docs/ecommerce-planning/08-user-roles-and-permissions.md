@@ -1,6 +1,6 @@
 # 08. User Roles and Permissions
 
-Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.**
+Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 ## 1. Confirmed requirements
@@ -29,6 +29,8 @@ C = create, R = read, U = update, D = delete, A = approve or pay. Super Admin ha
 | customers | - | RU | R | R |
 | dealers, mechanics | R | R | CRUA | - |
 | dealer stock | RU | R | RU | - |
+| suppliers, materials, material stock | CRUD | - | - | - |
+| purchase orders (mark paid: A) | CRU | - | - | - |
 | commission, dealer payments | - | - | RU | - |
 | offers, coupons | - | R | R | - |
 | banners, pages | - | - | - | R |
@@ -38,6 +40,8 @@ C = create, R = read, U = update, D = delete, A = approve or pay. Super Admin ha
 | settings, team, audit logs | - | - | - | - |
 
 Confirmed: only Super Admin approves refunds. Proposed: marking commission or dealer payments as paid, changing COD, commission rates and payout details are limited to Super Admin or roles explicitly granted a separate `A` permission.
+
+New permission modules (proposed): `suppliers`, `materials`, `material_inventory`, `purchase_orders`; marking a purchase paid needs `purchase_orders.approve`. Deciding a lost or damaged parcel needs `shipments.approve`. Any refund or return shipping reimbursement from these decisions still needs Super Admin approval (BR-ADM-03, BR-RET-06).
 
 ## 4. Partner permissions (own data only)
 | Capability | Dealer | Mechanic |

@@ -1,6 +1,6 @@
 # 16. API Contracts
 
-Status: **Phase 5 approved by the owner (P5-01). Independent review pending. Not finalized.**
+Status: **Phase 5 approved by the owner (P5-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No controllers, routes or other code are part of this phase.
@@ -144,7 +144,7 @@ Errors:
 | Item | Detail |
 |---|---|
 | Module | Auth |
-| Purpose | Send a login or registration OTP |
+| Purpose | Send a login OTP |
 | Authentication | No |
 | Authorization | None |
 | Request headers | Content-Type: application/json; X-App-Version: <version>; X-Request-Id: <optional> |
@@ -185,7 +185,7 @@ Errors:
 | Item | Detail |
 |---|---|
 | Module | Auth |
-| Purpose | Log in an existing customer or start registration |
+| Purpose | Log in an existing customer, or create the account after register |
 | Authentication | No |
 | Authorization | None |
 | Request headers | Content-Type: application/json; X-App-Version: <version>; X-Request-Id: <optional> |
@@ -196,8 +196,8 @@ Errors:
 | Success status | 200 |
 | Error status codes | 400 OTP_INVALID, 400 OTP_EXPIRED, 429 OTP_LIMIT, 403 ACCOUNT_BLOCKED, 422 VALIDATION_FAILED, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | customer_otps, customers, customer_sessions |
-| Business logic | Existing customer: create a session. New mobile: return isNewCustomer true with a 15 minute registrationToken instead of session tokens |
-| Transaction | Consume OTP and create session together |
+| Business logic | Existing customer: create a session. OTP sent by register: create the account and session from the stored form data, then clear that data. Login OTP of an unregistered number: return isNewCustomer true and registrationRequired true, without tokens (owner decision 2026-12-04) |
+| Transaction | The OTP is consumed first; account and session are created together |
 | Idempotency | No key |
 | Rate limit (proposed) | 3 per 10 minutes and 10 per day per mobile; 20 per hour per IP |
 | Edge cases | Two parallel verifications: only one consumes the OTP |
@@ -227,22 +227,22 @@ Errors:
 |---|---|
 | Module | Auth |
 | Purpose | Show whether a referral code is usable |
-| Authentication | Yes, registration token from OTP verification |
-| Authorization | Mobile verified in the token |
-| Request headers | Authorization: Bearer <token>; X-App-Version: <version>; X-Request-Id: <optional> |
+| Authentication | No |
+| Authorization | None |
+| Request headers | X-App-Version: <version>; X-Request-Id: <optional> |
 | Path parameters | code: string |
 | Query parameters | None |
 | Request body | None |
 | Validation | Path and query values are type checked |
 | Success status | 200 |
-| Error status codes | 422 REFERRAL_INVALID, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Error status codes | 422 REFERRAL_INVALID, 422 VALIDATION_FAILED, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | partner_profiles, users |
 | Business logic | Show whether a referral code is usable |
 | Transaction | None (read only) |
 | Idempotency | Safe |
-| Rate limit (proposed) | 3 per 10 minutes and 10 per day per mobile; 20 per hour per IP |
+| Rate limit (proposed) | 20 per 10 minutes per IP |
 | Edge cases | Unknown or foreign id returns NOT_FOUND |
-| Security | Registration token required to prevent code harvesting |
+| Security | Public (owner decision 2026-12-04); the strict limit slows code harvesting |
 
 Success:
 ```json
@@ -253,7 +253,6 @@ Errors:
 ```json
 {"success": false, "statusCode": 422, "code": "REFERRAL_INVALID", "message": "Referral code is not valid"}
 {"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
-{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
 ```
 
 ### API-C005 Register customer
@@ -262,32 +261,32 @@ Errors:
 | Item | Detail |
 |---|---|
 | Module | Auth |
-| Purpose | Create the account after OTP verification |
-| Authentication | Yes, registration token from OTP verification |
-| Authorization | Mobile verified in the token |
-| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-App-Version: <version>; X-Request-Id: <optional> |
+| Purpose | Check the register form and send the OTP; the account is created by API-C003 |
+| Authentication | No |
+| Authorization | None |
+| Request headers | Content-Type: application/json; X-App-Version: <version>; X-Request-Id: <optional> |
 | Path parameters | None |
 | Query parameters | None |
 | Request body | JSON, see below |
-| Validation | fullName: required, 2-150; email: optional, valid; referralCode: optional, must belong to an ACTIVE partner |
-| Success status | 201 |
-| Error status codes | 422 REFERRAL_INVALID, 409 ALREADY_EXISTS, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | customers, partner_profiles, customer_sessions |
-| Business logic | Mobile comes from the registration token. Referrer is stored once and never changed |
-| Transaction | Customer and session together |
+| Validation | fullName: required, 2-150; mobile: required, +91 format; email: optional, valid; referralCode: optional, must belong to an ACTIVE partner |
+| Success status | 200 |
+| Error status codes | 409 ALREADY_EXISTS, 422 REFERRAL_INVALID, 422 VALIDATION_FAILED, 429 OTP_LIMIT, 503 PROVIDER_DOWN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | customer_otps, customers, partner_profiles |
+| Business logic | The app sends the form, the server sends an OTP, and verification creates the account (owner decision 2026-12-04). The form data waits on the OTP row and is cleared when the OTP is used or replaced. Referrer is stored once and never changed |
+| Transaction | Insert and invalidate in one transaction |
 | Idempotency | No key |
-| Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Retry after a lost response returns ALREADY_EXISTS; the app then logs in with OTP |
-| Security | Registration token single use |
+| Rate limit (proposed) | 20 per 10 minutes per IP, plus the OTP limits of API-C002 |
+| Edge cases | Resend by calling this again; a login OTP request replaces the OTP and drops the form data |
+| Security | The answer shows whether a number is already registered; limited per mobile and IP |
 
 Request:
 ```json
-{"fullName":"Kumar S","email":"kumar@example.com","referralCode":"MEC0102"}
+{"fullName":"Kumar S","mobile":"+919800000001","email":"kumar@example.com","referralCode":"MEC0102"}
 ```
 
 Success:
 ```json
-{"success": true, "statusCode": 201, "message": "Success", "data": {"accessToken": "<jwt>", "refreshToken": "<opaque>", "expiresInSeconds": 900, "customer": {"id": 101, "fullName": "Kumar S"}}}
+{"success": true, "statusCode": 200, "message": "Success", "data": {"expiresInSeconds": 300, "resendAfterSeconds": 30}}
 ```
 
 Errors:
@@ -1949,7 +1948,7 @@ Errors:
 | Path parameters | None |
 | Query parameters | None |
 | Request body | JSON, see below |
-| Validation | action: REFUND or REPLACEMENT; reason: required, up to 500; items: delivered, within window and returnable; photoKeys: optional, up to 3, own uploads |
+| Validation | action: REFUND or REPLACEMENT; reason: required, up to 500; shipmentId: a delivered shipment of this order (original, re-sent or replacement); items: in that shipment, within the window counted from its delivery, returnable, quantity not above delivered minus already under return or rejected after inspection (PD-18); photoKeys: optional, up to 3, own uploads |
 | Success status | 201 |
 | Error status codes | 404 NOT_FOUND, 409 NOT_RETURNABLE, 422 FILE_INVALID, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | return_requests, return_items, order_items, shipments, idempotency_keys |
@@ -1957,12 +1956,12 @@ Errors:
 | Transaction | Request and items with the order locked |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Window counts from delivery of that shipment |
+| Edge cases | Window counts from delivery of that shipment; a replacement item can be returned again (BR-RET-07); items from different shipments need separate requests |
 | Security | Ownership enforced from the token |
 
 Request:
 ```json
-{"orderId":9001,"action":"REFUND","reason":"Wrong part received","items":[{"orderItemId":15001,"quantity":1}],"photoKeys":["ret/tmp/abc.jpg"]}
+{"orderId":9001,"shipmentId":4001,"action":"REFUND","reason":"Wrong part received","items":[{"orderItemId":15001,"quantity":1}],"photoKeys":["ret/tmp/abc.jpg"]}
 ```
 
 Success:
@@ -2030,7 +2029,7 @@ Errors:
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | return_requests, return_items, refunds, shipments |
-| Business logic | Status, items, refund and pickup |
+| Business logic | Status, items, refund and pickup; includes pickup mode and, after inspection, the decision, approved amount, reason and send-back note per item; any shipping reimbursement is listed separately |
 | Transaction | None (read only) |
 | Idempotency | Safe |
 | Rate limit (proposed) | 120 per minute per user or IP |
@@ -2039,7 +2038,7 @@ Errors:
 
 Success:
 ```json
-{"success": true, "statusCode": 200, "message": "Success", "data": {"returnId": 77, "status": "REFUND_PENDING", "refund": {"amount": 200.0, "status": "AWAITING_DETAILS"}, "pickupShipmentId": 4010}}
+{"success": true, "statusCode": 200, "message": "Success", "data": {"returnId": 77, "status": "REFUND_PENDING", "pickupMode": "MANUAL", "items": [{"orderItemId": 15001, "decision": "REDUCED", "approvedAmount": 150.0, "reason": "Used item"}], "refund": {"amount": 150.0, "status": "AWAITING_DETAILS"}, "reimbursement": {"refundId": 802, "amount": 120.0, "status": "AWAITING_DETAILS"}, "pickupShipmentId": null}}
 ```
 
 Errors:
@@ -2066,7 +2065,7 @@ Errors:
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | refunds |
-| Business logic | Allowed only for own MANUAL refund before completion |
+| Business logic | Allowed only for own MANUAL refund before completion, including a return shipping reimbursement |
 | Transaction | Single write |
 | Idempotency | No key |
 | Rate limit (proposed) | 10 per 15 minutes per account and IP |
@@ -2607,7 +2606,7 @@ Errors:
 
 Request:
 ```json
-{"email":"staff@example.com","password":"<temporary>","firstName":"Priya","roleId":5}
+{"email":"staff@example.com","password":"<temporary>","first_name":"Priya","role_id":5}
 ```
 
 Success:
@@ -2649,7 +2648,7 @@ Errors:
 
 Request:
 ```json
-{"firstName":"Priya","roleId":5}
+{"first_name":"Priya","role_id":5}
 ```
 
 Success:
@@ -2691,7 +2690,7 @@ Errors:
 
 Request:
 ```json
-{"newPassword":"<temporary>"}
+{"new_password":"<temporary>"}
 ```
 
 Success:
@@ -2733,7 +2732,7 @@ Errors:
 
 Request:
 ```json
-{"isActive":false}
+{"is_active":false}
 ```
 
 Success:
@@ -2886,7 +2885,7 @@ Errors:
 
 Request:
 ```json
-{"name":"Order Manager","permissions":["orders.read"]}
+{"name":"Order Manager","permission_ids":[1]}
 ```
 
 Success:
@@ -2928,7 +2927,7 @@ Errors:
 
 Request:
 ```json
-{"permissions":["orders.read","orders.update"]}
+{"permission_ids":[1,2]}
 ```
 
 Success:
@@ -4144,8 +4143,8 @@ Errors:
 | Validation | Path and query values are type checked |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 IN_USE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | warehouses, warehouse_stock, audit_logs |
-| Business logic | Soft delete a warehouse |
+| Database dependencies | warehouses, warehouse_stock, material_stock, purchase_orders, audit_logs |
+| Business logic | Soft delete a warehouse; refused while product or material stock or an open purchase order exists |
 | Transaction | Single write |
 | Idempotency | No key |
 | Rate limit (proposed) | 60 per minute per user |
@@ -4365,7 +4364,7 @@ Errors:
 | Validation | Path and query values are type checked |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | stock_transfers, stock_transfer_items |
+| Database dependencies | stock_transfers, stock_transfer_items, materials |
 | Business logic | One transfer |
 | Transaction | None (read only) |
 | Idempotency | Safe |
@@ -4375,7 +4374,7 @@ Errors:
 
 Success:
 ```json
-{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 12, "items": [{"productId": 55, "quantity": 20}]}}
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 12, "items": [{"itemType": "PRODUCT", "productId": 55, "quantity": 20}, {"itemType": "MATERIAL", "materialId": 7, "quantity": 12.5}]}}
 ```
 
 Errors:
@@ -4398,10 +4397,10 @@ Errors:
 | Path parameters | None |
 | Query parameters | None |
 | Request body | JSON, see below |
-| Validation | warehouses differ; quantity above 0 |
+| Validation | warehouses differ; each line has exactly one of productId or materialId matching itemType; no item twice; quantity above 0 (whole number for products, up to 3 decimals for materials) |
 | Success status | 201 |
 | Error status codes | 404 NOT_FOUND, 409 INSUFFICIENT_STOCK, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | stock_transfers, stock_transfer_items, warehouse_stock, document_sequences |
+| Database dependencies | stock_transfers, stock_transfer_items, warehouse_stock, material_stock, materials, document_sequences |
 | Business logic | Request a transfer |
 | Transaction | Transfer, items and number |
 | Idempotency | Idempotency-Key required |
@@ -4411,7 +4410,7 @@ Errors:
 
 Request:
 ```json
-{"fromWarehouseId":1,"toWarehouseId":2,"items":[{"productId":55,"quantity":20}]}
+{"fromWarehouseId":1,"toWarehouseId":2,"items":[{"itemType":"PRODUCT","productId":55,"quantity":20},{"itemType":"MATERIAL","materialId":7,"quantity":12.5}]}
 ```
 
 Success:
@@ -4442,7 +4441,7 @@ Errors:
 | Validation | Path and query values are type checked |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 409 INSUFFICIENT_STOCK, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | stock_transfers, warehouse_stock, stock_movements |
+| Database dependencies | stock_transfers, warehouse_stock, stock_movements, material_stock, material_movements |
 | Business logic | Remove stock from source |
 | Transaction | All lines or none |
 | Idempotency | Idempotency-Key required |
@@ -4478,7 +4477,7 @@ Errors:
 | Validation | received at most sent; shortage needs a note |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | stock_transfers, stock_transfer_items, warehouse_stock, stock_movements |
+| Database dependencies | stock_transfers, stock_transfer_items, warehouse_stock, stock_movements, material_stock, material_movements |
 | Business logic | Add stock at destination |
 | Transaction | All lines together |
 | Idempotency | Idempotency-Key required |
@@ -4488,7 +4487,7 @@ Errors:
 
 Request:
 ```json
-{"items":[{"productId":55,"receivedQuantity":20}]}
+{"items":[{"productId":55,"receivedQuantity":20},{"materialId":7,"receivedQuantity":12.5}]}
 ```
 
 Success:
@@ -4519,7 +4518,7 @@ Errors:
 | Validation | Path and query values are type checked |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
-| Database dependencies | stock_transfers |
+| Database dependencies | stock_transfers, material_stock, material_movements |
 | Business logic | Cancel before dispatch |
 | Transaction | Single write |
 | Idempotency | No key |
@@ -4614,6 +4613,814 @@ Errors:
 {"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
 {"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
 {"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+## Admin purchasing
+
+### API-A156 List suppliers
+`GET /api/v1/admin/suppliers`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Supplier list |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `suppliers.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); q: name or phone; isActive: boolean |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | suppliers |
+| Business logic | Soft-deleted suppliers are not listed |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Empty result is a success |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"id": 4, "name": "Sri Steel Traders", "isActive": true}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A157 Get supplier
+`GET /api/v1/admin/suppliers/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | One supplier |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `suppliers.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | suppliers, materials |
+| Business logic | Supplier with its preferred materials |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 4, "name": "Sri Steel Traders", "materialsCount": 3}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A158 Create supplier
+`POST /api/v1/admin/suppliers`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Add a supplier |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `suppliers.create` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | name: required, 2-180; phone, email, gstin: format checked when given; leadDays: 0 or more |
+| Success status | 201 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | suppliers, audit_logs |
+| Business logic | Creates an active supplier |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Repeated or concurrent requests are validated against current state |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"name":"Sri Steel Traders","contactPerson":"Ravi","phone":"+919800000002","email":"sales@example.com","address":"12 Mill Road","country":"India","leadDays":7}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"id": 4}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A159 Update supplier
+`PATCH /api/v1/admin/suppliers/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Change a supplier or deactivate it |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `suppliers.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | name: required, 2-180; phone, email, gstin: format checked when given; leadDays: 0 or more |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | suppliers, audit_logs |
+| Business logic | Inactive suppliers cannot receive new purchase orders; existing orders continue |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"phone":"+919800000003","isActive":false}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 4}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A160 Delete supplier
+`DELETE /api/v1/admin/suppliers/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Soft delete a supplier |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `suppliers.delete` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 IN_USE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | suppliers, purchase_orders, audit_logs |
+| Business logic | Refused while a purchase order is DRAFT, SENT or PARTIAL |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": null}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "IN_USE", "message": "Record is in use"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A161 List materials
+`GET /api/v1/admin/materials`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Raw material and packaging list |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `materials.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); q: code or name; kind: RAW or PACKAGING; supplierId; lowStock: boolean; isActive: boolean |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | materials, material_stock |
+| Business logic | Shows total stock and low stock flag |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Empty result is a success |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"id": 7, "code": "RM-001", "kind": "RAW", "onHand": 250.5, "lowStock": false}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A162 Get material
+`GET /api/v1/admin/materials/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | One material with stock per warehouse |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `materials.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | materials, material_stock |
+| Business logic | Material and warehouse balances |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 7, "code": "RM-001", "stock": [{"warehouseId": 1, "quantity": 250.5}]}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A163 Create material
+`POST /api/v1/admin/materials`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Add a material |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `materials.create` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | code: required, unique; name: required, 2-180; kind: RAW or PACKAGING; unit: required, up to 20; standardCost, reorderLevel: 0 or more |
+| Success status | 201 |
+| Error status codes | 409 ALREADY_EXISTS, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | materials, audit_logs |
+| Business logic | Materials are never visible to customers or partners |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Repeated or concurrent requests are validated against current state |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"code":"RM-001","name":"Steel flat 6 mm","kind":"RAW","unit":"kg","defaultSupplierId":4,"standardCost":62.0,"reorderLevel":100}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"id": 7}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 409, "code": "ALREADY_EXISTS", "message": "A record with these values already exists"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A164 Update material
+`PATCH /api/v1/admin/materials/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Change a material or deactivate it |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `materials.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | code: required, unique; name: required, 2-180; kind: RAW or PACKAGING; unit: required, up to 20; standardCost, reorderLevel: 0 or more |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 ALREADY_EXISTS, 422 FIELD_NOT_EDITABLE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | materials, material_movements, audit_logs |
+| Business logic | Unit cannot change after any stock movement |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"name":"Steel flat 6 mm","reorderLevel":150}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 7}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "ALREADY_EXISTS", "message": "A record with these values already exists"}
+{"success": false, "statusCode": 422, "code": "FIELD_NOT_EDITABLE", "message": "This field cannot be changed"}
+```
+
+### API-A165 Delete material
+`DELETE /api/v1/admin/materials/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Soft delete a material |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `materials.delete` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 IN_USE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | materials, material_stock, purchase_order_items, stock_transfer_items, audit_logs |
+| Business logic | Refused while stock remains or an open purchase order or transfer uses it |
+| Transaction | Single write |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": null}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "IN_USE", "message": "Record is in use"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A166 Material stock overview
+`GET /api/v1/admin/material-inventory`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Material stock per warehouse |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `material_inventory.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); warehouseId; materialId; kind; lowStock: boolean |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | material_stock, materials, warehouses |
+| Business logic | Balances per warehouse |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Empty result is a success |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"materialId": 7, "warehouseId": 1, "quantity": 250.5, "unit": "kg"}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A167 Change material stock
+`POST /api/v1/admin/material-inventory/adjustments`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Manual material stock in, stock out or correction |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `material_inventory.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | type: STOCK_IN, STOCK_OUT or ADJUSTMENT; quantity: non-zero, up to 3 decimals, signed only for ADJUSTMENT; note: required |
+| Success status | 201 |
+| Error status codes | 404 NOT_FOUND, 409 INSUFFICIENT_STOCK, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | material_stock, material_movements, audit_logs, idempotency_keys |
+| Business logic | Used to record material consumed in making products; the finished product is added with the product stock API (BR-PUR-03) |
+| Transaction | Balance and movement together |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Repeated or concurrent requests are validated against current state |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"warehouseId":1,"materialId":7,"type":"STOCK_OUT","quantity":20,"note":"Used for blade batch"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"balanceAfter": 230.5}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INSUFFICIENT_STOCK", "message": "Not enough stock for this change"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A168 Material stock movements
+`GET /api/v1/admin/material-inventory/movements`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Material stock history |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `material_inventory.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); materialId; warehouseId; type; from, to: dates |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | material_movements |
+| Business logic | Read-only history |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Empty result is a success |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"id": 1, "materialId": 7, "type": "STOCK_OUT", "quantityChange": -20, "balanceAfter": 230.5}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A169 List purchase orders
+`GET /api/v1/admin/purchase-orders`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Purchase order list |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); status; paymentStatus; supplierId; warehouseId; from, to: dates |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, suppliers |
+| Business logic | Newest first |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Empty result is a success |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"id": 21, "poNumber": "PO-000021", "status": "SENT", "paymentStatus": "UNPAID", "totalAmount": 15500.0}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+{"success": false, "statusCode": 403, "code": "FORBIDDEN", "message": "You do not have permission for this action"}
+```
+
+### API-A170 Get purchase order
+`GET /api/v1/admin/purchase-orders/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Order with lines and receipts |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, purchase_order_items, purchase_receipts, purchase_receipt_items |
+| Business logic | Shows ordered, received and pending quantity per line |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 120 per minute per user or IP |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 21, "status": "PARTIAL", "version": 3, "items": [{"id": 60, "itemType": "MATERIAL", "materialId": 7, "quantity": 250, "receivedQuantity": 100, "unitCost": 62.0}], "receipts": [{"receiptNumber": "GRN-000033"}]}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A171 Create purchase order
+`POST /api/v1/admin/purchase-orders`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Create a draft order |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.create` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | supplier active; warehouse exists; 1-100 lines; no item twice; each line has exactly one of productId or materialId matching itemType; quantity above 0 (whole number for products, up to 3 decimals for materials); unitCost 0 or more |
+| Success status | 201 |
+| Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, purchase_order_items, suppliers, materials, products, document_sequences, audit_logs |
+| Business logic | Creates a DRAFT; totals calculated by the server; no stock effect |
+| Transaction | Order, lines and number |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Repeated or concurrent requests are validated against current state |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"supplierId":4,"warehouseId":1,"expectedDate":"2026-12-15","items":[{"itemType":"MATERIAL","materialId":7,"quantity":250,"unitCost":62.0},{"itemType":"PRODUCT","productId":55,"quantity":20,"unitCost":180.0}]}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"id": 21, "poNumber": "PO-000021", "status": "DRAFT", "totalAmount": 19100.0}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A172 Update purchase order
+`PATCH /api/v1/admin/purchase-orders/{id}`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Edit a draft order |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | version required; supplier active; warehouse exists; 1-100 lines; no item twice; each line has exactly one of productId or materialId matching itemType; quantity above 0 (whole number for products, up to 3 decimals for materials); unitCost 0 or more |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 409 VERSION_CONFLICT, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, purchase_order_items, audit_logs |
+| Business logic | Only DRAFT can be edited; lines given replace all lines |
+| Transaction | Order and lines |
+| Idempotency | No key |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"version":1,"expectedDate":"2026-12-18","items":[{"itemType":"MATERIAL","materialId":7,"quantity":250,"unitCost":62.0},{"itemType":"PRODUCT","productId":55,"quantity":20,"unitCost":180.0}]}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"id": 21, "version": 2}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 409, "code": "VERSION_CONFLICT", "message": "Record was changed by someone else"}
+```
+
+### API-A173 Mark purchase order sent
+`POST /api/v1/admin/purchase-orders/{id}/send`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Record that the order was sent to the supplier |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, audit_logs |
+| Business logic | DRAFT becomes SENT. The system records the step only; it does not email or message the supplier |
+| Transaction | Single write |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"status": "SENT"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A174 Receive goods
+`POST /api/v1/admin/purchase-orders/{id}/receipts`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Record goods received, fully or partly |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | order SENT or PARTIAL; receivedOn not in the future; at least one line; quantity above 0 and not above the pending quantity; whole number for products |
+| Success status | 201 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, purchase_order_items, purchase_receipts, purchase_receipt_items, warehouse_stock, stock_movements, material_stock, material_movements, document_sequences, audit_logs |
+| Business logic | Stock rises only by the received quantity, in the order warehouse; status becomes PARTIAL or RECEIVED (BR-PUR-04, BR-PUR-06) |
+| Transaction | Receipt, quantities, stock, movements and status together with the order locked |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Receiving more than ordered is rejected; raise a new order for extra goods |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"receivedOn":"2026-12-14","note":"DN 552","items":[{"purchaseOrderItemId":60,"quantity":100}]}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"receiptNumber": "GRN-000033", "status": "PARTIAL"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A175 Cancel purchase order
+`POST /api/v1/admin/purchase-orders/{id}/cancel`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Cancel an order or its pending remainder |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | reason: required, up to 255 |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, audit_logs |
+| Business logic | Allowed from DRAFT, SENT or PARTIAL. Stock already received stays |
+| Transaction | Single write |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"reason":"Supplier cannot deliver"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"status": "CANCELLED"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A176 Set purchase payment status
+`POST /api/v1/admin/purchase-orders/{id}/payment`
+
+| Item | Detail |
+|---|---|
+| Module | Admin purchasing |
+| Purpose | Mark an order paid or unpaid |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `purchase_orders.approve` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | paymentStatus: PAID or UNPAID; PAID needs paidOn (not in the future) and reference; UNPAID needs a note (correction); order SENT, PARTIAL, RECEIVED, or CANCELLED with goods received |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, audit_logs |
+| Business logic | Records the status, date and reference only; no money moves (BR-PUR-05) |
+| Transaction | Single write |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"paymentStatus":"PAID","paidOn":"2026-12-20","reference":"UTR0099"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"paymentStatus": "PAID", "paidOn": "2026-12-20"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
 ```
 
 ## Admin offers and content
@@ -6096,7 +6903,7 @@ Errors:
 | Transaction | Status and ledger effects |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Edge cases | Unknown or foreign id returns NOT_FOUND; LOST and DAMAGED are set only with the loss report API (A179) |
 | Security | Permission checked; change is audit logged |
 
 Request:
@@ -6198,6 +7005,88 @@ Errors:
 {"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
 ```
 
+### API-A179 Report lost or damaged parcel
+`POST /api/v1/admin/shipments/{id}/loss-report`
+
+| Item | Detail |
+|---|---|
+| Module | Admin shipping |
+| Purpose | Mark a parcel lost or damaged in transit |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `shipments.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | type: LOST or DAMAGED; note: required, up to 500; shipment PICKED_UP, OUT_FOR_DELIVERY, DELIVERY_FAILED or RTO |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | shipments, shipment_events, notifications, audit_logs |
+| Business logic | Sets LOST or DAMAGED; the decision is recorded separately (BR-SHP-05) |
+| Transaction | Shipment and event |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Damage found after delivery is a return request, not this API |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"type":"LOST","note":"Courier confirmed loss"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"status": "LOST"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A180 Resolve lost or damaged parcel
+`POST /api/v1/admin/shipments/{id}/loss-resolution`
+
+| Item | Detail |
+|---|---|
+| Module | Admin shipping |
+| Purpose | Record the admin decision: send again, refund or cancel |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `shipments.approve` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | shipment LOST or DAMAGED and not yet resolved; resolution: RESHIP, REFUND or CANCEL; REFUND only for prepaid, CANCEL only for COD; note: required; refundAmount: required for REFUND, not above the unrefunded paid amount; dealerAmount: required for a dealer parcel, 0 or more |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 409 INSUFFICIENT_STOCK, 409 REFUND_EXCEEDS, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | shipments, fulfilments, order_items, cancellations, warehouse_stock, dealer_stock, stock_movements, refunds, invoices, commission_entries, dealer_payable_entries, notifications, audit_logs |
+| Business logic | RESHIP: stock is taken again from the same source and a new shipment is then created with the normal API, without a new charge or new invoice; COD amount moves to it; commission unchanged. REFUND (prepaid): units recorded as cancelled with no stock return, refund request awaiting Super Admin approval, credit note, commission cancelled. CANCEL (COD): same without a refund. Dealer parcel: the admin amount is set in the dealer ledger |
+| Transaction | All effects together with the shipment locked |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | If the source has no stock for a re-send, nothing changes; the admin chooses refund or cancel, or restocks first |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"resolution":"REFUND","note":"Customer does not want a re-send","refundAmount":480.0,"dealerAmount":0}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"resolution": "REFUND", "refundId": 801, "refundStatus": "PENDING"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 409, "code": "INSUFFICIENT_STOCK", "message": "Not enough stock for this change"}
+```
+
 ## Admin returns, payments and invoices
 
 ### API-A103 List returns
@@ -6253,7 +7142,7 @@ Errors:
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | return_requests, return_items, refunds, shipments |
-| Business logic | Items, photos and history |
+| Business logic | Items, photos and history; includes source shipment, pickup mode and notes, decision per item and any shipping reimbursement |
 | Transaction | None (read only) |
 | Idempotency | Safe |
 | Rate limit (proposed) | 120 per minute per user or IP |
@@ -6262,7 +7151,7 @@ Errors:
 
 Success:
 ```json
-{"success": true, "statusCode": 200, "message": "Success", "data": {"returnId": 77, "items": [], "photos": []}}
+{"success": true, "statusCode": 200, "message": "Success", "data": {"returnId": 77, "sourceShipmentId": 4001, "pickupMode": "PROVIDER", "items": [{"orderItemId": 15001, "decision": null}], "photos": []}}
 ```
 
 Errors:
@@ -6285,12 +7174,12 @@ Errors:
 | Path parameters | id: positive integer |
 | Query parameters | None |
 | Request body | JSON, see below |
-| Validation | one destination; default is the sender |
+| Validation | one destination; default is the sender; pickupMode: PROVIDER (default) or MANUAL; MANUAL needs manualPickupMethod (CUSTOMER_COURIER or DEALER_COLLECT) and pickupNote |
 | Success status | 200 |
 | Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 503 PROVIDER_DOWN, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | return_requests, shipments, audit_logs, notifications |
-| Business logic | Books the reverse pickup |
-| Transaction | Status and shipment after provider success |
+| Business logic | PROVIDER books the reverse pickup. MANUAL books nothing; the admin arranges collection and records progress (BR-RET-06) |
+| Transaction | PROVIDER: status and shipment after provider success. MANUAL: single write |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
 | Edge cases | Unknown or foreign id returns NOT_FOUND |
@@ -6298,7 +7187,7 @@ Errors:
 
 Request:
 ```json
-{"destinationType":"WAREHOUSE","destinationWarehouseId":1}
+{"destinationType":"WAREHOUSE","destinationWarehouseId":1,"pickupMode":"MANUAL","manualPickupMethod":"CUSTOMER_COURIER","pickupNote":"No reverse pickup for this pincode"}
 ```
 
 Success:
@@ -6367,20 +7256,20 @@ Errors:
 | Path parameters | id: positive integer |
 | Query parameters | None |
 | Request body | JSON, see below |
-| Validation | every line inspected |
+| Validation | every line has inspectionResult (USABLE or DAMAGED) and decision (FULL, REDUCED or REJECTED); REDUCED needs approvedAmount above 0 and below the item paid share and applies only to a refund; REDUCED and REJECTED need reason, up to 500 |
 | Success status | 200 |
-| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 409 REFUND_EXCEEDS, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
 | Database dependencies | return_requests, return_items, order_items, warehouse_stock, dealer_stock, stock_movements, refunds, invoices, commission_entries, dealer_payable_entries |
-| Business logic | Usable stock returns to the destination; refund path creates refund, credit note and ledger changes; replacement path awaits a fulfilment |
+| Business logic | Records condition and the admin decision (BR-RET-05). Accepted usable stock returns to the destination; refund path creates the refund (waiting for Super Admin approval), credit note and ledger changes for the approved amount; replacement path awaits a fulfilment for accepted items; rejected items add no stock and the customer is told the reason |
 | Transaction | All effects together |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Edge cases | Unknown or foreign id returns NOT_FOUND; all items rejected gives INSPECTION_REJECTED, then send-back is recorded (A181); commission is cancelled in proportion to the approved amount (proposed; credit note for a reduced refund to be confirmed by the CA) |
 | Security | Permission checked; change is audit logged |
 
 Request:
 ```json
-{"items":[{"orderItemId":15001,"inspectionResult":"USABLE"}]}
+{"items":[{"orderItemId":15001,"inspectionResult":"DAMAGED","decision":"REDUCED","approvedAmount":150.0,"reason":"Item was used"}]}
 ```
 
 Success:
@@ -6457,7 +7346,7 @@ Errors:
 | Transaction | Fulfilment and stock |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Shipment is then created with the normal API as REPLACEMENT, without a new charge |
+| Edge cases | Shipment is then created with the normal API as REPLACEMENT, without a new charge; only items accepted at inspection; after delivery the replacement can itself be returned (BR-RET-07) |
 | Security | Permission checked; change is audit logged |
 
 Request:
@@ -6678,7 +7567,7 @@ Errors:
 | Transaction | Approval and amount check |
 | Idempotency | Idempotency-Key required |
 | Rate limit (proposed) | 60 per minute per user |
-| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Edge cases | Unknown or foreign id returns NOT_FOUND; a RETURN_SHIPPING reimbursement is not counted against the paid-amount limit |
 | Security | Permission checked; change is audit logged |
 
 Success:
@@ -6804,6 +7693,129 @@ Errors:
 {"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
 {"success": false, "statusCode": 409, "code": "NOT_READY", "message": "Document is not ready yet"}
 {"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A181 Record send-back of rejected item
+`POST /api/v1/admin/returns/{id}/send-back`
+
+| Item | Detail |
+|---|---|
+| Module | Admin returns, payments and invoices |
+| Purpose | Record that a rejected item was sent back to the customer |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `returns.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | only items with decision REJECTED and not yet sent back; note: required |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | return_requests, return_items, notifications, audit_logs |
+| Business logic | Records how each rejected item was returned to the customer (BR-RET-05); the request closes when nothing else is pending |
+| Transaction | Items and request status |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"items":[{"orderItemId":15001,"note":"Sent by courier, tracking XY123","sentBackAt":"2026-12-18T08:00:00Z"}]}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"status": "CLOSED"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A182 Update manual pickup
+`POST /api/v1/admin/returns/{id}/pickup-status`
+
+| Item | Detail |
+|---|---|
+| Module | Admin returns, payments and invoices |
+| Purpose | Record progress of a manually arranged pickup |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `returns.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | return APPROVED or PICKED_UP with pickupMode MANUAL; status: optional, only PICKED_UP; note: required |
+| Success status | 200 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | return_requests, notifications, audit_logs |
+| Business logic | Adds a note; PICKED_UP moves the return forward. Receiving is recorded with the receive API |
+| Transaction | Single write |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Unknown or foreign id returns NOT_FOUND |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"status":"PICKED_UP","note":"Dealer collected the item"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": {"status": "PICKED_UP"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+```
+
+### API-A183 Record return shipping reimbursement
+`POST /api/v1/admin/returns/{id}/shipping-reimbursement`
+
+| Item | Detail |
+|---|---|
+| Module | Admin returns, payments and invoices |
+| Purpose | Request repayment of courier cost paid by the customer |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `returns.update` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; Content-Type: application/json; Idempotency-Key: <unique per user action>; X-Request-Id: <optional> |
+| Path parameters | id: positive integer |
+| Query parameters | None |
+| Request body | JSON, see below |
+| Validation | return has pickupMode MANUAL with CUSTOMER_COURIER; amount above 0; note: required |
+| Success status | 201 |
+| Error status codes | 404 NOT_FOUND, 409 INVALID_STATE, 409 ALREADY_EXISTS, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 409 DUPLICATE_REQUEST, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | return_requests, refunds, audit_logs, notifications |
+| Business logic | Creates a MANUAL refund of source RETURN_SHIPPING that waits for payee details and Super Admin approval; it is outside the paid-amount limit (BR-RET-06) |
+| Transaction | Refund request and audit |
+| Idempotency | Idempotency-Key required |
+| Rate limit (proposed) | 60 per minute per user |
+| Edge cases | Only one reimbursement that is not FAILED per return |
+| Security | Permission checked; change is audit logged |
+
+Request:
+```json
+{"amount":120.0,"note":"Courier receipt checked"}
+```
+
+Success:
+```json
+{"success": true, "statusCode": 201, "message": "Success", "data": {"refundId": 802, "status": "AWAITING_DETAILS"}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 404, "code": "NOT_FOUND", "message": "Record not found"}
+{"success": false, "statusCode": 409, "code": "INVALID_STATE", "message": "Not allowed in the current status"}
+{"success": false, "statusCode": 409, "code": "ALREADY_EXISTS", "message": "A record with these values already exists"}
 ```
 
 ## Admin customers and partners
@@ -8194,6 +9206,78 @@ Errors:
 {"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
 ```
 
+### API-A177 Purchase report
+`GET /api/v1/admin/reports/purchases`
+
+| Item | Detail |
+|---|---|
+| Module | Admin reports |
+| Purpose | Purchase report with filters and export |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `reports.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); from, to: required dates, at most 366 days; format: json, csv or xlsx; supplierId; warehouseId; paymentStatus |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 EXPORT_TOO_LARGE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | purchase_orders, purchase_order_items, purchase_receipts, suppliers |
+| Business logic | Ordered and received value by supplier and item, with unpaid total |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 20 per 10 minutes per user |
+| Edge cases | Empty result is a success |
+| Security | Export needs reports.export and is audit logged; cells guarded against spreadsheet formula injection |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"supplierId": 4, "orderedAmount": 19100.0, "receivedAmount": 6200.0, "unpaidAmount": 19100.0}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "EXPORT_TOO_LARGE", "message": "Narrow the filters before exporting"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
+### API-A178 Material stock report
+`GET /api/v1/admin/reports/material-stock`
+
+| Item | Detail |
+|---|---|
+| Module | Admin reports |
+| Purpose | Material stock and movement report with export |
+| Authentication | Yes, admin or staff token |
+| Authorization | Permission `reports.read` (Super Admin always) |
+| Request headers | Authorization: Bearer <token>; X-Request-Id: <optional> |
+| Path parameters | None |
+| Query parameters | page, limit (A.4); from, to: required dates, at most 366 days; format: json, csv or xlsx; materialId; warehouseId; kind |
+| Request body | None |
+| Validation | Path and query values are type checked |
+| Success status | 200 |
+| Error status codes | 422 EXPORT_TOO_LARGE, 422 VALIDATION_FAILED, 401 UNAUTHENTICATED, 403 FORBIDDEN, 429 RATE_LIMITED, 500 INTERNAL_ERROR |
+| Database dependencies | material_stock, material_movements, materials |
+| Business logic | Opening, in, out and closing quantity per material and warehouse; value at standard cost |
+| Transaction | None (read only) |
+| Idempotency | Safe |
+| Rate limit (proposed) | 20 per 10 minutes per user |
+| Edge cases | Empty result is a success |
+| Security | Export needs reports.export and is audit logged; cells guarded against spreadsheet formula injection |
+
+Success:
+```json
+{"success": true, "statusCode": 200, "message": "Success", "data": [{"materialId": 7, "warehouseId": 1, "opening": 150, "in": 100, "out": 19.5, "closing": 230.5}], "meta": {"page": 1, "limit": 20, "total": 1, "totalPages": 1}}
+```
+
+Errors:
+```json
+{"success": false, "statusCode": 422, "code": "EXPORT_TOO_LARGE", "message": "Narrow the filters before exporting"}
+{"success": false, "statusCode": 422, "code": "VALIDATION_FAILED", "message": "Validation failed", "errors": [{"field": "quantity", "message": "Must be at least 1"}]}
+{"success": false, "statusCode": 401, "code": "UNAUTHENTICATED", "message": "Authentication is required or has expired"}
+```
+
 ## Partner auth and profile
 
 ### API-P001 Partner registration
@@ -9563,7 +10647,7 @@ Errors:
 | Transaction | Shipment and ledger effects |
 | Idempotency | Webhook event key |
 | Rate limit (proposed) | No user limit; provider verification and body size limit |
-| Edge cases | Unknown AWB is stored and flagged |
+| Edge cases | Unknown AWB is stored and flagged; a lost or damaged status, if the provider sends one, sets LOST or DAMAGED for admin decision (to verify) |
 | Security | Confirm authentication options in current provider documentation |
 
 Request:
@@ -9586,6 +10670,6 @@ Errors:
 ## C. Confirmed, proposed, pending, risks, future
 - **Confirmed:** business rules in document 03, including BR-API-01 to BR-API-05
 - **Proposed:** field names, status values and limits in this document (approved as design at P5-01, to be verified at implementation)
-- **Pending:** OQ-02 SMS provider; OQ-03 CA tax rules; email service for partner password reset
+- **Pending:** OQ-02 SMS provider; OQ-03 CA tax rules (including credit notes for reduced refunds and GST on purchases); email service for partner password reset
 - **Risks:** provider request and response formats must be checked against current Razorpay, Shiprocket and Firebase documentation; contracts marked existing were summarised from routes and validators and need field-level verification
 - **Future:** bulk product import, partner push notifications, customer support tickets

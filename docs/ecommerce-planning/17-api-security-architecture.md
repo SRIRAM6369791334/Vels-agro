@@ -39,7 +39,6 @@ Each token carries its audience and session id. Every request checks signature, 
 | Partner access | 30 minutes (BR-API-02; the example configuration has 8 hours) | Refresh |
 | Partner refresh | 1 day, or 30 days with remember-me (example configuration) | Rotated; revoked on password change or deactivation |
 | Admin | 8 hours (current code) | Log in again; revocable |
-| Registration | 15 minutes, single use | None |
 
 The Android app keeps tokens in Keystore-backed encrypted storage. The web clients currently manage their own tokens; moving refresh tokens to secure HTTP-only cookies is a future enhancement that needs CSRF protection when done.
 

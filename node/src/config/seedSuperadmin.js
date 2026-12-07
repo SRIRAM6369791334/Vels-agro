@@ -22,7 +22,7 @@ export const seedSuperadmin = async () => {
 
       console.log(`\n👑 Initial Superadmin Seeded:`);
       console.log(`   Email: ${email}`);
-      console.log(`   Password: ${rawPassword}`);
+      console.log(`   Password: [configured via SUPERADMIN_DEFAULT_PASSWORD]`);
       console.log(`   (Change password after initial deployment)\n`);
     }
   } catch (err) {

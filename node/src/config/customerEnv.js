@@ -1,0 +1,97 @@
+import { createHmac } from 'node:crypto';
+import env from './env.js';
+
+const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Settings of the customer (Android app) APIs. Values are read when used, so a
+ * missing customer secret never stops the admin and partner APIs from starting.
+ */
+function secret(name) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  if (value === env.JWT.SECRET) {
+    throw new Error(`${name} must differ from JWT_SECRET`);
+  }
+  if (env.isProduction && value.length < MIN_SECRET_LENGTH) {
+    throw new Error(`${name} is too short: use at least ${MIN_SECRET_LENGTH} characters in production`);
+  }
+  return value;
+}
+
+function positive(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+const customerEnv = {
+  get tokenSecret() {
+    return secret('CUSTOMER_JWT_SECRET');
+  },
+  get otpSecret() {
+    return secret('OTP_HASH_SECRET');
+  },
+  get smsProvider() {
+    return process.env.SMS_PROVIDER?.trim() || 'none';
+  },
+  /** Path of the Firebase service account JSON file. Keep the file outside the repository. */
+  get fcmServiceAccountFile() {
+    return process.env.FCM_SERVICE_ACCOUNT_FILE?.trim() || null;
+  },
+  /** All OTP messages of the last 24 hours, to cap the cost of SMS flooding. */
+  get otpDailyCeiling() {
+    return positive('OTP_DAILY_CEILING', 2000);
+  },
+  tokenIssuer: 'vels-api',
+  tokenAudience: 'vels-customer-app',
+  requestsPerIpMinute: positive('CUSTOMER_RATE_LIMIT_PER_MINUTE', 600),
+  readsPerCustomerMinute: 120,
+  writesPerCustomerMinute: 60,
+  jsonBodyLimit: '100kb',
+  isProduction: env.isProduction,
+  isTest: env.NODE_ENV === 'test',
+  accessTtlSeconds: 15 * 60,
+  refreshTtlMs: 30 * 24 * 60 * 60 * 1000,
+  refreshGraceMs: 30 * 1000,
+  otpTtlSeconds: 5 * 60,
+  otpResendSeconds: 30,
+  otpMaxAttempts: 5,
+  otpPerMobile10Min: 3,
+  otpPerMobileDay: 10,
+  otpPerIpHour: 20,
+  maxAddresses: 20,
+};
+
+export function hashOtp(mobile, otp) {
+  return createHmac('sha256', customerEnv.otpSecret).update(`${mobile}:${otp}`).digest('hex');
+}
+
+/** Problems that make a production deployment unsafe or incomplete. Never includes values. */
+export function productionWarnings() {
+  const warnings = [];
+  for (const name of ['CUSTOMER_JWT_SECRET', 'OTP_HASH_SECRET']) {
+    try {
+      secret(name);
+    } catch (error) {
+      warnings.push(error.message);
+    }
+  }
+  const [token, otp] = [process.env.CUSTOMER_JWT_SECRET?.trim(), process.env.OTP_HASH_SECRET?.trim()];
+  if (token && token === otp) {
+    warnings.push('CUSTOMER_JWT_SECRET and OTP_HASH_SECRET must be different');
+  }
+  if (customerEnv.smsProvider === 'none' || customerEnv.smsProvider === 'console') {
+    warnings.push('No real SMS provider: customer OTP login will not work');
+  }
+  if (!customerEnv.fcmServiceAccountFile) {
+    warnings.push('FCM_SERVICE_ACCOUNT_FILE is not set: push notifications are off');
+  }
+  if (!process.env.TRUST_PROXY) {
+    warnings.push('TRUST_PROXY is not set: behind a proxy all users share one IP for rate limits');
+  }
+  return warnings;
+}
+
+export default customerEnv;

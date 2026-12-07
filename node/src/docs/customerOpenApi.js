@@ -1,0 +1,186 @@
+// OpenAPI description of the customer APIs. Request bodies come from the zod
+// validators, so they stay the same as what the server accepts.
+import { z } from 'zod';
+import * as schema from '../validators/customerValidator.js';
+
+const body = (validator, example) => ({
+  required: true,
+  content: {
+    'application/json': {
+      schema: (({ $schema, ...rest }) => rest)(z.toJSONSchema(validator, { io: 'input' })),
+      example,
+    },
+  },
+});
+
+const idParam = { name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 }, description: 'Address id' };
+
+const ACCESS = [{ accessToken: [] }];
+const PUBLIC = [];
+
+function operation(tag, id, summary, security, { requestBody, parameters, success = 200, example = null, errors = [], note } = {}) {
+  const responses = {
+    [success]: {
+      description: 'Success',
+      content: {
+        'application/json': {
+          example: { success: true, statusCode: success, message: 'Success', data: example, meta: null },
+        },
+      },
+    },
+  };
+  const all = [...errors, '429 RATE_LIMITED', '500 INTERNAL_ERROR'];
+  if (security === ACCESS) all.unshift('401 UNAUTHENTICATED', '403 ACCOUNT_BLOCKED');
+  for (const entry of all) {
+    const [status, code] = entry.split(' ');
+    responses[status] ??= { description: '' };
+    responses[status].description += (responses[status].description ? ', ' : '') + code;
+  }
+  return {
+    tags: [tag],
+    summary: `${id} ${summary}`,
+    ...(note && { description: note }),
+    security,
+    ...(parameters && { parameters }),
+    ...(requestBody && { requestBody }),
+    responses,
+  };
+}
+
+const LOGIN = 'Login and register';
+const ACCOUNT = 'My account';
+const ADDRESS = 'Address';
+
+const address = {
+  fullName: 'Ravi Kumar',
+  phone: '+919800000001',
+  pincode: '625001',
+  addressLine: '12, North Street',
+  area: 'Anna Nagar',
+  landmark: 'Near bus stand',
+  cityDistrict: 'Madurai',
+  state: 'Tamil Nadu',
+  addressType: 'HOME',
+  isDefault: true,
+};
+const tokens = { accessToken: '<jwt>', refreshToken: '<token>', expiresInSeconds: 900, customer: { id: 1, fullName: 'Ravi Kumar' } };
+const profile = { id: 1, fullName: 'Ravi Kumar', mobile: '+919800000001', email: 'ravi@example.com', referredBy: null };
+
+export const customerOpenApi = {
+  openapi: '3.1.0',
+  info: {
+    title: 'Customer App API',
+    version: '1.0.0',
+    description: [
+      'Login, register, my account and address APIs of the Android app.',
+      '',
+      '**New customer:** 1. `POST /auth/register`  2. `POST /auth/otp/verify` with the OTP. The account is created and `accessToken` is returned.',
+      '',
+      '**Existing customer:** 1. `POST /auth/otp/request`  2. `POST /auth/otp/verify`.',
+      '',
+      'Then press **Authorize** and paste the `accessToken`. In development the OTP is printed in the server terminal.',
+    ].join('\n'),
+  },
+  servers: [{ url: '/api/v1/customer' }],
+  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }],
+  components: {
+    securitySchemes: {
+      accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'From OTP verify. 15 minutes' },
+    },
+  },
+  paths: {
+    '/auth/register': {
+      post: operation(LOGIN, 'API-C005', 'Register: send OTP', PUBLIC, {
+        requestBody: body(schema.registerSchema, { fullName: 'Ravi Kumar', mobile: '+919800000001', email: 'ravi@example.com' }),
+        example: { expiresInSeconds: 300, resendAfterSeconds: 30 },
+        note: 'Sends the OTP. Then call `/auth/otp/verify`. To resend, call this again. `email` and `referralCode` are optional.',
+        errors: ['409 ALREADY_EXISTS', '422 REFERRAL_INVALID', '422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
+      }),
+    },
+    '/auth/otp/verify': {
+      post: operation(LOGIN, 'API-C003', 'Verify OTP', PUBLIC, {
+        requestBody: body(schema.otpVerifySchema, { mobile: '+919800000001', otp: '123456', deviceLabel: 'Redmi Note' }),
+        example: { isNewCustomer: true, ...tokens },
+        note: 'After register: creates the account (`isNewCustomer: true`). After a login OTP: logs in (`isNewCustomer: false`). A login OTP of an unregistered number returns `{ "isNewCustomer": true, "registrationRequired": true }`.',
+        errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '403 ACCOUNT_BLOCKED', '422 VALIDATION_FAILED', '429 OTP_LIMIT'],
+      }),
+    },
+    '/auth/otp/request': {
+      post: operation(LOGIN, 'API-C002', 'Login: send OTP', PUBLIC, {
+        requestBody: body(schema.otpRequestSchema, { mobile: '+919800000001' }),
+        example: { expiresInSeconds: 300, resendAfterSeconds: 30 },
+        errors: ['422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
+      }),
+    },
+    '/auth/referral/{code}': {
+      get: operation(LOGIN, 'API-C004', 'Check referral code', PUBLIC, {
+        parameters: [{ name: 'code', in: 'path', required: true, schema: { type: 'string', maxLength: 20 } }],
+        example: { valid: true, partnerType: 'DEALER', partnerName: 'Sri Agro' },
+        errors: ['422 REFERRAL_INVALID'],
+      }),
+    },
+    '/auth/refresh': {
+      post: operation(LOGIN, 'API-C006', 'Refresh token', PUBLIC, {
+        requestBody: body(schema.refreshSchema, { refreshToken: '<paste refresh token>' }),
+        example: { accessToken: '<jwt>', refreshToken: '<new token>', expiresInSeconds: 900 },
+        note: 'Store the new refresh token. Send only one refresh call at a time.',
+        errors: ['401 SESSION_EXPIRED', '403 ACCOUNT_BLOCKED', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/auth/logout': {
+      post: operation(LOGIN, 'API-C007', 'Logout', ACCESS, {
+        requestBody: body(schema.logoutSchema, {}),
+        note: 'Send `pushToken` to stop notifications on this device.',
+      }),
+    },
+    '/me': {
+      get: operation(ACCOUNT, 'API-C008', 'My profile', ACCESS, { example: profile }),
+      patch: operation(ACCOUNT, 'API-C009', 'Update profile', ACCESS, {
+        requestBody: body(schema.profileUpdateSchema, { fullName: 'Ravi K', email: 'ravi@example.com' }),
+        example: profile,
+        errors: ['422 FIELD_NOT_EDITABLE', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/me/deletion': {
+      post: operation(ACCOUNT, 'API-C010', 'Delete account', ACCESS, {
+        requestBody: body(schema.deletionSchema, { otp: '123456' }),
+        note: 'Request an OTP for your own number first. This removes the account.',
+        errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '409 OPEN_ORDERS'],
+      }),
+    },
+    '/devices': {
+      put: operation(ACCOUNT, 'API-C011', 'Register push token', ACCESS, {
+        requestBody: body(schema.deviceSchema, { pushToken: '<fcm token>', appVersion: '1.0.0' }),
+        errors: ['422 VALIDATION_FAILED'],
+      }),
+    },
+    '/addresses': {
+      get: operation(ADDRESS, 'API-C012', 'List addresses', ACCESS, { example: [{ id: 1, ...address }] }),
+      post: operation(ADDRESS, 'API-C013', 'Add address', ACCESS, {
+        parameters: [{
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: { type: 'string', maxLength: 80 },
+          description: 'A new value for each new address, for example addr-001',
+        }],
+        requestBody: body(schema.addressSchema, address),
+        success: 201,
+        example: { id: 1 },
+        errors: ['409 LIMIT_REACHED', '409 DUPLICATE_REQUEST', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/addresses/{id}': {
+      put: operation(ADDRESS, 'API-C014', 'Update address', ACCESS, {
+        parameters: [idParam],
+        requestBody: body(schema.addressSchema, address),
+        example: { id: 1 },
+        errors: ['404 NOT_FOUND', '422 VALIDATION_FAILED'],
+      }),
+      delete: operation(ADDRESS, 'API-C015', 'Delete address', ACCESS, { parameters: [idParam], errors: ['404 NOT_FOUND'] }),
+    },
+    '/addresses/{id}/default': {
+      post: operation(ADDRESS, 'API-C016', 'Set default address', ACCESS, { parameters: [idParam], errors: ['404 NOT_FOUND'] }),
+    },
+  },
+};

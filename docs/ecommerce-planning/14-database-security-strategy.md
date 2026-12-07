@@ -1,6 +1,6 @@
 # 14. Database Security Strategy
 
-Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 ## 1. Confirmed requirements
@@ -19,7 +19,7 @@ HTTPS only; audit logs for money, stock and status changes; bank and UPI details
 | Secret | Passwords, OTPs, refresh and reset tokens | One-way hash only |
 | Highly sensitive | Bank account, IFSC, UPI id (refunds, settlement accounts) | Encrypted by the application (authenticated encryption); key outside the database; masked in responses |
 | Personal | Name, mobile, email, addresses, invoices | Access by permission and ownership; excluded from logs |
-| Business confidential | Dealer amounts, commission, rates | Permission controlled and audited |
+| Business confidential | Dealer amounts, commission, rates, supplier details, purchase costs and payments | Permission controlled and audited |
 | Public | Active catalogue, banners, published pages | Served through the API |
 
 Card data is never received or stored.

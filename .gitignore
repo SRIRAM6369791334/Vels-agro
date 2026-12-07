@@ -22,6 +22,10 @@ playwright/.cache/
 !.env.example
 !.env.sample
 
+# Firebase service account keys
+*service-account*.json
+*firebase-adminsdk*.json
+
 # Logs
 logs
 *.log
@@ -60,3 +64,6 @@ Thumbs.db
 *.bak
 *.tmp
 *.temp
+
+# Local database backups
+node/backups/

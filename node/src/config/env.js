@@ -15,6 +15,22 @@ const requireEnv = (key) => {
   return value.trim();
 };
 
+const parseOrigins = (...values) =>
+  values
+    .flatMap((value) => (value ? String(value).split(',') : []))
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+const frontendUrl = (process.env.FRONTEND_URL || '').trim();
+const clientUrl = (process.env.CLIENT_URL || '').trim();
+const allowedOrigins = Array.from(new Set(parseOrigins(frontendUrl, clientUrl)));
+
+if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
+  console.warn(
+    '⚠️ Configuration Warning: Neither FRONTEND_URL nor CLIENT_URL is set. Browser CORS requests will be blocked in production.'
+  );
+}
+
 export const env = {
   PORT: Number(process.env.PORT) || 5000,
   NODE_ENV: process.env.NODE_ENV || 'development',
@@ -46,7 +62,9 @@ export const env = {
   },
 
   // CORS & Rate Limiting
-  CLIENT_URL: requireEnv('CLIENT_URL'),
+  FRONTEND_URL: frontendUrl,
+  CLIENT_URL: clientUrl || frontendUrl || 'http://localhost:5173',
+  ALLOWED_ORIGINS: allowedOrigins,
   RATE_LIMIT_MAX: Number(process.env.RATE_LIMIT_MAX) || 100
 };
 

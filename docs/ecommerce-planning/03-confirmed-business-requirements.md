@@ -1,6 +1,6 @@
 # 03. Confirmed Business Requirements
 
-Status: **Draft for review. Not finalized.**
+Status: **Draft for review. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Basis: Phase 1 and Phase 2 answers, approval of P2-42 (requirements and PR-01 to PR-20), Phase 3 approval (P3-01), answers OQ-05 to OQ-15 and Phase 4 approval (P4-01) and Phase 5 approval (P5-01). Independent review is pending.
 Date: 2026-12-03
 
@@ -23,6 +23,9 @@ Date: 2026-12-03
 | BR-AUTH-01 | Customer registration collects full name, mobile, optional email and an optional dealer or mechanic referral code |
 | BR-AUTH-02 | Customer login is by phone OTP only. Login is compulsory to use the app |
 | BR-AUTH-03 | The mobile number cannot be edited. Email is optional and editable |
+| BR-AUTH-04 | There is no account recovery for a lost or changed mobile number; the customer registers a new account (OQ-17) |
+| BR-AUTH-05 | Admin staff passwords are changed only by a Super Admin reset; staff have no self-service password change or forgot password |
+| BR-AUTH-06 | The Super Admin password is changed only by a server script run by the developer; there is no API or screen for it |
 | BR-ADR-01 | Address: full name, phone, pincode, house no/building/street, area/village/taluk, landmark (optional), city/district, state |
 | BR-ADR-02 | Multiple addresses, full CRUD, type Home/Farm/Shop/Work, one default |
 | BR-ACC-01 | My Account: profile, wishlist, cart, orders, alerts, offers and coupons |
@@ -63,6 +66,13 @@ Date: 2026-12-03
 | BR-INV-03 | Stock-in, stock-out, manual adjustment, low-stock and out-of-stock views, movement history |
 | BR-WH-01 | Multiple warehouses and stock transfers in the first release, using the existing warehouse screens. Cycle counts and capacity come later |
 | BR-INV-04 | Dealers update their own stock; admin can view and adjust it |
+| BR-PUR-01 | Purchasing APIs are included in the first release: suppliers, purchase orders and goods received, with received goods increasing stock. Details: BR-PUR-02 to BR-PUR-07 |
+| BR-PUR-02 | Purchasing covers both finished spare parts for resale and raw materials and packaging |
+| BR-PUR-03 | Turning materials into products is recorded by manual entries: material stock out and product stock in. There is no production module in the first release |
+| BR-PUR-04 | Purchase order states follow the existing screen: draft, sent, partial, received, cancelled. Stock increases only by the quantity actually received |
+| BR-PUR-05 | A purchase order is marked unpaid or paid, with payment date and reference number; no supplier invoices, part payments or supplier ledger in the first release |
+| BR-PUR-06 | Raw material and packaging stock is kept per warehouse; a purchase order receipt adds to the chosen warehouse |
+| BR-PUR-07 | Materials can be transferred between warehouses with the same process as products: requested, dispatched, received |
 
 ### 1.6 Orders, dealer fulfilment and shipping
 | ID | Requirement |
@@ -105,6 +115,7 @@ Date: 2026-12-03
 |---|---|
 | BR-REV-01 | Star rating and comment after delivery; visible only after admin approval |
 | BR-NOT-01 | In-app alerts and Android push notifications; admin offers to all or specific customers |
+| BR-NOT-02 | Dealers learn of new assignments and the admin of new orders through lists with a new-item count badge in the web applications; no SMS or email for this in the first release |
 | BR-ADM-01 | Multiple staff with role and permission control. Example roles: Super Admin, Inventory Manager, Order Manager, Dealer Manager, Staff |
 | BR-RPT-01 | Sales (overall, product, category, customer, dealer), order, payment, inventory, stock movement, shipment, revenue, commission, return/refund and dealer payment reports; filters; Excel/CSV export |
 
@@ -124,7 +135,11 @@ Date: 2026-12-03
 | BR-OFF-05 | A coupon becomes usable again when its order is fully cancelled, including payment failure and auto-cancel, while still valid |
 | BR-CAN-02 | "Shipped" means the shipment (AWB) has been created; the customer cannot cancel those items afterwards |
 | BR-RET-04 | The admin selects the return destination at approval (default: the sender). Stock is added there after the item is received and checked |
+| BR-RET-05 | When a returned item fails inspection the admin decides case by case: full refund, reduced refund or rejection. A reason is mandatory and the customer is alerted; a rejected item sent back is recorded by the admin. Any refund needs Super Admin approval |
+| BR-RET-06 | When courier reverse pickup is not available the admin arranges the return case by case (customer sends by own courier with the cost reimbursed, or a nearby dealer collects) and records status and note manually; a reimbursement with the refund needs Super Admin approval |
+| BR-RET-07 | A replacement item can be returned again within a new return window counted from its delivery; the admin approves and decides refund or replacement |
 | BR-SHP-04 | For a prepaid RTO the admin decides: re-ship, full refund, or refund less shipping |
+| BR-SHP-05 | For a parcel lost or damaged in transit the admin decides case by case: send again or refund (refund approved by Super Admin). The admin also decides the dealer amount |
 | BR-PAY-05 | The admin marks COD remittance manually, order by order |
 
 ### 1.12 Answers after Phase 4
@@ -161,12 +176,18 @@ Date: 2026-12-03
 | PD-10 | GSTIN required for dealers, optional for mechanics; a temporary password must be changed at first login |
 | PD-11 | Purge technical data only: OTPs 30 days, completed jobs 30 days, webhook payloads 180 days; audit logs kept |
 | PD-12 | Commission and dealer payments are marked paid by any role holding that permission |
+| PD-13 | Marking a purchase order sent only records the step; nothing is emailed to the supplier |
+| PD-14 | Goods above the ordered quantity are not accepted; cancelling a partly received order cancels only the remainder |
+| PD-15 | A payment status can be corrected back to unpaid with a note |
+| PD-16 | A re-sent lost parcel has no new charge or invoice; refunded or cancelled lost units are recorded as cancelled without stock return |
+| PD-17 | A reduced refund applies to refunds only (a replacement is accepted or rejected); commission reduces in proportion |
+| PD-18 | Units rejected after inspection cannot be requested for return again |
 
 ## 3. Pending requirements
 | ID | Question | Blocks |
 |---|---|---|
 | OQ-02 | SMS OTP provider | Integration build only |
-| OQ-03 | CA confirmation of GST invoicing for dealer-fulfilled items (assumption: company invoice) | Database design sign-off |
+| OQ-03 | CA confirmation of GST invoicing for dealer-fulfilled items (assumption: company invoice), credit notes for reduced refunds and lost parcels, and whether GST on purchases must be recorded | Database design sign-off |
 
 ## 4. Identified risks
 | ID | Risk |
@@ -176,6 +197,9 @@ Date: 2026-12-03
 | RSK-03 | Commission or dealer amounts already paid may need recovery after a return |
 | RSK-04 | Dealer stock accuracy depends on dealers updating it |
 | RSK-05 | The existing backend has two data and authentication stacks (see document 07) |
+| RSK-08 | Without recovery, a customer who loses the number loses access to old orders, invoices and refund status; if the operator reassigns the number, its new holder can log in to the old account and see its data |
+| RSK-09 | Because only the Super Admin sets staff passwords, the Super Admin knows them; actions under a staff login cannot be attributed to that person with certainty |
+| RSK-10 | A leaked or forgotten Super Admin password cannot be changed until a person with server access runs the script; that person can set the password of the account that approves refunds |
 
 ## 5. Future enhancements (out of first release)
 Cycle counts and warehouse capacity, customer support tickets, loyalty points, iOS, customer website, additional languages.

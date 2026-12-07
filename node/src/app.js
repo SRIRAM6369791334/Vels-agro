@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
+import swaggerUi from 'swagger-ui-express';
 import env from './config/env.js';
 import { pool } from './config/db.js';
 import { sendSuccess, sendError } from './utils/response.js';
@@ -15,8 +16,19 @@ import authRoutes from './routes/authRoutes.js';
 import dashboardUserRoutes from './routes/dashboardUserRoutes.js';
 import roleRoutes from './routes/roleRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
+import customerRoutes from './routes/customerRoutes.js';
+import { customerOpenApi } from './docs/customerOpenApi.js';
+import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
 
 const app = express();
+
+// Number of proxies in front of the server (for example 1 behind Nginx or Render), so that
+// rate limits and logs use the real client IP.
+const trustProxyRaw = process.env.TRUST_PROXY?.trim();
+const proxyHops = trustProxyRaw ? Number(trustProxyRaw) : process.env.RENDER ? 1 : 0;
+if (Number.isInteger(proxyHops) && proxyHops > 0) {
+  app.set('trust proxy', proxyHops);
+}
 
 // 1. Gzip/Brotli Payload Compression
 app.use(compression());
@@ -24,21 +36,35 @@ app.use(compression());
 // 2. Security Headers via Helmet
 app.use(helmet());
 
-// 3. Production CORS Configuration strictly from env
-const allowedOrigins = env.CLIENT_URL.split(',').map((origin) => origin.trim());
+// 3. Production CORS Configuration strictly from env (FRONTEND_URL + optional CLIENT_URL)
+const devOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3000'
+];
+const allowedOrigins = new Set([
+  ...env.ALLOWED_ORIGINS,
+  ...(!env.isProduction ? devOrigins : [])
+]);
 
 app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      if (allowedOrigins.indexOf(origin) !== -1 || !env.isProduction) {
+      const normalizedOrigin = origin.replace(/\/+$/, '');
+      if (
+        allowedOrigins.has(normalizedOrigin) ||
+        (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin))
+      ) {
         return callback(null, true);
       }
       return callback(new Error(`CORS policy blocked access from origin: ${origin}`));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key', 'X-Request-Id'],
+    exposedHeaders: ['X-Request-Id', 'Retry-After']
   })
 );
 
@@ -48,6 +74,8 @@ const apiLimiter = rateLimit({
   max: env.RATE_LIMIT_MAX,
   standardHeaders: true,
   legacyHeaders: false,
+  // The customer app has its own limits (see customerHttp.js).
+  skip: (req) => req.originalUrl.startsWith('/api/v1/customer'),
   message: {
     success: false,
     statusCode: 429,
@@ -56,6 +84,7 @@ const apiLimiter = rateLimit({
 });
 
 app.use('/api/v1/', apiLimiter);
+app.use('/api/v1/customer', customerGate, customerErrorMiddleware);
 
 // 5. Body Parsers
 app.use(express.json({ limit: '10mb' }));
@@ -70,6 +99,13 @@ app.get('/', (req, res) => {
   });
 });
 
+app.get('/health', (req, res) => {
+  return res.status(200).json({
+    status: 'ok',
+    timestamp: new Date().toISOString()
+  });
+});
+
 app.get('/api/health', async (req, res) => {
   let dbStatus = 'disconnected';
   try {
@@ -77,23 +113,34 @@ app.get('/api/health', async (req, res) => {
     conn.release();
     dbStatus = 'connected';
   } catch (err) {
-    dbStatus = `error: ${err.message}`;
+    dbStatus = env.isProduction ? 'error' : `error: ${err.message}`;
   }
 
   return sendSuccess(res, 200, 'Health check passed', {
     status: 'healthy',
     database: {
-      name: env.DB.NAME,
+      ...(!env.isProduction && { name: env.DB.NAME }),
       status: dbStatus
     },
     uptime: process.uptime()
   });
 });
 
+// Swagger page of the customer APIs. Off in production unless SWAGGER_ENABLED=true.
+if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
+  app.get('/api/docs.json', (req, res) => res.json(customerOpenApi));
+  app.use(
+    '/api/docs',
+    swaggerUi.serve,
+    swaggerUi.setup(customerOpenApi, { customSiteTitle: 'Customer App API', swaggerOptions: { persistAuthorization: true } })
+  );
+}
+
 // 7. API v1 Routes Mounting
 // The portal auth router is mounted first so it owns /login, /refresh, /me,
 // /sessions, /password and /logout. Unmatched legacy aliases such as
 // /admin/login and /dashboard/login fall through to the existing router.
+app.use('/api/v1/customer', customerRoutes);
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/auth', authRoutes);

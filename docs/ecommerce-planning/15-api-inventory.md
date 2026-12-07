@@ -1,6 +1,6 @@
 # 15. API Inventory
 
-Status: **Phase 5 approved by the owner (P5-01). Independent review pending. Not finalized.**
+Status: **Phase 5 approved by the owner (P5-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No controllers, routes or other code are part of this phase.
@@ -9,10 +9,10 @@ No controllers, routes or other code are part of this phase.
 | Audience | APIs | Of which existing (reuse or move) |
 |---|---|---|
 | Customer (Android app) | 57 | 0 |
-| Admin web | 155 | 20 |
+| Admin web | 183 | 20 |
 | Dealer and mechanic web | 34 | 15 |
 | Webhooks | 2 | 0 |
-| **Total** | **248** | **35** |
+| **Total** | **276** | **35** |
 
 ## 2. Inventory
 
@@ -22,8 +22,8 @@ No controllers, routes or other code are part of this phase.
 | API-C001 | GET | `/api/v1/customer/app-config` | App configuration | public | New |
 | API-C002 | POST | `/api/v1/customer/auth/otp/request` | Request OTP | public | New |
 | API-C003 | POST | `/api/v1/customer/auth/otp/verify` | Verify OTP | public | New |
-| API-C004 | GET | `/api/v1/customer/auth/referral/{code}` | Check referral code | registration | New |
-| API-C005 | POST | `/api/v1/customer/auth/register` | Register customer | registration | New |
+| API-C004 | GET | `/api/v1/customer/auth/referral/{code}` | Check referral code | public | New |
+| API-C005 | POST | `/api/v1/customer/auth/register` | Register customer | public | New |
 | API-C006 | POST | `/api/v1/customer/auth/refresh` | Refresh tokens | public | New |
 | API-C007 | POST | `/api/v1/customer/auth/logout` | Logout | customer | New |
 
@@ -190,6 +190,31 @@ No controllers, routes or other code are part of this phase.
 | API-A060 | GET | `/api/v1/admin/dealer-stock` | Dealer stock | dealer_stock.read | New |
 | API-A061 | PUT | `/api/v1/admin/dealer-stock/{dealershipId}/{productId}` | Adjust dealer stock | dealer_stock.update | New |
 
+### Admin purchasing
+| ID | Method | URL | Name | Access | Origin |
+|---|---|---|---|---|---|
+| API-A156 | GET | `/api/v1/admin/suppliers` | List suppliers | suppliers.read | New |
+| API-A157 | GET | `/api/v1/admin/suppliers/{id}` | Get supplier | suppliers.read | New |
+| API-A158 | POST | `/api/v1/admin/suppliers` | Create supplier | suppliers.create | New |
+| API-A159 | PATCH | `/api/v1/admin/suppliers/{id}` | Update supplier | suppliers.update | New |
+| API-A160 | DELETE | `/api/v1/admin/suppliers/{id}` | Delete supplier | suppliers.delete | New |
+| API-A161 | GET | `/api/v1/admin/materials` | List materials | materials.read | New |
+| API-A162 | GET | `/api/v1/admin/materials/{id}` | Get material | materials.read | New |
+| API-A163 | POST | `/api/v1/admin/materials` | Create material | materials.create | New |
+| API-A164 | PATCH | `/api/v1/admin/materials/{id}` | Update material | materials.update | New |
+| API-A165 | DELETE | `/api/v1/admin/materials/{id}` | Delete material | materials.delete | New |
+| API-A166 | GET | `/api/v1/admin/material-inventory` | Material stock overview | material_inventory.read | New |
+| API-A167 | POST | `/api/v1/admin/material-inventory/adjustments` | Change material stock | material_inventory.update | New |
+| API-A168 | GET | `/api/v1/admin/material-inventory/movements` | Material stock movements | material_inventory.read | New |
+| API-A169 | GET | `/api/v1/admin/purchase-orders` | List purchase orders | purchase_orders.read | New |
+| API-A170 | GET | `/api/v1/admin/purchase-orders/{id}` | Get purchase order | purchase_orders.read | New |
+| API-A171 | POST | `/api/v1/admin/purchase-orders` | Create purchase order | purchase_orders.create | New |
+| API-A172 | PATCH | `/api/v1/admin/purchase-orders/{id}` | Update purchase order | purchase_orders.update | New |
+| API-A173 | POST | `/api/v1/admin/purchase-orders/{id}/send` | Mark purchase order sent | purchase_orders.update | New |
+| API-A174 | POST | `/api/v1/admin/purchase-orders/{id}/receipts` | Receive goods | purchase_orders.update | New |
+| API-A175 | POST | `/api/v1/admin/purchase-orders/{id}/cancel` | Cancel purchase order | purchase_orders.update | New |
+| API-A176 | POST | `/api/v1/admin/purchase-orders/{id}/payment` | Set purchase payment status | purchase_orders.approve | New |
+
 ### Admin offers and content
 | ID | Method | URL | Name | Access | Origin |
 |---|---|---|---|---|---|
@@ -242,6 +267,8 @@ No controllers, routes or other code are part of this phase.
 | API-A100 | POST | `/api/v1/admin/shipments/{id}/status` | Manual shipment status | orders.override | New |
 | API-A101 | POST | `/api/v1/admin/shipments/{id}/rto-decision` | RTO decision | shipments.update | New |
 | API-A102 | POST | `/api/v1/admin/shipments/{id}/cod-received` | Mark COD received | payments.update | New |
+| API-A179 | POST | `/api/v1/admin/shipments/{id}/loss-report` | Report lost or damaged parcel | shipments.update | New |
+| API-A180 | POST | `/api/v1/admin/shipments/{id}/loss-resolution` | Resolve lost or damaged parcel | shipments.approve | New |
 
 ### Admin returns, payments and invoices
 | ID | Method | URL | Name | Access | Origin |
@@ -262,6 +289,9 @@ No controllers, routes or other code are part of this phase.
 | API-A116 | POST | `/api/v1/admin/refunds/{id}/complete` | Complete manual refund | super_admin | New |
 | API-A117 | GET | `/api/v1/admin/invoices` | List invoices | invoices.read | New |
 | API-A118 | GET | `/api/v1/admin/invoices/{id}/download` | Download invoice | invoices.read | New |
+| API-A181 | POST | `/api/v1/admin/returns/{id}/send-back` | Record send-back of rejected item | returns.update | New |
+| API-A182 | POST | `/api/v1/admin/returns/{id}/pickup-status` | Update manual pickup | returns.update | New |
+| API-A183 | POST | `/api/v1/admin/returns/{id}/shipping-reimbursement` | Record return shipping reimbursement | returns.update | New |
 
 ### Admin customers and partners
 | ID | Method | URL | Name | Access | Origin |
@@ -311,6 +341,8 @@ No controllers, routes or other code are part of this phase.
 | API-A153 | GET | `/api/v1/admin/reports/commission` | Commission report | reports.read | New |
 | API-A154 | GET | `/api/v1/admin/reports/returns-refunds` | Return and refund report | reports.read | New |
 | API-A155 | GET | `/api/v1/admin/reports/dealer-payments` | Dealer payment report | reports.read | New |
+| API-A177 | GET | `/api/v1/admin/reports/purchases` | Purchase report | reports.read | New |
+| API-A178 | GET | `/api/v1/admin/reports/material-stock` | Material stock report | reports.read | New |
 
 ### Partner auth and profile
 | ID | Method | URL | Name | Access | Origin |
@@ -390,3 +422,10 @@ No controllers, routes or other code are part of this phase.
 | PUT `/api/v1/partner/sales-targets/{period}` | PUT /api/v1/sales-targets/{period} |
 
 Paths marked "same path" in the contracts do not move. Moving a path requires the existing web client to change at the same time.
+
+## 4. Classification
+- **Confirmed requirements:** business rules in document 03, including BR-API-01 to BR-API-05
+- **Proposed technical decisions:** the endpoint list and names (design approved at P5-01)
+- **Pending requirements:** OQ-02, OQ-03 and document 22; some answers may add endpoints
+- **Identified risks:** existing APIs not verified field by field
+- **Future enhancements:** document 03, section 5

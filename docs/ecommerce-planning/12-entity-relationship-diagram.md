@@ -1,6 +1,6 @@
 # 12. Entity Relationship Diagrams
 
-Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -49,7 +49,26 @@ erDiagram
   warehouses ||--o{ stock_transfers : from_warehouse_id
   warehouses ||--o{ stock_transfers : to_warehouse_id
   stock_transfers ||--o{ stock_transfer_items : transfer_id
-  products ||--o{ stock_transfer_items : product_id
+  products |o--o{ stock_transfer_items : product_id
+  materials |o--o{ stock_transfer_items : material_id
+```
+
+## Purchasing and materials
+```mermaid
+erDiagram
+  suppliers |o--o{ materials : default_supplier_id
+  materials ||--o{ material_stock : material_id
+  warehouses ||--o{ material_stock : warehouse_id
+  materials ||--o{ material_movements : material_id
+  warehouses ||--o{ material_movements : warehouse_id
+  suppliers ||--o{ purchase_orders : supplier_id
+  warehouses ||--o{ purchase_orders : warehouse_id
+  purchase_orders ||--o{ purchase_order_items : purchase_order_id
+  products |o--o{ purchase_order_items : product_id
+  materials |o--o{ purchase_order_items : material_id
+  purchase_orders ||--o{ purchase_receipts : purchase_order_id
+  purchase_receipts ||--o{ purchase_receipt_items : purchase_receipt_id
+  purchase_order_items ||--o{ purchase_receipt_items : purchase_order_item_id
 ```
 
 ## Offers, cart and wishlist
@@ -98,6 +117,7 @@ erDiagram
   order_items ||--o{ fulfilment_items : order_item_id
   fulfilments |o--o{ shipments : fulfilment_id
   return_requests |o--o{ shipments : return_request_id
+  shipments ||--o{ return_requests : source_shipment_id
   shipments ||--o{ shipment_events : shipment_id
   orders ||--o{ return_requests : order_id
   customers ||--o{ return_requests : customer_id
@@ -153,7 +173,14 @@ No foreign key relationships: app_settings, audit_logs, background_jobs, idempot
 |---|---|
 | `*_by_type` and `*_by_id` | Staff live in two existing tables |
 | `banners.link_target_id` | Target table depends on `link_type` |
-| `stock_movements.reference_id`, `refunds.source_id`, `notifications.reference_id` | Target depends on the reference type |
+| `stock_movements.reference_id`, `material_movements.reference_id`, `refunds.source_id`, `notifications.reference_id` | Target depends on the reference type |
 
 ## Pending / risks
 These references are validated by the service layer only.
+
+## Classification
+- **Confirmed requirements:** the business rules in document 03
+- **Proposed technical decisions:** the entities and relationships shown (design approved at P4-01)
+- **Pending requirements:** OQ-03 and document 22
+- **Identified risks:** diagrams were not render-tested
+- **Future enhancements:** document 10, section 2.4

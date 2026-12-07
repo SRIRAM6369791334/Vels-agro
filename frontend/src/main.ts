@@ -5338,7 +5338,8 @@ async function Nd() {
     try {
       const token = localStorage.getItem('Vels:token');
       if (token) {
-        fetch('/api/v1/auth/logout', {
+        const apiBase = ((import.meta as any).env?.VITE_API_URL || '/api/v1').trim().replace(/\/+$/, '');
+        fetch(`${apiBase}/auth/logout`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

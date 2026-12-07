@@ -1,6 +1,6 @@
 # 07. System Architecture
 
-Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.**
+Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 Requirement IDs refer to document 03.
 
@@ -116,6 +116,7 @@ At order placement stock is reduced from a warehouse automatically: the default 
 | M16 | Notifications | Alerts and push |
 | M17 | Reports | Reports and export |
 | M18 | Audit and security | Audit log, rate limits |
+| M19 | Purchasing | Suppliers, materials, material stock, purchase orders, goods received (added after BR-PUR-01) |
 
 ### 4.1 Dependency mapping
 
@@ -200,7 +201,7 @@ sequenceDiagram
 | Portal users, sessions, dealerships | Reuse and extend | Approval status, referral code, pickup location |
 | `settlement_accounts` | Reuse and extend | Dealer and mechanic payouts |
 | `sales_targets` | Unchanged | Outside this scope |
-| Commerce data | New | All modules M04 to M17 |
+| Commerce data | New | All modules M04 to M17 and M19 |
 | Admin web screens | Connect | Replace mock data with Admin APIs module by module |
 | Dealer web screens | Connect | Use Partner APIs |
 

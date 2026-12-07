@@ -1,6 +1,6 @@
 # 10. Database Schema
 
-Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -35,7 +35,7 @@ Based on migration files and the Prisma schema in the repository. **The live dat
 | settlement_accounts | Partner payout account. Bank columns become optional so a UPI-only mechanic can be paid |
 | audit_logs | Existing audit trail. Only the changed column is listed |
 
-### 2.3 New tables required (52)
+### 2.3 New tables required (60)
 | Area | Table | Purpose |
 |---|---|---|
 | Customer and identity | customers | Customer accounts for the Android app |
@@ -56,6 +56,14 @@ Based on migration files and the Prisma schema in the repository. **The live dat
 | Inventory | stock_movements | Append-only history of every stock change |
 | Inventory | stock_transfers | Transfers between warehouses |
 | Inventory | stock_transfer_items | Products in a transfer |
+| Purchasing and materials | suppliers | Suppliers the company buys from |
+| Purchasing and materials | materials | Raw materials and packaging |
+| Purchasing and materials | material_stock | Material stock per warehouse |
+| Purchasing and materials | material_movements | Append-only material stock history |
+| Purchasing and materials | purchase_orders | Orders placed with suppliers |
+| Purchasing and materials | purchase_order_items | Purchase order lines (product or material) |
+| Purchasing and materials | purchase_receipts | Goods receipts |
+| Purchasing and materials | purchase_receipt_items | Received quantities |
 | Offers, cart and wishlist | offers | Automatic product and category offers |
 | Offers, cart and wishlist | coupons | Coupon codes |
 | Offers, cart and wishlist | coupon_redemptions | Use of a coupon by a customer |
@@ -190,6 +198,21 @@ Based on migration files and the Prisma schema in the repository. **The live dat
 | notification_campaigns | coupon_id | coupons.id | many to zero or one | RESTRICT |
 | notifications | customer_id | customers.id | many to one | CASCADE |
 | notifications | campaign_id | notification_campaigns.id | many to zero or one | SET NULL |
+| materials | default_supplier_id | suppliers.id | many to zero or one | RESTRICT |
+| material_stock | warehouse_id | warehouses.id | many to one | RESTRICT |
+| material_stock | material_id | materials.id | many to one | RESTRICT |
+| material_movements | material_id | materials.id | many to one | RESTRICT |
+| material_movements | warehouse_id | warehouses.id | many to one | RESTRICT |
+| purchase_orders | supplier_id | suppliers.id | many to one | RESTRICT |
+| purchase_orders | warehouse_id | warehouses.id | many to one | RESTRICT |
+| purchase_order_items | purchase_order_id | purchase_orders.id | many to one | CASCADE |
+| purchase_order_items | product_id | products.id | many to zero or one | RESTRICT |
+| purchase_order_items | material_id | materials.id | many to zero or one | RESTRICT |
+| purchase_receipts | purchase_order_id | purchase_orders.id | many to one | RESTRICT |
+| purchase_receipt_items | purchase_receipt_id | purchase_receipts.id | many to one | RESTRICT |
+| purchase_receipt_items | purchase_order_item_id | purchase_order_items.id | many to one | RESTRICT |
+| stock_transfer_items | material_id | materials.id | many to zero or one | RESTRICT |
+| return_requests | source_shipment_id | shipments.id | many to one | RESTRICT |
 
 ## 4. Normalization analysis
 - The design targets third normal form: masters (products, categories, brands, warehouses, partners) are stored once and referenced
@@ -203,14 +226,17 @@ Based on migration files and the Prisma schema in the repository. **The live dat
 |---|---|---|
 | DI-01 | Stock is never negative | Unsigned column, conditional update |
 | DI-02 | One live coupon use per customer | Unique key with generated flag |
-| DI-03 | Cancelled plus returned never exceeds ordered quantity | Check and locked order |
-| DI-04 | Total refunds never exceed amount paid | Locked payment row in service |
+| DI-03 | Cancelled plus refunded returns never exceed ordered quantity; for each delivered shipment line, units under return never exceed units delivered in that shipment (DC-04) | Check and locked order |
+| DI-04 | Total refunds never exceed amount paid; return shipping reimbursements are counted separately (DC-03) | Locked payment row in service |
 | DI-05 | A payment or webhook is applied once | Unique gateway ids and event key |
 | DI-06 | Commission and dealer entries are not duplicated | Unique `source_key` |
 | DI-07 | Referrer of a customer never changes | Service rule, audit |
 | DI-08 | Issued invoices are never edited or deleted | Service rule; correction by credit note |
 | DI-09 | Exactly one default warehouse, one default address per customer | Transaction in service |
 | DI-10 | Paid ledger entries are not changed; corrections are adjustment rows | Service rule |
+| DI-11 | Material stock is never negative | Unsigned column, conditional update |
+| DI-12 | Received quantity never exceeds ordered quantity; stock rises only by received quantity | Locked purchase order |
+| DI-13 | A lost or damaged shipment is resolved only once | Locked shipment row |
 
 ## 6. Transaction management strategy
 Default isolation: InnoDB repeatable read, with explicit row locks. External calls (Razorpay, Shiprocket, SMS, push) are never made inside a database transaction; intent is saved, committed, then processed with an idempotency key.
@@ -223,8 +249,11 @@ Default isolation: InnoDB repeatable read, with explicit row locks. External cal
 | Dealer accepts | fulfilment, company stock release, dealer stock reduce, movements, payable entry |
 | Create shipment (after provider success) | shipment, invoice, invoice items, number sequence, status |
 | Cancel item | cancellation, quantities, stock, refund request, commission, payable, totals |
-| Receive return | inspection, stock, refund or replacement, credit note, ledger adjustments |
+| Receive return | inspection, admin decision per item, stock for accepted usable items, refund or replacement, credit note, ledger adjustments |
 | Mark payout paid | payout and linked ledger entries |
+| Receive purchase | lock order, receipt and items, received quantities, product or material stock, movements, order status |
+| Material adjustment or transfer | material stock and movements |
+| Resolve lost or damaged parcel | lock shipment, resolution; re-send: stock, movements and new shipment intent; refund or cancel: cancellation record without stock return, refund request, commission, dealer ledger, totals |
 
 If the shipment provider succeeds but saving fails, a reconciliation job matches by provider order id.
 
@@ -239,17 +268,17 @@ If the shipment provider succeeds but saving fails, a reconciliation job matches
 ## 8. Soft delete and hard delete strategy
 | Data | Method |
 |---|---|
-| Products, categories, subcategories, brands, offers, coupons, banners, addresses | Soft delete (`deleted_at`) |
+| Products, categories, subcategories, brands, offers, coupons, banners, addresses, suppliers, materials | Soft delete (`deleted_at`) |
 | Customers | Anonymise and mark DELETED; keep financial records |
 | Partners, warehouses | Deactivate |
-| Orders, payments, refunds, invoices, ledgers, stock movements, audit logs | Never deleted (confirmed, OQ-14) |
+| Orders, payments, refunds, invoices, ledgers, stock movements, material movements, purchase orders and receipts, audit logs | Never deleted (confirmed, OQ-14) |
 | Cart, wishlist, devices, sessions | Hard delete allowed |
 | OTPs, idempotency keys, completed jobs, processed webhooks | Purged after a retention period (proposed: 30, 2, 30 and 180 days). Audit logs are not purged |
 
 Unique values of soft-deleted rows (SKU, coupon code, referral code) stay reserved. Category and subcategory names stay reserved too; restoring is preferred to re-creating.
 
 ## 9. Audit trail strategy
-Reuse `audit_logs` for staff, partner, customer and system actions: price, stock, setting, role, order status override, refund, payout, approval and payout detail changes, with before and after values. Secrets, OTPs and bank details are never written. `order_status_history`, `shipment_events` and `stock_movements` hold operational history. Audit rows are append only.
+Reuse `audit_logs` for staff, partner, customer and system actions: price, stock, setting, role, order status override, refund, payout, approval, purchase order, purchase payment, material stock, lost parcel resolution, return decision and payout detail changes, with before and after values. Secrets, OTPs and bank details are never written. `order_status_history`, `shipment_events` and `stock_movements` hold operational history. Audit rows are append only.
 
 ## 10. Database security strategy
 See document 14.

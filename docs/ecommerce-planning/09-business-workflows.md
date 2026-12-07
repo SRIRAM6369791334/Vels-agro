@@ -1,6 +1,6 @@
 # 09. Business Workflows
 
-Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.**
+Status: **Phase 3 approved by the owner (P3-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 Workflows implement the confirmed requirements in document 03. Status names are proposed.
 
@@ -57,6 +57,7 @@ flowchart TD
   D --> H[Invoice generated]
   H --> I[Shipped: AWB created] --> P[Packed] --> J[Picked up] --> K[Out for delivery] --> L[Delivered]
   J --> M[RTO]
+  J --> X[Lost or damaged: see W13]
   M --> N{Prepaid: admin decides}
   N --> O[Re-ship, full refund, or refund less shipping]
 ```
@@ -73,16 +74,23 @@ flowchart TD
 ### W06 Return, refund and replacement
 ```mermaid
 flowchart TD
-  A[Delivered item within window] --> B[Request: refund or replacement, reason]
+  A[Delivered item within window of that shipment] --> B[Request: refund or replacement, reason]
   B --> C{Admin approves?}
   C -- No --> D[Rejected]
-  C -- Yes, admin selects destination --> E[Reverse pickup]
-  E --> F[Item received and checked]
-  F --> G{Choice}
-  G -- Refund online --> H[Razorpay refund]
-  G -- Refund COD --> I[Customer gives UPI or bank, admin transfers]
-  G -- Replacement in stock --> J[New shipment, no charge]
-  G -- Replacement out of stock --> K[Admin switches to refund, customer alerted]
+  C -- Yes, admin selects destination --> E{Reverse pickup available?}
+  E -- Yes --> E1[Courier reverse pickup]
+  E -- No --> E2[Manual: customer courier or dealer collects, status noted]
+  E1 --> F[Item received and checked]
+  E2 --> F
+  E2 -. customer paid courier .-> R[Reimbursement: Super Admin approves]
+  F --> Q{Admin decision per item}
+  Q -- Rejected with reason --> S[Customer alerted, item sent back and recorded]
+  Q -- Full or reduced refund --> G{Online or COD}
+  G -- Online --> H[Razorpay refund after Super Admin approval]
+  G -- COD --> I[Customer gives UPI or bank, admin transfers]
+  Q -- Replacement accepted --> J{In stock?}
+  J -- Yes --> K[New shipment, no charge; can be returned again]
+  J -- No --> L[Admin switches to refund, customer alerted]
 ```
 A refund creates a credit note and cancels or later deducts commission.
 
@@ -109,7 +117,7 @@ stateDiagram-v2
 The dealer uploads an invoice; the system produces a monthly statement.
 
 ### W09 Stock transfer between warehouses
-Request, dispatch from source (stock leaves), receive at destination (stock arrives), with movement records at each step.
+Request, dispatch from source (stock leaves), receive at destination (stock arrives), with movement records at each step. Products and materials use the same process (BR-PUR-07).
 
 ### W10 Review
 Delivered item, customer submits stars and comment, pending, admin approves or rejects, approved reviews are shown.
@@ -117,14 +125,40 @@ Delivered item, customer submits stars and comment, pending, admin approves or r
 ### W11 Offers and notifications
 Admin creates an offer or coupon, chooses all customers, one customer or a dealer's referred customers, activates it; matching customers receive an in-app alert and push.
 
+### W12 Purchasing
+```mermaid
+stateDiagram-v2
+  [*] --> Draft: staff creates order
+  Draft --> Sent: marked sent
+  Sent --> Partial: some goods received
+  Sent --> Received: all goods received
+  Partial --> Received: remainder received
+  Draft --> Cancelled
+  Sent --> Cancelled
+  Partial --> Cancelled: remainder only
+```
+Each receipt adds only the received quantity to the order warehouse: product stock for products, material stock for materials. Payment is only marked (unpaid or paid with date and reference). Materials used to make products are recorded manually: material stock out, then product stock in.
+
+### W13 Parcel lost or damaged in transit
+```mermaid
+flowchart TD
+  A[Shipment marked lost or damaged] --> B{Admin decides}
+  B -- Send again --> C[Stock taken again, new shipment, no new charge]
+  B -- Refund, prepaid --> D[Units cancelled, refund waits for Super Admin, credit note, commission cancelled]
+  B -- Cancel, COD --> E[Units cancelled, nothing to refund]
+  A --> F[Admin sets dealer amount for a dealer parcel]
+```
+The lost goods add no stock back.
+
 ## 2. Status summary (proposed)
 | Object | Statuses |
 |---|---|
 | Order | Payment Pending, Placed, Confirmed, Partially Shipped, Shipped, Partially Delivered, Delivered, Cancelled |
-| Shipment | Shipped (AWB created), Packed, Picked Up, Out for Delivery, Delivered, Delivery Failed, RTO, Cancelled |
+| Shipment | Shipped (AWB created), Packed, Picked Up, Out for Delivery, Delivered, Delivery Failed, RTO, Lost, Damaged, Cancelled |
 | Dealer assignment | Requested, Accepted, Rejected, Reassigned |
 | Payment | Created, Paid, Failed, Partially Refunded, Refunded, COD Pending, COD Collected |
-| Return | Requested, Approved, Rejected, Picked Up, Received, Refund Pending, Refunded, Replacement Shipped, Closed |
+| Return | Requested, Approved, Rejected, Picked Up, Received, Refund Pending, Refunded, Replacement Shipped, Inspection Rejected, Closed |
+| Purchase order | Draft, Sent, Partial, Received, Cancelled; payment Unpaid or Paid |
 
 The order status is derived from its items and shipments.
 

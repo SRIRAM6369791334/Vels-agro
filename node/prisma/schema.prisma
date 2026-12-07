@@ -33,6 +33,7 @@ model User {
   passwordResets    PasswordResetRequest[]
   settlementAccounts SettlementAccount[]
   salesTargets      SalesTarget[]
+  partnerProfile     PartnerProfile?
 
   @@map("users")
 }
@@ -130,4 +131,148 @@ model SalesTarget {
 
   @@unique([userId, period])
   @@map("sales_targets")
+}
+
+// ---- Customer accounts (docs/ecommerce-planning/11-database-data-dictionary.md) ----
+
+model PartnerProfile {
+  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  userId          Int       @unique @map("user_id")
+  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  partnerType     String    @map("partner_type") @db.VarChar(10)
+  referralCode    String?   @unique @map("referral_code") @db.VarChar(20)
+  status          String    @default("PENDING") @db.VarChar(20)
+  source          String    @db.VarChar(10)
+  address         String    @db.VarChar(255)
+  area            String    @db.VarChar(150)
+  pincode         String    @db.Char(6)
+  gstin           String?   @db.VarChar(15)
+  rejectionReason String?   @map("rejection_reason") @db.VarChar(255)
+  approvedAt      DateTime? @map("approved_at")
+  approvedByType  String?   @map("approved_by_type") @db.VarChar(20)
+  approvedById    BigInt?   @map("approved_by_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  customers Customer[]
+
+  @@index([status, partnerType])
+  @@map("partner_profiles")
+}
+
+model Customer {
+  id                BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  fullName          String          @map("full_name") @db.VarChar(150)
+  mobile            String?         @unique @db.VarChar(15)
+  email             String?         @db.VarChar(191)
+  referrerPartnerId BigInt?         @map("referrer_partner_id") @db.UnsignedBigInt
+  referrer          PartnerProfile? @relation(fields: [referrerPartnerId], references: [id], onDelete: Restrict)
+  status            String          @default("ACTIVE") @db.VarChar(20)
+  mobileVerifiedAt  DateTime        @map("mobile_verified_at")
+  deletedAt         DateTime?       @map("deleted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  sessions  CustomerSession[]
+  devices   CustomerDevice[]
+  addresses CustomerAddress[]
+
+  @@index([referrerPartnerId])
+  @@index([status, createdAt])
+  @@map("customers")
+}
+
+model CustomerOtp {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  mobile            String    @db.VarChar(15)
+  otpHash           String    @map("otp_hash") @db.Char(64)
+  purpose           String    @default("LOGIN") @db.VarChar(20)
+  attemptCount      Int       @default(0) @map("attempt_count") @db.UnsignedTinyInt
+  expiresAt         DateTime  @map("expires_at")
+  consumedAt        DateTime? @map("consumed_at")
+  ipAddress         String?   @map("ip_address") @db.VarChar(45)
+  providerMessageId String?   @map("provider_message_id") @db.VarChar(100)
+  pendingFullName   String?   @map("pending_full_name") @db.VarChar(150)
+  pendingEmail      String?   @map("pending_email") @db.VarChar(191)
+  pendingReferrerId BigInt?   @map("pending_referrer_id") @db.UnsignedBigInt
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([mobile, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([expiresAt])
+  @@index([createdAt])
+  @@map("customer_otps")
+}
+
+model CustomerSession {
+  id                String    @id @default(uuid()) @db.Char(36)
+  customerId        BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer          Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  refreshTokenHash  String    @unique @map("refresh_token_hash") @db.Char(64)
+  previousTokenHash String?   @map("previous_token_hash") @db.Char(64)
+  deviceLabel       String?   @map("device_label") @db.VarChar(180)
+  expiresAt         DateTime  @map("expires_at")
+  lastActiveAt      DateTime  @default(now()) @map("last_active_at")
+  revokedAt         DateTime? @map("revoked_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([customerId, revokedAt])
+  @@index([previousTokenHash])
+  @@index([expiresAt])
+  @@map("customer_sessions")
+}
+
+model CustomerDevice {
+  id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId BigInt   @map("customer_id") @db.UnsignedBigInt
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  pushToken  String   @unique @map("push_token") @db.VarChar(255)
+  appVersion String?  @map("app_version") @db.VarChar(20)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([customerId, isActive])
+  @@map("customer_devices")
+}
+
+model CustomerAddress {
+  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId   BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer     Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  fullName     String    @map("full_name") @db.VarChar(150)
+  phone        String    @db.VarChar(15)
+  pincode      String    @db.Char(6)
+  addressLine  String    @map("address_line") @db.VarChar(255)
+  area         String    @db.VarChar(150)
+  landmark     String?   @db.VarChar(150)
+  cityDistrict String    @map("city_district") @db.VarChar(100)
+  state        String    @db.VarChar(80)
+  addressType  String    @default("HOME") @map("address_type") @db.VarChar(10)
+  isDefault    Boolean   @default(false) @map("is_default")
+  deletedAt    DateTime? @map("deleted_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([customerId, deletedAt, isDefault])
+  @@map("customer_addresses")
+}
+
+model IdempotencyKey {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  scope          String   @db.VarChar(40)
+  ownerId        BigInt   @map("owner_id") @db.UnsignedBigInt
+  idemKey        String   @map("idem_key") @db.VarChar(80)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  responseStatus Int?     @map("response_status") @db.UnsignedSmallInt
+  responseBody   Json?    @map("response_body")
+  expiresAt      DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([scope, ownerId, idemKey])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
 }

@@ -20,7 +20,7 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE_URL: string = import.meta.env.VITE_API_URL;
+const API_BASE_URL: string = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
 if (!API_BASE_URL) {
   console.error('FATAL: VITE_API_URL is missing in environment variables (.env).');

@@ -1,10 +1,21 @@
 services:
-  # Option 1: Render Static Site (Recommended: 100% Free, Zero Sleep, Fast Global CDN & Instant HTTPS)
+  # 1. Node.js Backend API (Render Free Web Service)
+  - type: web
+    name: vels-agro-api
+    runtime: node
+    plan: free
+    rootDir: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+
+  # 2. Admin Panel SPA (Render Static Site - Free, Zero Sleep, Global CDN)
   - type: web
     name: vels-agro-admin
-    env: static
-    buildCommand: npm run build
-    staticPublishPath: frontend/dist
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
     routes:
       - type: rewrite
         source: /*

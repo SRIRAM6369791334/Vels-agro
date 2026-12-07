@@ -5,12 +5,16 @@ import env from './src/config/env.js';
 import { initDB, closePool } from './src/config/db.js';
 import { seedSuperadmin } from './src/config/seedSuperadmin.js';
 import { disconnectPrisma } from './src/config/prismaClient.js';
+import { productionWarnings } from './src/config/customerEnv.js';
 
 const PORT = env.PORT;
 
 async function startServer() {
   const server = app.listen(PORT, '0.0.0.0', async () => {
     console.log(`🚀 Server running on http://0.0.0.0:${PORT} [${env.NODE_ENV}]`);
+    if (env.isProduction) {
+      productionWarnings().forEach((warning) => console.warn(`⚠️ Customer API: ${warning}`));
+    }
     const dbConnected = await initDB();
     if (dbConnected) {
       await seedSuperadmin();

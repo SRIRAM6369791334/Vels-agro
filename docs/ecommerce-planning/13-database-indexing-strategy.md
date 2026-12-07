@@ -1,6 +1,6 @@
 # 13. Database Indexing Strategy
 
-Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -29,12 +29,15 @@ Up to 1,000 products and 1,000 customers; typical API response under 1 second; s
 | Monthly commission | commission_entries (partner_id, status, earned_at) |
 | COD pending remittance | shipments (cod_received_at, status) |
 | Alerts | notifications (customer_id, read_at, created_at) |
+| Open purchase orders | purchase_orders (status, created_at) |
+| Low material stock | material_stock (material_id, quantity) |
+| Material history | material_movements (material_id, created_at) |
 
 ## 4. Index list
 | Table | Unique | Other indexes |
 |---|---|---|
 | customers | mobile | referrer_partner_id; status, created_at |
-| customer_otps | - | mobile, created_at; ip_address, created_at; expires_at |
+| customer_otps | - | mobile, created_at; ip_address, created_at; expires_at; created_at |
 | customer_sessions | refresh_token_hash | customer_id, revoked_at; expires_at |
 | customer_devices | push_token | customer_id, is_active |
 | customer_addresses | - | customer_id, deleted_at, is_default |
@@ -51,7 +54,15 @@ Up to 1,000 products and 1,000 customers; typical API response under 1 second; s
 | dealer_stock | (dealership_id, product_id) | product_id, quantity |
 | stock_movements | - | product_id, created_at; warehouse_id, created_at; dealership_id, created_at; reference_type, reference_id |
 | stock_transfers | transfer_number | status, created_at; from_warehouse_id; to_warehouse_id |
-| stock_transfer_items | (transfer_id, product_id) | - |
+| stock_transfer_items | (transfer_id, product_id), (transfer_id, material_id) | material_id |
+| suppliers | - | name; is_active |
+| materials | code | kind, is_active; default_supplier_id; name |
+| material_stock | (warehouse_id, material_id) | material_id, quantity |
+| material_movements | - | material_id, created_at; warehouse_id, created_at; reference_type, reference_id |
+| purchase_orders | po_number | status, created_at; supplier_id, created_at; warehouse_id; payment_status, created_at |
+| purchase_order_items | (purchase_order_id, product_id), (purchase_order_id, material_id) | product_id; material_id |
+| purchase_receipts | receipt_number | purchase_order_id, received_on |
+| purchase_receipt_items | (purchase_receipt_id, purchase_order_item_id) | purchase_order_item_id |
 | offers | - | is_active, starts_at, ends_at; product_id; category_id; subcategory_id |
 | coupons | code | audience, is_active, ends_at; customer_id; partner_id |
 | coupon_redemptions | (coupon_id, customer_id, active_flag), (order_id) | customer_id |
@@ -68,7 +79,7 @@ Up to 1,000 products and 1,000 customers; typical API response under 1 second; s
 | fulfilment_items | (fulfilment_id, order_item_id) | order_item_id |
 | shipments | provider_order_id, awb_number | fulfilment_id; return_request_id; status, created_at; delivered_at; cod_received_at, status |
 | shipment_events | (shipment_id, status, event_at) | shipment_id, event_at |
-| return_requests | return_number | status, created_at; order_id; customer_id, created_at |
+| return_requests | return_number | status, created_at; order_id; source_shipment_id; customer_id, created_at |
 | return_items | (return_request_id, order_item_id) | order_item_id |
 | invoices | invoice_number | order_id; shipment_id; original_invoice_id; issued_at |
 | invoice_items | - | invoice_id; order_item_id |

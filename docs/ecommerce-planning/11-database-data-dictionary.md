@@ -1,6 +1,6 @@
 # 11. Database Data Dictionary
 
-Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.**
+Status: **Phase 4 approved by the owner (P4-01). Independent review pending. Not finalized.** Revised 2026-12-04 for design changes DC-01 to DC-05 (P8-01); **the revision is awaiting the owner's approval**.
 Date: 2026-12-03
 
 No SQL or migration files are part of this phase.
@@ -53,10 +53,13 @@ No SQL or migration files are part of this phase.
 | consumed_at | DATETIME(3) | Yes | NULL |  | Single use | NULL |
 | ip_address | VARCHAR(45) | Yes | NULL |  | For rate limiting | 203.0.113.10 |
 | provider_message_id | VARCHAR(100) | Yes | NULL |  | From SMS provider | msg_123 |
+| pending_full_name | VARCHAR(150) | Yes | NULL |  | Register form, until the OTP is used or replaced | Ravi |
+| pending_email | VARCHAR(191) | Yes | NULL |  | Register form | NULL |
+| pending_referrer_id | BIGINT UNSIGNED | Yes | NULL |  | Referrer checked at register | NULL |
 | created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-03 06:30:00.000 |
 
 - Check constraints: purpose in ('LOGIN','REGISTER')
-- Indexes: mobile, created_at; ip_address, created_at; expires_at
+- Indexes: mobile, created_at; ip_address, created_at; expires_at; created_at
 - Business rules: A new OTP invalidates earlier unused ones for the same mobile; Rows older than 30 days are purged (proposed)
 
 ### customer_sessions
@@ -68,6 +71,7 @@ No SQL or migration files are part of this phase.
 | id | CHAR(36) | No | none | PK | UUID | 7b0c1f2e-0000-4000-8000-000000000001 |
 | customer_id | BIGINT UNSIGNED | No | none | FK customers.id (on delete CASCADE) | Owner | 101 |
 | refresh_token_hash | CHAR(64) | No | none | UQ | SHA-256; rotated on each refresh | ab31... |
+| previous_token_hash | CHAR(64) | Yes | NULL |  | Hash of the token before the last rotation; detects reuse (added at implementation) | NULL |
 | device_label | VARCHAR(180) | Yes | NULL |  | From the app | Redmi Note |
 | expires_at | DATETIME(3) | No | none |  | Refresh lifetime | 2027-01-02 06:30:00.000 |
 | last_active_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | Updated on refresh | 2026-12-03 06:30:00.000 |
@@ -75,7 +79,7 @@ No SQL or migration files are part of this phase.
 | created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-03 06:30:00.000 |
 
 - Unique: refresh_token_hash
-- Indexes: customer_id, revoked_at; expires_at
+- Indexes: customer_id, revoked_at; previous_token_hash; expires_at
 - References: customer_id -> customers.id
 
 ### customer_devices
@@ -301,7 +305,7 @@ No SQL or migration files are part of this phase.
 - Check constraints: selling_price > 0 and selling_price <= mrp; gst_rate between 0 and 100; weight_kg > 0
 - Indexes: category_id, subcategory_id, is_active; brand_id, is_active; is_active, selling_price; is_featured, is_active; part_number; FULLTEXT(name, search_text)
 - References: category_id -> categories.id; subcategory_id -> subcategories.id; brand_id -> brands.id
-- Referenced by: cart_items, coupons, dealer_stock, offers, order_items, product_images, product_related, product_reviews, stock_movements, stock_transfer_items, warehouse_stock, wishlist_items
+- Referenced by: cart_items, coupons, dealer_stock, offers, order_items, product_images, product_related, product_reviews, stock_movements, stock_transfer_items, warehouse_stock, wishlist_items, purchase_order_items
 
 ### product_images
 **Class:** New  
@@ -357,7 +361,7 @@ No SQL or migration files are part of this phase.
 | updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
 
 - Unique: code, pickup_location_code
-- Referenced by: fulfilments, order_item_allocations, return_requests, stock_movements, stock_transfers, warehouse_stock
+- Referenced by: fulfilments, order_item_allocations, return_requests, stock_movements, stock_transfers, warehouse_stock, material_movements, material_stock, purchase_orders
 
 ### warehouse_stock
 **Class:** New  
@@ -406,10 +410,10 @@ No SQL or migration files are part of this phase.
 | product_id | BIGINT UNSIGNED | No | none | FK products.id (on delete RESTRICT) | Product | 55 |
 | warehouse_id | BIGINT UNSIGNED | Yes | NULL | FK warehouses.id (on delete RESTRICT) | Set for company stock | 1 |
 | dealership_id | INT | Yes | NULL | FK dealerships.id (on delete RESTRICT) | Set for dealer stock | NULL |
-| movement_type | VARCHAR(30) | No | none |  | STOCK_IN, STOCK_OUT, ADJUSTMENT, ORDER, CANCEL, RETURN, RTO, TRANSFER_OUT, TRANSFER_IN, DEALER_ACCEPT, DEALER_REPORT | ORDER |
+| movement_type | VARCHAR(30) | No | none |  | STOCK_IN, STOCK_OUT, ADJUSTMENT, ORDER, CANCEL, RETURN, RTO, TRANSFER_OUT, TRANSFER_IN, DEALER_ACCEPT, DEALER_REPORT, PURCHASE_RECEIPT, RESHIP | ORDER |
 | quantity_change | INT | No | none |  | Signed, not zero | -2 |
 | balance_after | INT UNSIGNED | No | none |  | Balance after the change | 38 |
-| reference_type | VARCHAR(30) | Yes | NULL |  | ORDER, FULFILMENT, RETURN, TRANSFER | ORDER |
+| reference_type | VARCHAR(30) | Yes | NULL |  | ORDER, FULFILMENT, RETURN, TRANSFER, PURCHASE_RECEIPT, SHIPMENT | ORDER |
 | reference_id | BIGINT UNSIGNED | Yes | NULL |  | Id of the reference | 9001 |
 | note | VARCHAR(255) | Yes | NULL |  | Required for ADJUSTMENT | NULL |
 | created_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
@@ -447,20 +451,208 @@ No SQL or migration files are part of this phase.
 
 ### stock_transfer_items
 **Class:** New  
-**Purpose:** Products in a transfer
+**Purpose:** Products and materials in a transfer
 
 | Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
 |---|---|---|---|---|---|---|
 | id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
 | transfer_id | BIGINT UNSIGNED | No | none | FK stock_transfers.id (on delete CASCADE) | Parent | 12 |
-| product_id | BIGINT UNSIGNED | No | none | FK products.id (on delete RESTRICT) | Product | 55 |
-| quantity | INT UNSIGNED | No | none |  | Greater than 0 | 20 |
-| received_quantity | INT UNSIGNED | Yes | NULL |  | At most quantity; shortage noted | 20 |
+| item_type | VARCHAR(10) | No | PRODUCT |  | PRODUCT or MATERIAL (BR-PUR-07) | PRODUCT |
+| product_id | BIGINT UNSIGNED | Yes | NULL | FK products.id (on delete RESTRICT) | When PRODUCT | 55 |
+| material_id | BIGINT UNSIGNED | Yes | NULL | FK materials.id (on delete RESTRICT) | When MATERIAL | NULL |
+| quantity | DECIMAL(12,3) | No | none |  | Greater than 0; whole number for products | 20.000 |
+| received_quantity | DECIMAL(12,3) | Yes | NULL |  | At most quantity; shortage noted | 20.000 |
 | created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-03 06:30:00.000 |
 
-- Unique: (transfer_id, product_id)
-- Check constraints: quantity > 0; received_quantity <= quantity
-- References: transfer_id -> stock_transfers.id; product_id -> products.id
+- Unique: (transfer_id, product_id), (transfer_id, material_id)
+- Check constraints: exactly one of product_id, material_id matching item_type; quantity > 0; received_quantity <= quantity
+- References: transfer_id -> stock_transfers.id; product_id -> products.id; material_id -> materials.id
+
+## Purchasing and materials
+
+### suppliers
+**Class:** New  
+**Purpose:** Suppliers the company buys from
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| name | VARCHAR(180) | No | none |  | 2-180 characters | Sri Steel Traders |
+| contact_person | VARCHAR(150) | Yes | NULL |  | Optional | Ravi |
+| phone | VARCHAR(15) | Yes | NULL |  | Format checked | +919800000002 |
+| email | VARCHAR(191) | Yes | NULL |  | Format checked | sales@example.com |
+| address | VARCHAR(500) | Yes | NULL |  | Optional | 12 Mill Road |
+| gstin | VARCHAR(15) | Yes | NULL |  | Format checked when given | (supplier GSTIN) |
+| country | VARCHAR(80) | No | India |  | From the existing screen | India |
+| lead_days | SMALLINT UNSIGNED | Yes | NULL |  | Usual supply time in days | 7 |
+| is_active | TINYINT(1) | No | 1 |  | Inactive suppliers cannot receive new orders | 1 |
+| deleted_at | DATETIME(3) | Yes | NULL |  | Soft delete | NULL |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+| updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
+
+- Indexes: name; is_active
+- Referenced by: materials, purchase_orders
+
+### materials
+**Class:** New  
+**Purpose:** Raw materials and packaging (not sold to customers)
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| code | VARCHAR(60) | No | none | UQ | Unique material code | RM-001 |
+| name | VARCHAR(180) | No | none |  | 2-180 characters | Steel flat 6 mm |
+| kind | VARCHAR(10) | No | none |  | RAW or PACKAGING | RAW |
+| unit | VARCHAR(20) | No | none |  | Unit of measure | kg |
+| default_supplier_id | BIGINT UNSIGNED | Yes | NULL | FK suppliers.id (on delete RESTRICT) | Preferred supplier | 1 |
+| standard_cost | DECIMAL(12,2) | No | 0.00 |  | Per unit, INR | 62.00 |
+| reorder_level | DECIMAL(12,3) | No | 0 |  | Low stock threshold | 100.000 |
+| is_active | TINYINT(1) | No | 1 |  | Inactive materials cannot be ordered | 1 |
+| deleted_at | DATETIME(3) | Yes | NULL |  | Soft delete | NULL |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+| updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
+
+- Unique: code
+- Check constraints: kind in ('RAW','PACKAGING'); standard_cost >= 0
+- Indexes: kind, is_active; default_supplier_id; name
+- References: default_supplier_id -> suppliers.id
+- Referenced by: material_movements, material_stock, purchase_order_items, stock_transfer_items
+
+### material_stock
+**Class:** New  
+**Purpose:** Current material stock per warehouse
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| warehouse_id | BIGINT UNSIGNED | No | none | FK warehouses.id (on delete RESTRICT) | Warehouse | 1 |
+| material_id | BIGINT UNSIGNED | No | none | FK materials.id (on delete RESTRICT) | Material | 7 |
+| quantity | DECIMAL(12,3) UNSIGNED | No | 0 |  | Never negative | 250.500 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+| updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
+
+- Unique: (warehouse_id, material_id)
+- Indexes: material_id, quantity
+- References: warehouse_id -> warehouses.id; material_id -> materials.id
+
+### material_movements
+**Class:** New  
+**Purpose:** Append-only history of every material stock change
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| material_id | BIGINT UNSIGNED | No | none | FK materials.id (on delete RESTRICT) | Material | 7 |
+| warehouse_id | BIGINT UNSIGNED | No | none | FK warehouses.id (on delete RESTRICT) | Warehouse | 1 |
+| movement_type | VARCHAR(30) | No | none |  | PURCHASE_RECEIPT, STOCK_IN, STOCK_OUT, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN | STOCK_OUT |
+| quantity_change | DECIMAL(12,3) | No | none |  | Signed, not zero | -20.000 |
+| balance_after | DECIMAL(12,3) UNSIGNED | No | none |  | Balance after the change | 230.500 |
+| reference_type | VARCHAR(30) | Yes | NULL |  | PURCHASE_RECEIPT or TRANSFER | NULL |
+| reference_id | BIGINT UNSIGNED | Yes | NULL |  | Id of the reference | NULL |
+| note | VARCHAR(255) | Yes | NULL |  | Required for manual entries | Used for blade batch |
+| created_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
+| created_by_id | BIGINT | Yes | NULL |  | Id in admin_users or dashboard_users (no FK: two tables) | 3 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+
+- Check constraints: quantity_change <> 0
+- Indexes: material_id, created_at; warehouse_id, created_at; reference_type, reference_id
+- References: material_id -> materials.id; warehouse_id -> warehouses.id
+- Business rules: Never updated or deleted; corrections are new rows
+
+### purchase_orders
+**Class:** New  
+**Purpose:** Orders placed with suppliers
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| po_number | VARCHAR(30) | No | none | UQ | Generated | PO-000021 |
+| supplier_id | BIGINT UNSIGNED | No | none | FK suppliers.id (on delete RESTRICT) | Supplier | 4 |
+| warehouse_id | BIGINT UNSIGNED | No | none | FK warehouses.id (on delete RESTRICT) | Receiving warehouse | 1 |
+| status | VARCHAR(10) | No | DRAFT |  | DRAFT, SENT, PARTIAL, RECEIVED, CANCELLED | SENT |
+| expected_date | DATE | Yes | NULL |  | Expected arrival | 2026-12-15 |
+| total_amount | DECIMAL(12,2) | No | 0.00 |  | Sum of lines at entered cost | 15500.00 |
+| payment_status | VARCHAR(10) | No | UNPAID |  | UNPAID or PAID (BR-PUR-05) | UNPAID |
+| paid_on | DATE | Yes | NULL |  | Required when PAID | NULL |
+| payment_reference | VARCHAR(60) | Yes | NULL |  | Required when PAID | NULL |
+| notes | VARCHAR(500) | Yes | NULL |  | Optional | NULL |
+| sent_at | DATETIME(3) | Yes | NULL |  | Marked sent | NULL |
+| received_at | DATETIME(3) | Yes | NULL |  | Fully received | NULL |
+| cancelled_at | DATETIME(3) | Yes | NULL |  | Order or remainder cancelled | NULL |
+| cancel_reason | VARCHAR(255) | Yes | NULL |  | Required when cancelled | NULL |
+| version | INT UNSIGNED | No | 1 |  | Rejects stale updates | 1 |
+| created_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
+| created_by_id | BIGINT | Yes | NULL |  | Id in admin_users or dashboard_users (no FK: two tables) | 3 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+| updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
+
+- Unique: po_number
+- Check constraints: payment_status <> 'PAID' or (paid_on and payment_reference present)
+- Indexes: status, created_at; supplier_id, created_at; warehouse_id; payment_status, created_at
+- References: supplier_id -> suppliers.id; warehouse_id -> warehouses.id
+- Referenced by: purchase_order_items, purchase_receipts
+
+### purchase_order_items
+**Class:** New  
+**Purpose:** Lines of a purchase order: a product or a material
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| purchase_order_id | BIGINT UNSIGNED | No | none | FK purchase_orders.id (on delete CASCADE) | Parent | 21 |
+| item_type | VARCHAR(10) | No | none |  | PRODUCT or MATERIAL (BR-PUR-02) | MATERIAL |
+| product_id | BIGINT UNSIGNED | Yes | NULL | FK products.id (on delete RESTRICT) | When PRODUCT | NULL |
+| material_id | BIGINT UNSIGNED | Yes | NULL | FK materials.id (on delete RESTRICT) | When MATERIAL | 7 |
+| quantity | DECIMAL(12,3) | No | none |  | Greater than 0; whole number for products | 250.000 |
+| received_quantity | DECIMAL(12,3) | No | 0 |  | Never above quantity | 0.000 |
+| unit_cost | DECIMAL(12,2) | No | none |  | Agreed cost per unit | 62.00 |
+| line_total | DECIMAL(12,2) | No | none |  | quantity x unit_cost | 15500.00 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+| updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
+
+- Unique: (purchase_order_id, product_id), (purchase_order_id, material_id)
+- Check constraints: exactly one of product_id, material_id matching item_type; quantity > 0; received_quantity <= quantity; unit_cost >= 0
+- Indexes: product_id; material_id
+- References: purchase_order_id -> purchase_orders.id; product_id -> products.id; material_id -> materials.id
+- Referenced by: purchase_receipt_items
+
+### purchase_receipts
+**Class:** New  
+**Purpose:** One goods receipt against a purchase order
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| receipt_number | VARCHAR(30) | No | none | UQ | Generated | GRN-000033 |
+| purchase_order_id | BIGINT UNSIGNED | No | none | FK purchase_orders.id (on delete RESTRICT) | Order | 21 |
+| received_on | DATE | No | none |  | Not in the future | 2026-12-14 |
+| note | VARCHAR(255) | Yes | NULL |  | For example the delivery note number | DN 552 |
+| created_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
+| created_by_id | BIGINT | Yes | NULL |  | Id in admin_users or dashboard_users (no FK: two tables) | 3 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+
+- Unique: receipt_number
+- Indexes: purchase_order_id, received_on
+- References: purchase_order_id -> purchase_orders.id
+- Referenced by: purchase_receipt_items
+- Business rules: Never updated or deleted; corrections are stock adjustments with a note
+
+### purchase_receipt_items
+**Class:** New  
+**Purpose:** Quantities received in a goods receipt
+
+| Column | Type (length/precision) | Null | Default | Key | Validation and meaning | Example |
+|---|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
+| purchase_receipt_id | BIGINT UNSIGNED | No | none | FK purchase_receipts.id (on delete RESTRICT) | Parent | 33 |
+| purchase_order_item_id | BIGINT UNSIGNED | No | none | FK purchase_order_items.id (on delete RESTRICT) | Ordered line | 60 |
+| quantity | DECIMAL(12,3) | No | none |  | Greater than 0 | 100.000 |
+| created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-04 06:30:00.000 |
+
+- Unique: (purchase_receipt_id, purchase_order_item_id)
+- Check constraints: quantity > 0
+- Indexes: purchase_order_item_id
+- References: purchase_receipt_id -> purchase_receipts.id; purchase_order_item_id -> purchase_order_items.id
 
 ## Offers, cart and wishlist
 
@@ -743,9 +935,9 @@ No SQL or migration files are part of this phase.
 | id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
 | order_id | BIGINT UNSIGNED | No | none | FK orders.id (on delete RESTRICT) | Order | 9001 |
 | payment_id | BIGINT UNSIGNED | Yes | NULL | FK payments.id (on delete RESTRICT) | Original payment | 501 |
-| source_type | VARCHAR(15) | No | none |  | CANCELLATION, RETURN, RTO, LATE_PAYMENT | RETURN |
+| source_type | VARCHAR(15) | No | none |  | CANCELLATION, RETURN, RTO, LATE_PAYMENT, LOSS, RETURN_SHIPPING | RETURN |
 | source_id | BIGINT UNSIGNED | Yes | NULL |  | Id of the source row | 77 |
-| amount | DECIMAL(12,2) | No | none |  | Total refunds cannot exceed paid amount | 400.00 |
+| amount | DECIMAL(12,2) | No | none |  | Total refunds cannot exceed paid amount; RETURN_SHIPPING reimbursements are outside that limit | 400.00 |
 | mode | VARCHAR(10) | No | none |  | GATEWAY or MANUAL | MANUAL |
 | status | VARCHAR(20) | No | PENDING |  | PENDING, AWAITING_DETAILS, PROCESSING, COMPLETED, FAILED | COMPLETED |
 | payee_upi_enc | VARBINARY(512) | Yes | NULL |  | Encrypted; COD refunds | (encrypted) |
@@ -762,6 +954,7 @@ No SQL or migration files are part of this phase.
 - Unique: gateway_refund_id, idempotency_key
 - Check constraints: amount > 0
 - Indexes: order_id; status, created_at; source_type, source_id
+- Business rules: RETURN_SHIPPING reimburses return courier cost (DC-03): MANUAL mode, no payment_id, approved by Super Admin
 - References: order_id -> orders.id; payment_id -> payments.id
 
 ## Fulfilment and shipping
@@ -818,7 +1011,7 @@ No SQL or migration files are part of this phase.
 | fulfilment_id | BIGINT UNSIGNED | Yes | NULL | FK fulfilments.id (on delete RESTRICT) | Forward and replacement | 3001 |
 | return_request_id | BIGINT UNSIGNED | Yes | NULL | FK return_requests.id (on delete RESTRICT) | Return and replacement | NULL |
 | shipment_type | VARCHAR(12) | No | FORWARD |  | FORWARD, REPLACEMENT, RETURN | FORWARD |
-| status | VARCHAR(20) | No | CREATED |  | CREATED, PACKED, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, DELIVERY_FAILED, RTO, CANCELLED | PICKED_UP |
+| status | VARCHAR(20) | No | CREATED |  | CREATED, PACKED, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, DELIVERY_FAILED, RTO, LOST, DAMAGED, CANCELLED | PICKED_UP |
 | provider_order_id | VARCHAR(64) | Yes | NULL | UQ | Shiprocket order id | SR12345 |
 | awb_number | VARCHAR(64) | Yes | NULL | UQ | Courier AWB | AWB000111 |
 | courier_name | VARCHAR(100) | Yes | NULL |  | Chosen courier | Courier X |
@@ -831,6 +1024,13 @@ No SQL or migration files are part of this phase.
 | picked_up_at | DATETIME(3) | Yes | NULL |  | Courier pickup | 2026-12-04 10:00:00.000 |
 | delivered_at | DATETIME(3) | Yes | NULL |  | Starts the return window | NULL |
 | rto_decision | VARCHAR(20) | Yes | NULL |  | RESHIP, FULL_REFUND, REFUND_LESS_SHIPPING | NULL |
+| loss_note | VARCHAR(500) | Yes | NULL |  | What happened; required for LOST and DAMAGED | NULL |
+| loss_resolution | VARCHAR(10) | Yes | NULL |  | RESHIP, REFUND (prepaid) or CANCEL (COD) | NULL |
+| loss_resolution_note | VARCHAR(500) | Yes | NULL |  | Reason for the decision | NULL |
+| loss_dealer_amount | DECIMAL(12,2) | Yes | NULL |  | Dealer shipments: amount the admin decided to pay for the lost parcel | NULL |
+| loss_resolved_at | DATETIME(3) | Yes | NULL |  | Resolution time | NULL |
+| loss_resolved_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
+| loss_resolved_by_id | BIGINT | Yes | NULL |  | Id in admin_users or dashboard_users (no FK: two tables) | 3 |
 | cod_marked_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
 | cod_marked_by_id | BIGINT | Yes | NULL |  | Id in admin_users or dashboard_users (no FK: two tables) | 3 |
 | created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-03 06:30:00.000 |
@@ -840,8 +1040,8 @@ No SQL or migration files are part of this phase.
 - Check constraints: cod_amount >= 0; RETURN requires return_request_id; FORWARD requires fulfilment_id
 - Indexes: fulfilment_id; return_request_id; status, created_at; delivered_at; cod_received_at, status
 - References: fulfilment_id -> fulfilments.id; return_request_id -> return_requests.id
-- Referenced by: invoices, shipment_events
-- Business rules: A customer cannot cancel quantities covered by a shipment that is not CANCELLED
+- Referenced by: invoices, shipment_events, return_requests
+- Business rules: A customer cannot cancel quantities covered by a shipment that is not CANCELLED. A LOST or DAMAGED shipment is resolved once by an admin (DC-01)
 
 ### shipment_events
 **Class:** New  
@@ -872,16 +1072,20 @@ No SQL or migration files are part of this phase.
 | id | BIGINT UNSIGNED | No | auto increment | PK | System generated | 101 |
 | return_number | VARCHAR(30) | No | none | UQ | Generated | RET-000077 |
 | order_id | BIGINT UNSIGNED | No | none | FK orders.id (on delete RESTRICT) | Order | 9001 |
+| source_shipment_id | BIGINT UNSIGNED | No | none | FK shipments.id (on delete RESTRICT) | Delivered shipment being returned (original, re-sent or replacement); the return window counts from its delivery (DC-04) | 4001 |
 | customer_id | BIGINT UNSIGNED | No | none | FK customers.id (on delete RESTRICT) | Owner | 101 |
 | requested_action | VARCHAR(12) | No | none |  | REFUND or REPLACEMENT | REFUND |
 | final_action | VARCHAR(12) | Yes | NULL |  | May switch to REFUND if out of stock | REFUND |
-| status | VARCHAR(25) | No | REQUESTED |  | REQUESTED, APPROVED, REJECTED, PICKED_UP, RECEIVED, REFUND_PENDING, REFUNDED, REPLACEMENT_SHIPPED, CLOSED | APPROVED |
+| status | VARCHAR(25) | No | REQUESTED |  | REQUESTED, APPROVED, REJECTED, PICKED_UP, RECEIVED, REFUND_PENDING, REFUNDED, REPLACEMENT_SHIPPED, INSPECTION_REJECTED, CLOSED | APPROVED |
 | reason | VARCHAR(500) | No | none |  | Required | Wrong part received |
 | photo_keys | JSON | Yes | NULL |  | Optional photos, limited number | ["ret/77/1.jpg"] |
 | decision_note | VARCHAR(255) | Yes | NULL |  | Required when rejected | NULL |
 | destination_type | VARCHAR(10) | Yes | NULL |  | WAREHOUSE or DEALER, chosen at approval | WAREHOUSE |
 | destination_warehouse_id | BIGINT UNSIGNED | Yes | NULL | FK warehouses.id (on delete RESTRICT) | When WAREHOUSE | 1 |
 | destination_dealership_id | INT | Yes | NULL | FK dealerships.id (on delete RESTRICT) | When DEALER | NULL |
+| pickup_mode | VARCHAR(10) | No | PROVIDER |  | PROVIDER (courier booked) or MANUAL (arranged by admin, DC-03) | PROVIDER |
+| manual_pickup_method | VARCHAR(20) | Yes | NULL |  | When MANUAL: CUSTOMER_COURIER or DEALER_COLLECT | NULL |
+| pickup_note | VARCHAR(500) | Yes | NULL |  | Latest manual pickup note; earlier notes remain in audit_logs | NULL |
 | decided_at | DATETIME(3) | Yes | NULL |  | Decision time | 2026-12-10 06:00:00.000 |
 | received_at | DATETIME(3) | Yes | NULL |  | Goods received | NULL |
 | decided_by_type | VARCHAR(20) | Yes | NULL |  | SUPER_ADMIN, DASHBOARD_USER or SYSTEM | DASHBOARD_USER |
@@ -891,8 +1095,8 @@ No SQL or migration files are part of this phase.
 
 - Unique: return_number
 - Check constraints: requested_action in ('REFUND','REPLACEMENT')
-- Indexes: status, created_at; order_id; customer_id, created_at
-- References: order_id -> orders.id; customer_id -> customers.id; destination_warehouse_id -> warehouses.id; destination_dealership_id -> dealerships.id
+- Indexes: status, created_at; order_id; source_shipment_id; customer_id, created_at
+- References: source_shipment_id -> shipments.id; order_id -> orders.id; customer_id -> customers.id; destination_warehouse_id -> warehouses.id; destination_dealership_id -> dealerships.id
 - Referenced by: return_items, shipments
 
 ### return_items
@@ -905,13 +1109,18 @@ No SQL or migration files are part of this phase.
 | return_request_id | BIGINT UNSIGNED | No | none | FK return_requests.id (on delete CASCADE) | Parent | 77 |
 | order_item_id | BIGINT UNSIGNED | No | none | FK order_items.id (on delete RESTRICT) | Delivered line | 15001 |
 | quantity | INT UNSIGNED | No | none |  | At most delivered minus already returned or under return | 1 |
-| refund_amount | DECIMAL(12,2) | No | 0.00 |  | Actual paid share | 200.00 |
-| inspection_result | VARCHAR(10) | Yes | NULL |  | USABLE or DAMAGED; only USABLE returns to stock | USABLE |
+| refund_amount | DECIMAL(12,2) | No | 0.00 |  | Actual paid share (upper limit of the approved amount) | 200.00 |
+| inspection_result | VARCHAR(10) | Yes | NULL |  | USABLE or DAMAGED; only USABLE items with decision FULL or REDUCED return to stock | USABLE |
+| decision | VARCHAR(10) | Yes | NULL |  | Admin decision after inspection (DC-02): FULL, REDUCED or REJECTED | FULL |
+| approved_amount | DECIMAL(12,2) | Yes | NULL |  | FULL = refund_amount, REDUCED = less than it, REJECTED = 0 | 200.00 |
+| decision_reason | VARCHAR(500) | Yes | NULL |  | Required for REDUCED and REJECTED; shown to the customer | NULL |
+| send_back_note | VARCHAR(500) | Yes | NULL |  | How a rejected item was sent back (courier, tracking, handover) | NULL |
+| sent_back_at | DATETIME(3) | Yes | NULL |  | When a rejected item was sent back | NULL |
 | created_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, set once | 2026-12-03 06:30:00.000 |
 | updated_at | DATETIME(3) | No | CURRENT_TIMESTAMP(3) |  | UTC, updated on change | 2026-12-04 08:10:00.000 |
 
 - Unique: (return_request_id, order_item_id)
-- Check constraints: quantity > 0
+- Check constraints: quantity > 0; approved_amount between 0 and refund_amount
 - Indexes: order_item_id
 - References: return_request_id -> return_requests.id; order_item_id -> order_items.id
 
@@ -1287,4 +1496,9 @@ No SQL or migration files are part of this phase.
 |---|---|---|---|---|---|---|
 | actor_type | ENUM | No | existing |  | Add PARTNER and CUSTOMER to SUPER_ADMIN, DASHBOARD_USER, SYSTEM | PARTNER |
 
-
+## Classification
+- **Confirmed requirements:** the business rules in document 03
+- **Proposed technical decisions:** column names, types, defaults, statuses and indexes here (design approved at P4-01)
+- **Pending requirements:** OQ-02, OQ-03 and document 22
+- **Identified risks:** a CA answer may change invoice fields; the live database was not inspected
+- **Future enhancements:** document 10, section 2.4
