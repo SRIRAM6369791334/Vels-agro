@@ -17,7 +17,9 @@ function loadValidatedLogo(filename, brandName) {
     throw new Error(`Missing brand seed logo: ${filePath}`);
   }
   const rawBytes = fs.readFileSync(filePath);
-  const dataUrl = `data:image/jpeg;base64,${rawBytes.toString('base64')}`;
+  const ext = path.extname(filename).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  const dataUrl = `data:${mime};base64,${rawBytes.toString('base64')}`;
   const check = validateCategoryDataUrl(dataUrl);
   if (!check.ok) {
     throw new Error(`Invalid 1:1 logo for brand "${brandName}": ${check.error}`);
@@ -25,109 +27,93 @@ function loadValidatedLogo(filename, brandName) {
   return check;
 }
 
+// Single brand only: Vels (official 512x512 1:1 Vels logo)
 const SEED_BRANDS = [
   {
-    file: 'brand-1-vels-agro.jpg',
-    name: 'Vels Agro',
-    slug: 'vels-agro',
+    file: 'brand-1-vels.png',
+    name: 'Vels',
+    slug: 'vels',
+    legacySlugs: ['vels-agro'],
     code: 'BRD-VELS',
     origin: 'Coimbatore, India',
     tier: 'OEM',
-    description: 'Flagship OEM paddy transplanter spares, rotary arms, planting claws & drive shafts.',
+    description: 'Official Vels OEM paddy transplanter spares, rotary planting arms, claws, drive shafts & push mechanisms.',
     sortOrder: 1,
-    isActive: true,
-  },
-  {
-    file: 'brand-2-kubota.jpg',
-    name: 'Kubota',
-    slug: 'kubota',
-    code: 'BRD-KUB',
-    origin: 'Osaka, Japan / India',
-    tier: 'PARTNER',
-    description: 'Genuine & OEM-grade spares for Kubota SPV-6MD / NSPU-68C paddy transplanters.',
-    sortOrder: 2,
-    isActive: true,
-  },
-  {
-    file: 'brand-3-yanmar.jpg',
-    name: 'Yanmar',
-    slug: 'yanmar',
-    code: 'BRD-YAN',
-    origin: 'Japan / India',
-    tier: 'COMPATIBLE',
-    description: 'Precision compatible claws, seals & cam assemblies for Yanmar YR/VP series.',
-    sortOrder: 3,
-    isActive: true,
-  },
-  {
-    file: 'brand-4-vst-shakti.jpg',
-    name: 'VST Shakti',
-    slug: 'vst-shakti',
-    code: 'BRD-VST',
-    origin: 'Bengaluru, India',
-    tier: 'PARTNER',
-    description: 'Power tiller, 8-row paddy transplanter & rotary spares from VST Shakti.',
-    sortOrder: 4,
     isActive: true,
   },
 ];
 
-async function linkUnassignedSeededCategories(prisma, defaultBrandId) {
-  const result = await prisma.category.updateMany({
-    where: { brandId: null, deletedAt: null },
-    data: { brandId: defaultBrandId },
+const EXTRA_LEGACY_SLUGS = ['kubota', 'yanmar', 'vst-shakti'];
+
+async function linkCategoriesAndProductsToVels(prisma, velsId) {
+  const catRes = await prisma.category.updateMany({
+    where: { deletedAt: null, NOT: { brandId: velsId } },
+    data: { brandId: velsId },
   });
-  if (result.count > 0) {
-    console.log(`🔗 Linked ${result.count} existing category(s) without a brand -> Brand #${defaultBrandId} (Vels Agro).`);
+  if (catRes.count > 0) {
+    console.log(`🔗 Linked ${catRes.count} category(s) -> Brand #${velsId} (Vels).`);
   }
+
+  const prodRes = await prisma.product.updateMany({
+    where: { deletedAt: null, NOT: { brandId: velsId } },
+    data: { brandId: velsId },
+  });
+  if (prodRes.count > 0) {
+    console.log(`🔗 Linked ${prodRes.count} product(s) -> Brand #${velsId} (Vels).`);
+  }
+
+  // Safely clean up any earlier multi-brand seed rows so only the single Vels brand remains
+  await prisma.brand.deleteMany({
+    where: {
+      slug: { in: EXTRA_LEGACY_SLUGS },
+      id: { not: velsId },
+    },
+  });
 }
 
 async function main() {
   const prisma = getPrisma();
   const force = process.argv.includes('--force');
+  const b = SEED_BRANDS[0];
 
-  const existingCount = await prisma.brand.count({ where: { deletedAt: null } });
-  if (existingCount > 0 && !force) {
-    const firstBrand = await prisma.brand.findFirst({
-      where: { deletedAt: null },
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-      select: { id: true },
-    });
-    if (firstBrand) {
-      await linkUnassignedSeededCategories(prisma, firstBrand.id);
-    }
-    console.log(`ℹ️  Brands already seeded (${existingCount} brand(s)). Skipping. Pass --force to refresh seeded items.`);
+  const existingBrands = await prisma.brand.findMany({
+    where: { deletedAt: null },
+    orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    select: { id: true, slug: true, name: true },
+  });
+
+  if (existingBrands.length === 1 && existingBrands[0].slug === b.slug && !force) {
+    await linkCategoriesAndProductsToVels(prisma, existingBrands[0].id);
+    console.log(`ℹ️  Single brand "${existingBrands[0].name}" already seeded. Skipping. Pass --force to refresh logo.`);
     return;
   }
 
-  let primaryBrandId = null;
+  const img = loadValidatedLogo(b.file, b.name);
+  const imageFields = {
+    imageUrl: null,
+    imageData: img.buffer,
+    imageMime: img.mime,
+    imageWidth: img.width,
+    imageHeight: img.height,
+    imageSizeBytes: img.sizeBytes,
+  };
 
-  for (const b of SEED_BRANDS) {
-    const img = loadValidatedLogo(b.file, b.name);
-    const imageFields = {
-      imageUrl: null,
-      imageData: img.buffer,
-      imageMime: img.mime,
-      imageWidth: img.width,
-      imageHeight: img.height,
-      imageSizeBytes: img.sizeBytes,
-    };
+  // Reuse existing Vels/Vels-Agro record if already present so foreign-key IDs remain stable
+  const existingVels = await prisma.brand.findFirst({
+    where: {
+      OR: [{ slug: b.slug }, ...b.legacySlugs.map((s) => ({ slug: s })), { code: b.code }],
+    },
+    select: { id: true },
+  });
 
-    const saved = await prisma.brand.upsert({
-      where: { slug: b.slug },
-      create: {
+  let saved;
+  if (existingVels) {
+    saved = await prisma.brand.update({
+      where: { id: existingVels.id },
+      data: {
         name: b.name,
         slug: b.slug,
         code: b.code,
-        origin: b.origin,
-        tier: b.tier,
-        description: b.description,
-        sortOrder: b.sortOrder,
-        isActive: b.isActive,
-        ...imageFields,
-      },
-      update: {
-        name: b.name,
         origin: b.origin,
         tier: b.tier,
         description: b.description,
@@ -138,14 +124,25 @@ async function main() {
       },
       select: { id: true, name: true, tier: true, imageWidth: true, imageHeight: true },
     });
-
-    if (primaryBrandId === null) primaryBrandId = saved.id;
-    console.log(`✅ Seeded brand #${saved.id}: "${saved.name}" [${saved.tier}] (${saved.imageWidth}×${saved.imageHeight} 1:1)`);
+  } else {
+    saved = await prisma.brand.create({
+      data: {
+        name: b.name,
+        slug: b.slug,
+        code: b.code,
+        origin: b.origin,
+        tier: b.tier,
+        description: b.description,
+        sortOrder: b.sortOrder,
+        isActive: b.isActive,
+        ...imageFields,
+      },
+      select: { id: true, name: true, tier: true, imageWidth: true, imageHeight: true },
+    });
   }
 
-  if (primaryBrandId !== null) {
-    await linkUnassignedSeededCategories(prisma, primaryBrandId);
-  }
+  console.log(`✅ Seeded single brand #${saved.id}: "${saved.name}" [${saved.tier}] (${saved.imageWidth}×${saved.imageHeight} 1:1 logo)`);
+  await linkCategoriesAndProductsToVels(prisma, saved.id);
 }
 
 main()

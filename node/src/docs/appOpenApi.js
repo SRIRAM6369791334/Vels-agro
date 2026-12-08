@@ -186,8 +186,8 @@ export const appOpenApi = {
             in: 'path',
             required: true,
             schema: { type: 'string' },
-            example: 'vels-agro',
-            description: 'Brand numeric ID or slug (e.g. `1` or `vels-agro`)',
+            example: 'vels',
+            description: 'Brand numeric ID or slug (e.g. `1` or `vels`)',
           },
         ],
         responses: {
