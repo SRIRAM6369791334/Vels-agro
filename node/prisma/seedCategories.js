@@ -203,13 +203,84 @@ const SEED_CATEGORIES = [
   },
 ];
 
+function isUntouchedSeedRow(row) {
+  if (!row || row.deletedAt) return false;
+  const createdMs = row.createdAt ? new Date(row.createdAt).getTime() : 0;
+  const updatedMs = row.updatedAt ? new Date(row.updatedAt).getTime() : 0;
+  return Math.abs(updatedMs - createdMs) < 5000;
+}
+
+async function backfillUntouchedSeedImages(prisma) {
+  let updatedCats = 0;
+  let updatedSubs = 0;
+
+  for (const cat of SEED_CATEGORIES) {
+    const existingCat = await prisma.category.findUnique({
+      where: { slug: cat.slug },
+      select: { id: true, name: true, imageMime: true, imageSizeBytes: true, deletedAt: true, createdAt: true, updatedAt: true },
+    });
+
+    if (
+      existingCat &&
+      isUntouchedSeedRow(existingCat) &&
+      (!existingCat.imageMime || (existingCat.imageMime === 'image/png' && (existingCat.imageSizeBytes ?? 0) < 8000))
+    ) {
+      const catImg = loadValidatedAsset(CAT_ASSETS_DIR, cat.file, `category "${cat.name}"`);
+      await prisma.category.update({
+        where: { id: existingCat.id },
+        data: {
+          imageUrl: null,
+          imageData: catImg.buffer,
+          imageMime: catImg.mime,
+          imageWidth: catImg.width,
+          imageHeight: catImg.height,
+          imageSizeBytes: catImg.sizeBytes,
+        },
+      });
+      updatedCats += 1;
+      console.log(`🖼️  Upgraded category #${existingCat.id} "${existingCat.name}" image -> 512×512 JPEG`);
+    }
+
+    for (const sub of cat.subcategories) {
+      const existingSub = await prisma.subcategory.findUnique({
+        where: { slug: sub.slug },
+        select: { id: true, name: true, imageMime: true, deletedAt: true, createdAt: true, updatedAt: true },
+      });
+
+      if (existingSub && isUntouchedSeedRow(existingSub) && !existingSub.imageMime) {
+        const subImg = loadValidatedAsset(SUB_ASSETS_DIR, sub.file, `subcategory "${sub.name}"`);
+        await prisma.subcategory.update({
+          where: { id: existingSub.id },
+          data: {
+            imageUrl: null,
+            imageData: subImg.buffer,
+            imageMime: subImg.mime,
+            imageWidth: subImg.width,
+            imageHeight: subImg.height,
+            imageSizeBytes: subImg.sizeBytes,
+          },
+        });
+        updatedSubs += 1;
+        console.log(`   🖼️  Added subcategory #${existingSub.id} "${existingSub.name}" image -> 512×512 JPEG`);
+      }
+    }
+  }
+
+  return { updatedCats, updatedSubs };
+}
+
 async function main() {
   const prisma = getPrisma();
   const force = process.argv.includes('--force');
 
   const existingCount = await prisma.category.count({ where: { deletedAt: null } });
   if (existingCount > 0 && !force) {
-    console.log(`ℹ️  Categories already seeded (${existingCount} category record(s)). Skipping. Pass --force to refresh seeded items.`);
+    const { updatedCats, updatedSubs } = await backfillUntouchedSeedImages(prisma);
+    if (updatedCats === 0 && updatedSubs === 0) {
+      console.log(`ℹ️  Categories already seeded (${existingCount} category record(s)). Skipping. Pass --force to refresh seeded items.`);
+    } else {
+      console.log(`✅ Backfilled images for ${updatedCats} category(s) and ${updatedSubs} subcategory(s) without overwriting manual edits.`);
+    }
     return;
   }
 
