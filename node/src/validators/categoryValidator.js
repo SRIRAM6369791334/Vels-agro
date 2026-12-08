@@ -45,6 +45,7 @@ export const subcategoryIdParamSchema = z.object({
 });
 
 export const createCategorySchema = z.object({
+  brandId: positiveId.nullable().optional(),
   name: z.string().trim().min(2, 'Category name must be at least 2 characters').max(120),
   slug: slugField,
   code: optionalTrimmed(40),
@@ -60,6 +61,7 @@ export const createCategorySchema = z.object({
 
 export const updateCategorySchema = z
   .object({
+    brandId: positiveId.nullable().optional(),
     name: z.string().trim().min(2).max(120).optional(),
     slug: slugField,
     code: optionalTrimmed(40),

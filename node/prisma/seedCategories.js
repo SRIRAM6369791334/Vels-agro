@@ -284,6 +284,12 @@ async function main() {
     return;
   }
 
+  const defaultBrand = await prisma.brand.findFirst({
+    where: { deletedAt: null },
+    orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+
   for (const cat of SEED_CATEGORIES) {
     const catImg = loadValidatedAsset(CAT_ASSETS_DIR, cat.file, `category "${cat.name}"`);
     const catImageFields = {
@@ -298,6 +304,7 @@ async function main() {
     const savedCat = await prisma.category.upsert({
       where: { slug: cat.slug },
       create: {
+        brandId: defaultBrand?.id ?? null,
         name: cat.name,
         slug: cat.slug,
         code: cat.code,

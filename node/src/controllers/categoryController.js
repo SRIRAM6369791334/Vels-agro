@@ -3,7 +3,7 @@ import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
 import { validateCategoryDataUrl } from '../utils/categoryImage.js';
 
-const subcategoryMetadataSelect = {
+export const subcategoryMetadataSelect = {
   id: true,
   categoryId: true,
   name: true,
@@ -23,8 +23,10 @@ const subcategoryMetadataSelect = {
   updatedAt: true,
 };
 
-const categoryMetadataSelect = {
+export const categoryMetadataSelect = {
   id: true,
+  brandId: true,
+  brand: { select: { id: true, name: true, code: true } },
   name: true,
   slug: true,
   code: true,
@@ -43,7 +45,7 @@ const categoryMetadataSelect = {
   updatedAt: true,
 };
 
-function slugify(value, fallbackPrefix = 'item') {
+export function slugify(value, fallbackPrefix = 'item') {
   const clean = String(value || '')
     .toLowerCase()
     .trim()
@@ -53,7 +55,7 @@ function slugify(value, fallbackPrefix = 'item') {
   return clean || `${fallbackPrefix}-${Date.now()}`;
 }
 
-function getActorMeta(req) {
+export function getActorMeta(req) {
   return {
     actorType: req.user?.user_type || 'SYSTEM',
     actorId: req.user?.id ?? null,
@@ -101,6 +103,8 @@ export function serializeCategory(row, { includeSubcategories = false } = {}) {
 
   return {
     id: numericId,
+    brandId: row.brandId ? Number(row.brandId) : null,
+    brandName: row.brand?.name ?? null,
     name: row.name,
     slug: row.slug,
     code: row.code ?? null,
@@ -126,7 +130,7 @@ export function serializeCategory(row, { includeSubcategories = false } = {}) {
   };
 }
 
-function resolveOptionalImageFields(body) {
+export function resolveOptionalImageFields(body) {
   if (body.imageDataUrl) {
     const check = validateCategoryDataUrl(body.imageDataUrl);
     if (!check.ok) return { ok: false, error: check.error };
@@ -178,9 +182,12 @@ function resolveOptionalImageFields(body) {
 export async function listAdminCategories(req, res) {
   try {
     const prisma = getPrisma();
-    const { isActive, isFeatured, search } = req.query;
+    const { brandId, isActive, isFeatured, search } = req.query;
 
     const where = { deletedAt: null };
+    if (brandId && /^[1-9]\d{0,17}$/.test(String(brandId))) {
+      where.brandId = BigInt(brandId);
+    }
     if (isActive === 'true' || isActive === 'false') where.isActive = isActive === 'true';
     if (isFeatured === 'true' || isFeatured === 'false') where.isFeatured = isFeatured === 'true';
     if (search && String(search).trim()) {
@@ -253,9 +260,19 @@ export async function createCategory(req, res) {
 
     const slug = body.slug || slugify(body.name, 'category');
     const code = body.code ? body.code.toUpperCase() : null;
+    let resolvedBrandId = null;
+    if (body.brandId !== undefined && body.brandId !== null) {
+      resolvedBrandId = BigInt(body.brandId);
+      const brandExists = await prisma.brand.findFirst({
+        where: { id: resolvedBrandId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!brandExists) return sendError(res, 404, 'Parent brand not found.');
+    }
 
     const created = await prisma.category.create({
       data: {
+        brandId: resolvedBrandId,
         name: body.name,
         slug,
         code,
@@ -305,6 +322,19 @@ export async function updateCategory(req, res) {
     if (!img.ok) return sendError(res, 422, img.error);
 
     const updateData = { ...img.fields };
+    if (body.brandId !== undefined) {
+      if (body.brandId === null) {
+        updateData.brandId = null;
+      } else {
+        const bId = BigInt(body.brandId);
+        const brandExists = await prisma.brand.findFirst({
+          where: { id: bId, deletedAt: null },
+          select: { id: true },
+        });
+        if (!brandExists) return sendError(res, 404, 'Parent brand not found.');
+        updateData.brandId = bId;
+      }
+    }
     if (body.name !== undefined) updateData.name = body.name;
     if (body.slug !== undefined) updateData.slug = body.slug;
     if (body.code !== undefined) updateData.code = body.code ? body.code.toUpperCase() : null;
@@ -610,6 +640,9 @@ export async function listPublicCategories(req, res) {
     if (req.query.featured === 'true') {
       where.isFeatured = true;
     }
+    if (req.query.brandId && /^[1-9]\d{0,17}$/.test(String(req.query.brandId))) {
+      where.brandId = BigInt(req.query.brandId);
+    }
 
     const rows = await prisma.category.findMany({
       where,
@@ -671,7 +704,7 @@ export async function getPublicCategorySubcategories(req, res) {
   }
 }
 
-async function streamImageRow(res, row, etagPrefix, notFoundLabel) {
+export async function streamImageRow(res, row, etagPrefix, notFoundLabel) {
   if (!row || !row.imageData || !row.imageMime) {
     return sendError(res, 404, `${notFoundLabel} image not found.`);
   }

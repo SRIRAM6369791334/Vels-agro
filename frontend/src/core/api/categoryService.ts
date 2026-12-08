@@ -15,6 +15,46 @@ export interface CategoryImageValidationResult {
   mime?: string;
 }
 
+export type BrandTier = 'OEM' | 'PARTNER' | 'COMPATIBLE';
+
+export interface ApiBrandItem {
+  id: number;
+  name: string;
+  slug: string;
+  code: string | null;
+  origin: string | null;
+  tier: BrandTier;
+  description: string | null;
+  imageUrl: string | null;
+  hasUploadedImage: boolean;
+  imageMime: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  imageSizeBytes: number | null;
+  sortOrder: number;
+  isActive: boolean;
+  categoryCount: number;
+  productCount: number;
+  categories?: ApiCategoryItem[];
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface CreateBrandInput {
+  name: string;
+  slug?: string | null;
+  code?: string | null;
+  origin?: string | null;
+  tier?: BrandTier;
+  description?: string | null;
+  imageDataUrl?: string | null;
+  imageUrl?: string | null;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export type UpdateBrandInput = Partial<CreateBrandInput> & { clearImage?: boolean };
+
 export interface ApiSubcategoryItem {
   id: number;
   categoryId: number;
@@ -40,6 +80,8 @@ export interface ApiSubcategoryItem {
 
 export interface ApiCategoryItem {
   id: number;
+  brandId: number | null;
+  brandName: string | null;
   name: string;
   slug: string;
   code: string | null;
@@ -63,6 +105,7 @@ export interface ApiCategoryItem {
 }
 
 export interface CreateCategoryInput {
+  brandId?: number | null;
   name: string;
   slug?: string | null;
   code?: string | null;
@@ -166,8 +209,34 @@ export async function validateCategoryImageFile(file: File): Promise<CategoryIma
   }
 }
 
-export async function listAdminCategories(): Promise<ApiCategoryItem[]> {
-  const res = await request<ApiCategoryItem[]>('/admin/categories', { method: 'GET' });
+export async function listAdminBrands(): Promise<ApiBrandItem[]> {
+  const res = await request<ApiBrandItem[]>('/admin/brands', { method: 'GET' });
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function createAdminBrand(payload: CreateBrandInput): Promise<ApiBrandItem> {
+  const res = await request<ApiBrandItem>('/admin/brands', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function updateAdminBrand(id: number, payload: UpdateBrandInput): Promise<ApiBrandItem> {
+  const res = await request<ApiBrandItem>(`/admin/brands/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function deleteAdminBrand(id: number): Promise<void> {
+  await request(`/admin/brands/${id}`, { method: 'DELETE' });
+}
+
+export async function listAdminCategories(brandId?: number): Promise<ApiCategoryItem[]> {
+  const qs = brandId ? `?brandId=${brandId}` : '';
+  const res = await request<ApiCategoryItem[]>(`/admin/categories${qs}`, { method: 'GET' });
   return Array.isArray(res.data) ? res.data : [];
 }
 

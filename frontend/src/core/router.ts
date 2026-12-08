@@ -25,7 +25,7 @@ export const ROUTES_CONFIG: Record<string, RouteMeta> = {
     subs: [
       ['list', 'Main Categories'],
       ['sub', 'Sub-categories'],
-      ['brands', 'Brand Compatibility'],
+      ['brands', 'Brands & Compatibility'],
     ],
   },
   products: {

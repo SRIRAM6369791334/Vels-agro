@@ -113,6 +113,7 @@ const steps = [
   { label: 'SQL RBAC migrations', args: [path.join(nodeRoot, 'src/scripts/migrate.js')] },
   { label: 'Prisma schema migrations', args: [prismaCli, 'migrate', 'deploy'] },
   { label: 'Initial banners seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedBanners.js')] },
+  { label: 'Initial brands seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedBrands.js')] },
   { label: 'Initial categories seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedCategories.js')] },
 ];
 

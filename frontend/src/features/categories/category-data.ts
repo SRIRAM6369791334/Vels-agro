@@ -2,6 +2,8 @@
 
 export interface MainCategory {
   id: string;
+  brandId?: string | null;
+  brandName?: string | null;
   name: string;
   slug: string;
   code: string;

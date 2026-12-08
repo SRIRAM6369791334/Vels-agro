@@ -310,8 +310,37 @@ model Banner {
   @@map("banners")
 }
 
+model Brand {
+  id             BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  name           String     @unique @db.VarChar(120)
+  slug           String     @unique @db.VarChar(140)
+  code           String?    @unique @db.VarChar(40)
+  origin         String?    @db.VarChar(120)
+  tier           String     @default("OEM") @db.VarChar(20)
+  description    String?    @db.VarChar(500)
+  imageUrl       String?    @map("image_url") @db.VarChar(500)
+  imageData      Bytes?     @map("image_data") @db.MediumBlob
+  imageMime      String?    @map("image_mime") @db.VarChar(50)
+  imageWidth     Int?       @map("image_width")
+  imageHeight    Int?       @map("image_height")
+  imageSizeBytes Int?       @map("image_size_bytes")
+  sortOrder      Int        @default(0) @map("sort_order")
+  isActive       Boolean    @default(true) @map("is_active")
+  deletedAt      DateTime?  @map("deleted_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @default(now()) @updatedAt @map("updated_at")
+
+  categories Category[]
+
+  @@index([isActive, sortOrder])
+  @@index([deletedAt])
+  @@map("brands")
+}
+
 model Category {
   id             BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  brandId        BigInt?       @map("brand_id") @db.UnsignedBigInt
+  brand          Brand?        @relation(fields: [brandId], references: [id], onDelete: Restrict)
   name           String        @db.VarChar(120)
   slug           String        @unique @db.VarChar(140)
   code           String?       @unique @db.VarChar(40)
@@ -333,6 +362,7 @@ model Category {
 
   subcategories Subcategory[]
 
+  @@index([brandId, isActive, sortOrder])
   @@index([isActive, sortOrder])
   @@index([isFeatured, isActive])
   @@index([deletedAt])

@@ -22,6 +22,8 @@ import publicBannerRoutes from './routes/publicBannerRoutes.js';
 import adminCategoryRoutes from './routes/adminCategoryRoutes.js';
 import adminSubcategoryRoutes from './routes/adminSubcategoryRoutes.js';
 import publicCategoryRoutes from './routes/publicCategoryRoutes.js';
+import adminBrandRoutes from './routes/adminBrandRoutes.js';
+import publicBrandRoutes from './routes/publicBrandRoutes.js';
 import { customerOpenApi } from './docs/customerOpenApi.js';
 import { appOpenApi } from './docs/appOpenApi.js';
 import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
@@ -206,6 +208,7 @@ if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
 // /admin/login and /dashboard/login fall through to the existing router.
 app.use('/api/v1/customer', customerRoutes);
 app.use('/api/v1/banners', publicBannerRoutes);
+app.use('/api/v1/brands', publicBrandRoutes);
 app.use('/api/v1/categories', publicCategoryRoutes);
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
@@ -214,6 +217,7 @@ app.use('/api/v1/admin/auth', authRoutes);
 app.use('/api/v1/admin/dashboard-users', dashboardUserRoutes);
 app.use('/api/v1/admin/roles', roleRoutes);
 app.use('/api/v1/admin/banners', adminBannerRoutes);
+app.use('/api/v1/admin/brands', adminBrandRoutes);
 app.use('/api/v1/admin/categories', adminCategoryRoutes);
 app.use('/api/v1/admin/subcategories', adminSubcategoryRoutes);
 app.use('/api/v1/admin', auditRoutes);

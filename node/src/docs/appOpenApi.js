@@ -45,6 +45,10 @@ export const appOpenApi = {
       description: 'Active homepage/storefront banners, deep links, and banner image delivery',
     },
     {
+      name: 'Brands',
+      description: 'Active OEM & partner machinery brands and cascading Brand -> Category -> Subcategory catalog tree',
+    },
+    {
       name: 'Categories',
       description: 'Active storefront & mobile app categories, nested subcategories, and 1:1 category images',
     },
@@ -137,15 +141,94 @@ export const appOpenApi = {
       },
     },
 
+    // --- Brands (/api/v1/brands/*) ---
+    '/api/v1/brands': {
+      get: {
+        tags: ['Brands'],
+        summary: 'API-C019 List active brands (optional Brand -> Category -> Subcategory tree)',
+        description:
+          'Returns all active machinery & spare-parts brands ordered by `sortOrder` ascending. Pass `?includeTree=true` for full cascading `Brand -> Categories -> Subcategories` hierarchy.',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'includeTree',
+            in: 'query',
+            required: false,
+            schema: { type: 'boolean' },
+            description: 'Pass `true` to embed active categories and subcategories under each brand',
+          },
+          {
+            name: 'tier',
+            in: 'query',
+            required: false,
+            schema: { type: 'string', enum: ['OEM', 'PARTNER', 'COMPATIBLE'] },
+            description: 'Optional brand tier filter',
+          },
+        ],
+        responses: {
+          200: { description: 'Active brands fetched successfully' },
+          500: { description: 'INTERNAL_ERROR' },
+        },
+      },
+    },
+    '/api/v1/brands/{slugOrId}/categories': {
+      get: {
+        tags: ['Brands'],
+        summary: 'Get a brand with its active categories and nested subcategories',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'slugOrId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            example: 'vels-agro',
+            description: 'Brand numeric ID or slug (e.g. `1` or `vels-agro`)',
+          },
+        ],
+        responses: {
+          200: { description: 'Brand categories fetched successfully' },
+          404: { description: 'Brand not found' },
+        },
+      },
+    },
+    '/api/v1/brands/{id}/image': {
+      get: {
+        tags: ['Brands'],
+        summary: 'Get brand logo image (1:1 square)',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer', minimum: 1 },
+            description: 'Brand ID',
+          },
+        ],
+        responses: {
+          200: { description: 'Binary 1:1 image stream (image/jpeg, image/png, image/webp)' },
+          404: { description: 'Brand image not found' },
+        },
+      },
+    },
+
     // --- Categories & Subcategories (/api/v1/categories/*) ---
     '/api/v1/categories': {
       get: {
         tags: ['Categories'],
         summary: 'API-C018 List active categories with subcategories',
         description:
-          'Returns all active categories ordered by `sortOrder` ascending, including nested active `subcategories`. Pass `?featured=true` for home screen quick-category icons.',
+          'Returns all active categories ordered by `sortOrder` ascending, including nested active `subcategories`. Pass `?featured=true` for home screen quick-category icons, or `?brandId=1` to cascade from a selected brand.',
         security: PUBLIC,
         parameters: [
+          {
+            name: 'brandId',
+            in: 'query',
+            required: false,
+            schema: { type: 'integer', minimum: 1 },
+            description: 'Optional parent brand ID to filter categories under that brand',
+          },
           {
             name: 'featured',
             in: 'query',

@@ -49,6 +49,9 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/customer/addresses',
       '/api/v1/banners',
       '/api/v1/banners/{id}/image',
+      '/api/v1/brands',
+      '/api/v1/brands/{slugOrId}/categories',
+      '/api/v1/brands/{id}/image',
       '/api/v1/categories',
       '/api/v1/categories/{slugOrId}/subcategories',
       '/api/v1/categories/{id}/image',
@@ -84,8 +87,10 @@ describe('E-Commerce App Swagger', () => {
     const json = await jsonRes.json();
     assert.equal(json.info.title, 'Vels Agro E-Commerce App API');
     assert.ok(json.paths['/api/v1/banners']);
+    assert.ok(json.paths['/api/v1/brands']);
     assert.ok(json.paths['/api/v1/categories']);
     assert.equal(json.paths['/api/v1/admin/banners'], undefined);
+    assert.equal(json.paths['/api/v1/admin/brands'], undefined);
     assert.equal(json.paths['/api/v1/admin/categories'], undefined);
   });
 
