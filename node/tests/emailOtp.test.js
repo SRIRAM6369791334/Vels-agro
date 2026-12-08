@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { once } from 'node:events';
+
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  DB_HOST: '127.0.0.1',
+  DB_USER: 'nobody',
+  DB_PASSWORD: '',
+  DB_NAME: 'no_such_db',
+  DB_PORT: '1',
+  DATABASE_URL: 'mysql://nobody@127.0.0.1:1/no_such_db',
+  CLIENT_URL: 'http://localhost:5173',
+  FRONTEND_URL: 'http://localhost:5173',
+  RATE_LIMIT_MAX: '100000',
+  JWT_SECRET: 'email-otp-test-admin-secret',
+  JWT_EXPIRES_IN: '15m',
+  JWT_ACCESS_TTL: '15m',
+  JWT_REFRESH_SECRET: 'email-otp-test-refresh-secret',
+  SETTLEMENT_ENCRYPTION_KEY: 'email-otp-test-settlement-key',
+  SUPERADMIN_DEFAULT_EMAIL: 'superadmin@test.local',
+  SUPERADMIN_DEFAULT_PASSWORD: 'Password@123',
+  CUSTOMER_JWT_SECRET: 'email-otp-test-customer-secret',
+  OTP_HASH_SECRET: 'email-otp-test-otp-secret',
+  SMS_PROVIDER: 'console',
+  DEV_DEFAULT_OTP: '1234',
+  MAIL_MAILER: 'smtp',
+  MAIL_HOST: 'smtp.gmail.com',
+  MAIL_PORT: '587',
+  MAIL_USERNAME: 'sender@gmail.com',
+  MAIL_PASSWORD: 'app-password',
+  MAIL_ENCRYPTION: 'tls',
+});
+
+const { setPrismaClient } = await import('../src/config/prismaClient.js');
+const { setMailSender } = await import('../src/services/mailService.js');
+const { setSmsSender } = await import('../src/services/smsService.js');
+const { default: app } = await import('../src/app.js');
+
+let customers = [];
+let otps = [];
+let sessions = [];
+let seq = 0;
+let sentEmails = [];
+let sentSms = [];
+
+function matches(row, where = {}) {
+  return Object.entries(where).every(([key, expected]) => {
+    const value = row[key];
+    if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
+      if ('gt' in expected) return value > expected.gt;
+      if ('lt' in expected) return value < expected.lt;
+      if ('not' in expected) return value !== expected.not;
+    }
+    return value === expected;
+  });
+}
+
+function installMocks() {
+  customers = [];
+  otps = [];
+  sessions = [];
+  seq = 0;
+  sentEmails = [];
+  sentSms = [];
+
+  const prisma = {
+    customer: {
+      findUnique: async ({ where }) =>
+        customers.find((c) => (where.mobile ? c.mobile === where.mobile : c.id === where.id)) ?? null,
+      findFirst: async ({ where }) => customers.find((c) => matches(c, where)) ?? null,
+      create: async ({ data }) => {
+        seq += 1;
+        const row = { id: BigInt(seq), status: 'ACTIVE', deletedAt: null, referrer: null, ...data };
+        customers.push(row);
+        return { ...row };
+      },
+      update: async ({ where, data }) => {
+        const row = customers.find((c) => c.id === where.id);
+        if (row) Object.assign(row, data);
+        return { ...row };
+      },
+    },
+    customerOtp: {
+      count: async ({ where }) => otps.filter((r) => matches(r, where)).length,
+      findFirst: async ({ where }) => {
+        const found = otps
+          .filter((r) => matches(r, where))
+          .sort((a, b) => Number(b.id - a.id))[0];
+        return found ? { ...found } : null;
+      },
+      create: async ({ data }) => {
+        seq += 1;
+        const row = { id: BigInt(seq), attemptCount: 0, consumedAt: null, ...data };
+        otps.push(row);
+        return { ...row };
+      },
+      update: async ({ where, data }) => {
+        const row = otps.find((r) => r.id === where.id);
+        if (row) Object.assign(row, data);
+        return row;
+      },
+      updateMany: async ({ where, data }) => {
+        const hits = otps.filter((r) => matches(r, where));
+        for (const r of hits) {
+          for (const [k, v] of Object.entries(data)) {
+            r[k] = v && typeof v === 'object' && 'increment' in v ? r[k] + v.increment : v;
+          }
+        }
+        return { count: hits.length };
+      },
+    },
+    customerSession: {
+      create: async ({ data }) => {
+        seq += 1;
+        const row = { id: `email-sess-${seq}`, revokedAt: null, ...data };
+        sessions.push(row);
+        return { ...row };
+      },
+      findFirst: async ({ where }) => {
+        const row = sessions.find(
+          (s) => s.id === where.id && s.customerId === where.customerId && s.revokedAt === null
+        );
+        if (!row) return null;
+        return { ...row, customer: customers.find((c) => c.id === row.customerId) };
+      },
+      updateMany: async ({ where, data }) => {
+        const hits = sessions.filter((s) => s.customerId === where.customerId);
+        hits.forEach((s) => Object.assign(s, data));
+        return { count: hits.length };
+      },
+      deleteMany: async ({ where }) => {
+        const before = sessions.length;
+        sessions = sessions.filter((s) => s.customerId !== where.customerId);
+        return { count: before - sessions.length };
+      },
+    },
+    customerAddress: { deleteMany: async () => ({ count: 0 }) },
+    customerDevice: { deleteMany: async () => ({ count: 0 }) },
+    $transaction: async (work) => work(prisma),
+  };
+
+  setPrismaClient(prisma);
+}
+
+let server;
+let base;
+
+async function call(method, path, { body, token } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, ...(await res.json()) };
+}
+
+const ageOtps = () => {
+  otps.forEach((r) => {
+    r.createdAt = new Date(r.createdAt.getTime() - 11 * 60 * 1000);
+  });
+};
+
+describe('Customer Email OTP Auth (Login & Register)', () => {
+  before(async () => {
+    setMailSender(async (email, otp, purpose) => {
+      sentEmails.push({ email, otp, purpose });
+      return { messageId: `msg-${sentEmails.length}` };
+    });
+    setSmsSender(async (mobile, otp) => {
+      sentSms.push({ mobile, otp });
+      return { messageId: `sms-${sentSms.length}` };
+    });
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}/api/v1/customer`;
+  });
+
+  after(() => {
+    delete process.env.DEV_DEFAULT_OTP;
+    setMailSender();
+    setSmsSender();
+    setPrismaClient(undefined);
+    server.close();
+  });
+
+  beforeEach(() => {
+    installMocks();
+  });
+
+  it('registers via email OTP, sends random 4-digit code to inbox, re-logins via email, and deletes via email OTP', async () => {
+    const email = 'Farmer.Hari@gmail.com';
+    const reg = await call('POST', '/auth/register', {
+      body: {
+        fullName: 'Harimaran H',
+        channel: 'email',
+        email,
+        acceptedTerms: true,
+      },
+    });
+    assert.equal(reg.status, 200, JSON.stringify(reg));
+    assert.equal(reg.data.channel, 'email');
+    assert.equal(reg.data.otpLength, 4);
+    assert.equal(sentSms.length, 0);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].email, 'farmer.hari@gmail.com');
+    assert.match(sentEmails[0].otp, /^\d{4}$/);
+
+    // Wrong OTP must fail
+    const badVerify = await call('POST', '/auth/otp/verify', {
+      body: { channel: 'email', email, otp: sentEmails[0].otp === '0000' ? '1111' : '0000' },
+    });
+    assert.equal(badVerify.status, 400);
+    assert.equal(badVerify.code, 'OTP_INVALID');
+
+    // Correct emailed OTP creates account
+    const verify = await call('POST', '/auth/otp/verify', {
+      body: { channel: 'email', email, otp: sentEmails[0].otp, deviceLabel: 'Pixel 8' },
+    });
+    assert.equal(verify.status, 200, JSON.stringify(verify));
+    assert.equal(verify.data.isNewCustomer, true);
+    assert.ok(verify.data.accessToken);
+    assert.equal(customers[0].email, 'farmer.hari@gmail.com');
+    assert.equal(customers[0].mobile, null);
+    assert.ok(customers[0].emailVerifiedAt);
+
+    // Re-login via Email OTP (auto-detected without explicit channel)
+    ageOtps();
+    const loginReq = await call('POST', '/auth/otp/request', { body: { email } });
+    assert.equal(loginReq.status, 200);
+    assert.equal(loginReq.data.channel, 'email');
+    assert.equal(sentEmails[1].purpose, 'LOGIN');
+
+    const loginVerify = await call('POST', '/auth/otp/verify', {
+      body: { email, otp: sentEmails[1].otp },
+    });
+    assert.equal(loginVerify.status, 200);
+    assert.equal(loginVerify.data.isNewCustomer, false);
+
+    // Profile fetch works for email-registered customer
+    const me = await call('GET', '/me', { token: loginVerify.data.accessToken });
+    assert.equal(me.status, 200);
+    assert.equal(me.data.email, 'farmer.hari@gmail.com');
+    assert.equal(me.data.mobile, null);
+
+    // Account deletion via Email OTP
+    ageOtps();
+    const delOtp = await call('POST', '/auth/otp/request', { body: { channel: 'email', email } });
+    assert.equal(delOtp.status, 200);
+    const del = await call('POST', '/me/deletion', {
+      token: loginVerify.data.accessToken,
+      body: { channel: 'email', otp: sentEmails[2].otp },
+    });
+    assert.equal(del.status, 200);
+    assert.equal(customers[0].status, 'DELETED');
+  });
+
+  it('supports Create Account with both mobile and email when channel is email', async () => {
+    const reg = await call('POST', '/auth/register', {
+      body: {
+        fullName: 'Ravi Kumar',
+        channel: 'email',
+        mobile: '9800000055',
+        email: 'ravi.vels@gmail.com',
+        acceptedTerms: true,
+      },
+    });
+    assert.equal(reg.status, 200, JSON.stringify(reg));
+    assert.equal(sentSms.length, 0);
+    assert.equal(sentEmails.length, 1);
+
+    const verified = await call('POST', '/auth/otp/verify', {
+      body: { channel: 'email', email: 'ravi.vels@gmail.com', otp: sentEmails[0].otp },
+    });
+    assert.equal(verified.status, 200);
+    assert.equal(customers[0].mobile, '+919800000055');
+    assert.equal(customers[0].email, 'ravi.vels@gmail.com');
+  });
+
+  it('asks unregistered email login to register first and validates channel fields', async () => {
+    const missingEmail = await call('POST', '/auth/otp/request', { body: { channel: 'email', mobile: '9800000001' } });
+    assert.equal(missingEmail.status, 422);
+    assert.equal(missingEmail.code, 'VALIDATION_FAILED');
+
+    const req = await call('POST', '/auth/otp/request', { body: { channel: 'email', email: 'newuser@gmail.com' } });
+    assert.equal(req.status, 200);
+    const verify = await call('POST', '/auth/otp/verify', { body: { email: 'newuser@gmail.com', otp: sentEmails[0].otp } });
+    assert.equal(verify.status, 200);
+    assert.deepEqual(verify.data, { isNewCustomer: true, registrationRequired: true });
+    assert.equal(customers.length, 0);
+  });
+});

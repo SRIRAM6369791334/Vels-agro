@@ -236,7 +236,7 @@ describe('customer login and registration', () => {
     assert.ok(unaccepted.errors.some((e) => e.field === 'acceptedTerms'));
     assert.equal((await call('POST', '/auth/register', { body: { ...form, referralCode: 'NOPE' } })).code, 'REFERRAL_INVALID');
     const sentForm = await call('POST', '/auth/register', { body: form });
-    assert.deepEqual(sentForm.data, { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 });
+    assert.deepEqual(sentForm.data, { channel: 'sms', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 });
     assert.equal(tables.customer.length, 0);
 
     const response = await call('POST', '/auth/otp/verify', { body: { mobile: MOBILE, otp: sent.get(MOBILE) } });

@@ -44,8 +44,15 @@ async function hasOpenOrders() {
   return false;
 }
 
-export async function deleteAccount(current, { otp }, request) {
-  await consumeOtp(current.mobile, otp);
+export async function deleteAccount(current, { otp, channel }, request) {
+  const ch = (channel ?? (!current.mobile && current.email ? 'email' : 'sms')).toUpperCase();
+  if (ch === 'EMAIL') {
+    if (!current.email) throw new ApiError('OTP_INVALID');
+    await consumeOtp({ channel: 'EMAIL', email: current.email }, otp);
+  } else {
+    if (!current.mobile) throw new ApiError('OTP_INVALID');
+    await consumeOtp({ channel: 'SMS', mobile: current.mobile }, otp);
+  }
   if (await hasOpenOrders(current.id)) {
     throw new ApiError('OPEN_ORDERS');
   }

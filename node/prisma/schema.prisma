@@ -168,7 +168,8 @@ model Customer {
   referrerPartnerId BigInt?         @map("referrer_partner_id") @db.UnsignedBigInt
   referrer          PartnerProfile? @relation(fields: [referrerPartnerId], references: [id], onDelete: Restrict)
   status            String          @default("ACTIVE") @db.VarChar(20)
-  mobileVerifiedAt  DateTime        @map("mobile_verified_at")
+  mobileVerifiedAt  DateTime?       @map("mobile_verified_at")
+  emailVerifiedAt   DateTime?       @map("email_verified_at")
   deletedAt         DateTime?       @map("deleted_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -177,6 +178,7 @@ model Customer {
   devices   CustomerDevice[]
   addresses CustomerAddress[]
 
+  @@index([email])
   @@index([referrerPartnerId])
   @@index([status, createdAt])
   @@map("customers")
@@ -184,7 +186,9 @@ model Customer {
 
 model CustomerOtp {
   id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  mobile            String    @db.VarChar(15)
+  channel           String    @default("SMS") @db.VarChar(10)
+  mobile            String?   @db.VarChar(15)
+  email             String?   @db.VarChar(191)
   otpHash           String    @map("otp_hash") @db.Char(64)
   purpose           String    @default("LOGIN") @db.VarChar(20)
   attemptCount      Int       @default(0) @map("attempt_count") @db.UnsignedTinyInt
@@ -193,12 +197,14 @@ model CustomerOtp {
   ipAddress         String?   @map("ip_address") @db.VarChar(45)
   providerMessageId String?   @map("provider_message_id") @db.VarChar(100)
   pendingFullName   String?   @map("pending_full_name") @db.VarChar(150)
+  pendingMobile     String?   @map("pending_mobile") @db.VarChar(15)
   pendingEmail      String?   @map("pending_email") @db.VarChar(191)
   pendingReferrerId BigInt?   @map("pending_referrer_id") @db.UnsignedBigInt
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@index([mobile, createdAt])
+  @@index([email, createdAt])
   @@index([ipAddress, createdAt])
   @@index([expiresAt])
   @@index([createdAt])

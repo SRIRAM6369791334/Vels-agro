@@ -3,15 +3,21 @@
 import { z } from 'zod';
 import * as schema from '../validators/customerValidator.js';
 
-const body = (validator, example) => ({
-  required: true,
-  content: {
-    'application/json': {
-      schema: (({ $schema, ...rest }) => rest)(z.toJSONSchema(validator, { io: 'input' })),
-      example,
+const body = (validator, exampleOrExamples) => {
+  const hasMultiple =
+    exampleOrExamples &&
+    typeof exampleOrExamples === 'object' &&
+    'examples' in exampleOrExamples;
+  return {
+    required: true,
+    content: {
+      'application/json': {
+        schema: (({ $schema, ...rest }) => rest)(z.toJSONSchema(validator, { io: 'input' })),
+        ...(hasMultiple ? { examples: exampleOrExamples.examples } : { example: exampleOrExamples }),
+      },
     },
-  },
-});
+  };
+};
 
 const idParam = { name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 }, description: 'Address id' };
 
@@ -90,32 +96,73 @@ export const customerOpenApi = {
   },
   paths: {
     '/auth/register': {
-      post: operation(LOGIN, 'API-C005', 'Register: send OTP', PUBLIC, {
+      post: operation(LOGIN, 'API-C005', 'Register: send OTP (Phone or Email)', PUBLIC, {
         requestBody: body(schema.registerSchema, {
-          fullName: 'Ravi Kumar',
-          mobile: '+919800000001',
-          email: 'ravi@example.com',
-          referralCode: '',
-          acceptedTerms: true,
+          examples: {
+            sms: {
+              summary: 'Phone OTP Registration (default)',
+              value: {
+                fullName: 'Ravi Kumar',
+                channel: 'sms',
+                mobile: '+919800000001',
+                email: 'ravi@example.com',
+                referralCode: '',
+                acceptedTerms: true,
+              },
+            },
+            email: {
+              summary: 'Email OTP Registration (sends real OTP via SMTP)',
+              value: {
+                fullName: 'Ravi Kumar',
+                channel: 'email',
+                email: 'ravi@example.com',
+                mobile: '+919800000001',
+                referralCode: '',
+                acceptedTerms: true,
+              },
+            },
+          },
         }),
-        example: { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
-        note: 'Sends a 4-digit OTP. Accepts 10-digit mobile (`9800000001`) or `+919800000001`. `email` and `referralCode` (Dealer/Mechanic, e.g. `VELS1234`) are optional (empty string allowed). `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
+        example: { channel: 'email', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
+        note: 'Sends a 4-digit OTP via SMS (`channel: "sms"`, default) or Email SMTP (`channel: "email"`). Accepts 10-digit mobile (`9800000001`) or `+919800000001`. When `channel: "email"`, `mobile` is optional and the OTP is emailed to `email`. `referralCode` is optional. `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
         errors: ['409 ALREADY_EXISTS', '422 REFERRAL_INVALID', '422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },
     '/auth/otp/verify': {
-      post: operation(LOGIN, 'API-C003', 'Verify OTP', PUBLIC, {
-        requestBody: body(schema.otpVerifySchema, { mobile: '+919800000001', otp: '1234', deviceLabel: 'Redmi Note' }),
+      post: operation(LOGIN, 'API-C003', 'Verify OTP (Phone or Email)', PUBLIC, {
+        requestBody: body(schema.otpVerifySchema, {
+          examples: {
+            sms: {
+              summary: 'Verify Phone SMS OTP',
+              value: { channel: 'sms', mobile: '+919800000001', otp: '1234', deviceLabel: 'Redmi Note' },
+            },
+            email: {
+              summary: 'Verify Email SMTP OTP',
+              value: { channel: 'email', email: 'ravi@example.com', otp: '1234', deviceLabel: 'Redmi Note' },
+            },
+          },
+        }),
         example: { isNewCustomer: true, ...tokens },
-        note: 'After register: creates the account (`isNewCustomer: true`). After a login OTP: logs in (`isNewCustomer: false`). A login OTP of an unregistered number returns `{ "isNewCustomer": true, "registrationRequired": true }`.',
+        note: 'Verifies either a Phone (`sms`) or Email (`email`) 4-digit OTP. After register: creates the account (`isNewCustomer: true`). After a login OTP: logs in (`isNewCustomer: false`). An unregistered login OTP returns `{ "isNewCustomer": true, "registrationRequired": true }`.',
         errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '403 ACCOUNT_BLOCKED', '422 VALIDATION_FAILED', '429 OTP_LIMIT'],
       }),
     },
     '/auth/otp/request': {
-      post: operation(LOGIN, 'API-C002', 'Login: send OTP', PUBLIC, {
-        requestBody: body(schema.otpRequestSchema, { mobile: '+919800000001' }),
-        example: { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
-        note: 'Sends a 4-digit login OTP. Accepts 10-digit mobile (`9800000001`) or `+919800000001`.',
+      post: operation(LOGIN, 'API-C002', 'Login: send OTP (Phone or Email)', PUBLIC, {
+        requestBody: body(schema.otpRequestSchema, {
+          examples: {
+            sms: {
+              summary: 'Send Login OTP to Phone',
+              value: { channel: 'sms', mobile: '+919800000001' },
+            },
+            email: {
+              summary: 'Send Login OTP to Email (SMTP)',
+              value: { channel: 'email', email: 'ravi@example.com' },
+            },
+          },
+        }),
+        example: { channel: 'email', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
+        note: 'Sends a 4-digit login OTP to either `mobile` (`channel: "sms"`, default) or `email` (`channel: "email"`). Selecting `email` sends the OTP via configured SMTP.',
         errors: ['422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },

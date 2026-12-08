@@ -59,6 +59,33 @@ const customerEnv = {
   get otpDailyCeiling() {
     return positive('OTP_DAILY_CEILING', 2000);
   },
+  get mail() {
+    const clean = (v) => {
+      const s = v?.trim();
+      return !s || /^(null|none)$/i.test(s) ? '' : s;
+    };
+    const mailer = (clean(process.env.MAIL_MAILER) || 'none').toLowerCase();
+    const host = clean(process.env.MAIL_HOST);
+    const port = Number(process.env.MAIL_PORT) || 587;
+    const username = clean(process.env.MAIL_USERNAME);
+    const password = process.env.MAIL_PASSWORD?.trim() || '';
+    const encryption = (clean(process.env.MAIL_ENCRYPTION) || 'tls').toLowerCase();
+    const scheme = clean(process.env.MAIL_SCHEME).toLowerCase();
+    const fromAddress = clean(process.env.MAIL_FROM_ADDRESS) || username;
+    const fromName = clean(process.env.MAIL_FROM_NAME) || 'Vels Agro';
+    return {
+      mailer,
+      host,
+      port,
+      username,
+      password,
+      encryption,
+      scheme,
+      fromAddress,
+      fromName,
+      isConfigured: mailer === 'smtp' && Boolean(host && username && password),
+    };
+  },
   tokenIssuer: 'vels-api',
   tokenAudience: 'vels-customer-app',
   requestsPerIpMinute: positive('CUSTOMER_RATE_LIMIT_PER_MINUTE', 600),
@@ -99,7 +126,10 @@ export function productionWarnings() {
     warnings.push('CUSTOMER_JWT_SECRET and OTP_HASH_SECRET must be different');
   }
   if (customerEnv.smsProvider === 'none' || customerEnv.smsProvider === 'console') {
-    warnings.push('No real SMS provider: customer OTP login will not work');
+    warnings.push('No real SMS provider: SMS OTP login will use console/dev OTP');
+  }
+  if (!customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'console') {
+    warnings.push('MAIL_MAILER=smtp is not fully configured: email OTP delivery will fail');
   }
   if (customerEnv.devDefaultOtp) {
     warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');

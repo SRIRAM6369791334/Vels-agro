@@ -43,6 +43,11 @@ export async function customerAuthenticate(req, res, next) {
     throw new ApiError('UNAUTHENTICATED');
   }
 
-  req.customer = { id: session.customer.id, sessionId: session.id, mobile: session.customer.mobile };
+  req.customer = {
+    id: session.customer.id,
+    sessionId: session.id,
+    mobile: session.customer.mobile,
+    email: session.customer.email,
+  };
   next();
 }

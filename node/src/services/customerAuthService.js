@@ -5,30 +5,48 @@ import { ApiError } from '../utils/customerResponse.js';
 import { newRefreshToken, sha256, signAccessToken } from '../utils/customerTokens.js';
 import { logAudit } from './auditService.js';
 import { sendOtpSms } from './smsService.js';
+import { sendOtpEmail } from './mailService.js';
 
 const MINUTE = 60 * 1000;
-// Mobiles with an OTP request in progress, so parallel requests cannot pass the limits together.
+// Targets with an OTP request in progress, so parallel requests cannot pass the limits together.
 const requesting = new Set();
 
 // Register form data is removed from an OTP row as soon as the row can no longer create the account.
-const NO_PENDING = { pendingFullName: null, pendingEmail: null, pendingReferrerId: null };
+const NO_PENDING = { pendingFullName: null, pendingMobile: null, pendingEmail: null, pendingReferrerId: null };
 
 const publicCustomer = (customer) => ({ id: Number(customer.id), fullName: customer.fullName });
 
-export async function requestOtp({ mobile }, ip, pending = null) {
-  if (requesting.has(mobile)) {
+function resolveChannel(input) {
+  const ch = input?.channel ?? (!input?.mobile && input?.email ? 'email' : 'sms');
+  return ch.toUpperCase() === 'EMAIL' ? 'EMAIL' : 'SMS';
+}
+
+export async function requestOtp(input, ip, pending = null) {
+  const channel = resolveChannel(input);
+  const mobile = input.mobile ?? pending?.pendingMobile ?? null;
+  const email = input.email ?? pending?.pendingEmail ?? null;
+  const target = channel === 'EMAIL' ? email : mobile;
+  if (!target) {
+    throw new ApiError('VALIDATION_FAILED', [
+      { field: channel === 'EMAIL' ? 'email' : 'mobile', message: `${channel === 'EMAIL' ? 'Email' : 'Mobile number'} is required` },
+    ]);
+  }
+
+  const lockKey = `${channel}:${target}`;
+  if (requesting.has(lockKey)) {
     throw new ApiError('OTP_LIMIT');
   }
-  requesting.add(mobile);
+  requesting.add(lockKey);
   try {
     const prisma = getPrisma();
     const now = Date.now();
     const since = (ms) => ({ gt: new Date(now - ms) });
+    const targetFilter = channel === 'EMAIL' ? { email } : { mobile };
 
     const [resend, tenMinutes, day, fromIp, everyone] = await Promise.all([
-      prisma.customerOtp.count({ where: { mobile, createdAt: since(customerEnv.otpResendSeconds * 1000) } }),
-      prisma.customerOtp.count({ where: { mobile, createdAt: since(10 * MINUTE) } }),
-      prisma.customerOtp.count({ where: { mobile, createdAt: since(24 * 60 * MINUTE) } }),
+      prisma.customerOtp.count({ where: { ...targetFilter, createdAt: since(customerEnv.otpResendSeconds * 1000) } }),
+      prisma.customerOtp.count({ where: { ...targetFilter, createdAt: since(10 * MINUTE) } }),
+      prisma.customerOtp.count({ where: { ...targetFilter, createdAt: since(24 * 60 * MINUTE) } }),
       prisma.customerOtp.count({ where: { ipAddress: ip, createdAt: since(60 * MINUTE) } }),
       prisma.customerOtp.count({ where: { createdAt: since(24 * 60 * MINUTE) } }),
     ]);
@@ -48,21 +66,34 @@ export async function requestOtp({ mobile }, ip, pending = null) {
       throw new ApiError('OTP_LIMIT', null, wait);
     }
 
+    const useDevOtp =
+      channel === 'SMS'
+        ? customerEnv.devDefaultOtp
+        : !customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'smtp'
+          ? customerEnv.devDefaultOtp
+          : null;
     const otp =
-      customerEnv.devDefaultOtp ||
+      useDevOtp ||
       String(randomInt(0, 10 ** customerEnv.otpLength)).padStart(customerEnv.otpLength, '0');
-    const existing = await prisma.customer.findUnique({ where: { mobile }, select: { id: true } });
 
+    const existing =
+      channel === 'EMAIL'
+        ? await prisma.customer.findFirst({ where: { email, status: { not: 'DELETED' } }, select: { id: true } })
+        : await prisma.customer.findUnique({ where: { mobile }, select: { id: true } });
+
+    const purpose = existing ? 'LOGIN' : 'REGISTER';
     const row = await prisma.$transaction(async (tx) => {
       await tx.customerOtp.updateMany({
-        where: { mobile, consumedAt: null },
+        where: { ...targetFilter, consumedAt: null },
         data: { consumedAt: new Date(now), ...NO_PENDING },
       });
       return tx.customerOtp.create({
         data: {
-          mobile,
-          otpHash: hashOtp(mobile, otp),
-          purpose: existing ? 'LOGIN' : 'REGISTER',
+          channel,
+          mobile: channel === 'SMS' ? mobile : null,
+          email: channel === 'EMAIL' ? email : null,
+          otpHash: hashOtp(target, otp),
+          purpose,
           ipAddress: ip,
           expiresAt: new Date(now + customerEnv.otpTtlSeconds * 1000),
           createdAt: new Date(now),
@@ -72,31 +103,46 @@ export async function requestOtp({ mobile }, ip, pending = null) {
     });
 
     try {
-      const sent = await sendOtpSms(mobile, otp);
+      const sent = channel === 'EMAIL' ? await sendOtpEmail(email, otp, purpose) : await sendOtpSms(mobile, otp);
       if (sent?.messageId) {
         await prisma.customerOtp.update({ where: { id: row.id }, data: { providerMessageId: sent.messageId } });
       }
     } catch (error) {
-      console.error('OTP SMS failed:', error.message);
+      console.error(`OTP ${channel} failed:`, error.message);
       await prisma.customerOtp.updateMany({ where: { id: row.id }, data: { consumedAt: new Date(), ...NO_PENDING } });
       throw new ApiError('PROVIDER_DOWN');
     }
 
     return {
+      channel: channel.toLowerCase(),
       expiresInSeconds: customerEnv.otpTtlSeconds,
       resendAfterSeconds: customerEnv.otpResendSeconds,
       otpLength: customerEnv.otpLength,
     };
   } finally {
-    requesting.delete(mobile);
+    requesting.delete(lockKey);
   }
 }
 
-/** Checks the latest unused OTP of a mobile and consumes it. */
-export async function consumeOtp(mobile, otp) {
+/** Checks the latest unused OTP of a mobile or email and consumes it. */
+export async function consumeOtp(targetInput, otp) {
+  const opts =
+    typeof targetInput === 'string'
+      ? { channel: 'SMS', mobile: targetInput }
+      : {
+          channel: resolveChannel(targetInput),
+          mobile: targetInput?.mobile ?? null,
+          email: targetInput?.email ?? null,
+        };
+  const target = opts.channel === 'EMAIL' ? opts.email : opts.mobile;
+  if (!target) {
+    throw new ApiError('OTP_INVALID');
+  }
+  const targetFilter = opts.channel === 'EMAIL' ? { email: target } : { mobile: target };
+
   const prisma = getPrisma();
   const row = await prisma.customerOtp.findFirst({
-    where: { mobile, consumedAt: null },
+    where: { ...targetFilter, consumedAt: null },
     orderBy: { id: 'desc' },
   });
 
@@ -116,7 +162,7 @@ export async function consumeOtp(mobile, otp) {
     throw new ApiError('OTP_LIMIT');
   }
 
-  if (!timingSafeEqual(Buffer.from(row.otpHash), Buffer.from(hashOtp(mobile, otp)))) {
+  if (!timingSafeEqual(Buffer.from(row.otpHash), Buffer.from(hashOtp(target, otp)))) {
     throw new ApiError('OTP_INVALID');
   }
 
@@ -158,10 +204,15 @@ async function signedIn(db, customer, deviceLabel, isNewCustomer) {
 }
 
 /** Logs in an existing customer, or creates the account when the OTP was sent by register. */
-export async function verifyOtp({ mobile, otp, deviceLabel }) {
-  const row = await consumeOtp(mobile, otp);
+export async function verifyOtp(input) {
+  const channel = resolveChannel(input);
+  const { mobile, email, otp, deviceLabel } = input;
+  const row = await consumeOtp({ channel, mobile, email }, otp);
   const prisma = getPrisma();
-  const customer = await prisma.customer.findUnique({ where: { mobile } });
+  const customer =
+    channel === 'EMAIL'
+      ? await prisma.customer.findFirst({ where: { email, status: { not: 'DELETED' } }, orderBy: { id: 'desc' } })
+      : await prisma.customer.findUnique({ where: { mobile } });
 
   if (customer) {
     if (customer.status !== 'ACTIVE') {
@@ -173,14 +224,19 @@ export async function verifyOtp({ mobile, otp, deviceLabel }) {
     return { isNewCustomer: true, registrationRequired: true };
   }
 
+  const resolvedMobile = mobile ?? row.pendingMobile ?? null;
+  const resolvedEmail = email ?? row.pendingEmail ?? null;
+  const now = new Date();
+
   const result = await prisma.$transaction(async (tx) => {
     const created = await tx.customer.create({
       data: {
         fullName: row.pendingFullName,
-        mobile,
-        email: row.pendingEmail ?? null,
+        mobile: resolvedMobile,
+        email: resolvedEmail,
         referrerPartnerId: row.pendingReferrerId ?? null,
-        mobileVerifiedAt: new Date(),
+        mobileVerifiedAt: channel === 'SMS' ? now : null,
+        emailVerifiedAt: channel === 'EMAIL' ? now : null,
       },
     });
     return signedIn(tx, created, deviceLabel, true);
@@ -192,6 +248,7 @@ export async function verifyOtp({ mobile, otp, deviceLabel }) {
     resource: 'customers',
     resourceId: result.customer.id,
     payloadAfter: {
+      channel,
       termsAccepted: true,
       referrerPartnerId: row.pendingReferrerId ? Number(row.pendingReferrerId) : null,
     },
@@ -215,16 +272,21 @@ export async function checkReferral(code) {
   return { valid: true, partnerType: partner.partnerType, partnerName: partner.user.fullName };
 }
 
-/** Checks the register form and sends the OTP. The account is created when that OTP is verified. */
-export async function register({ fullName, mobile, email, referralCode }, ip) {
+/** Checks the register form and sends the OTP via SMS or Email. The account is created when that OTP is verified. */
+export async function register({ fullName, channel, mobile, email, referralCode }, ip) {
+  const resolvedChannel = resolveChannel({ channel, mobile, email });
   const prisma = getPrisma();
-  if (await prisma.customer.findUnique({ where: { mobile }, select: { id: true } })) {
+  if (mobile && (await prisma.customer.findUnique({ where: { mobile }, select: { id: true } }))) {
+    throw new ApiError('ALREADY_EXISTS');
+  }
+  if (email && (await prisma.customer.findFirst({ where: { email, status: { not: 'DELETED' } }, select: { id: true } }))) {
     throw new ApiError('ALREADY_EXISTS');
   }
   const referrer = referralCode ? await findActiveReferrer(prisma, referralCode) : null;
 
-  return requestOtp({ mobile }, ip, {
+  return requestOtp({ channel: resolvedChannel.toLowerCase(), mobile, email }, ip, {
     pendingFullName: fullName,
+    pendingMobile: mobile ?? null,
     pendingEmail: email ?? null,
     pendingReferrerId: referrer?.id ?? null,
   });

@@ -16,8 +16,24 @@ const mobile = z
   .transform((value) => (value.startsWith('+91') ? value : `+91${value}`));
 const otp = z.string().trim().regex(/^\d{4}$/, 'OTP must be 4 digits');
 const text = (min, max) => z.string().trim().min(min).max(max);
-const email = z.string().trim().max(191).pipe(z.email('Enter a valid email'));
+const email = z.string().trim().max(191).pipe(z.email('Enter a valid email')).transform((value) => value.toLowerCase());
 const referralCode = z.string().trim().toUpperCase().min(1).max(20);
+const otpChannel = z.enum(['sms', 'email']).optional();
+
+const optionalMobile = z
+  .string()
+  .trim()
+  .refine(
+    (value) => value === '' || /^(?:\+91)?[6-9]\d{9}$/.test(value),
+    'Enter a 10-digit Indian mobile number like +919800000001 or 9800000001'
+  )
+  .nullable()
+  .optional()
+  .transform((value) => {
+    const cleaned = (value ?? '').trim();
+    if (cleaned === '') return undefined;
+    return cleaned.startsWith('+91') ? cleaned : `+91${cleaned}`;
+  });
 
 const optionalEmail = z
   .string()
@@ -42,19 +58,46 @@ const optionalReferralCode = z
     return cleaned === '' ? undefined : cleaned;
   });
 
-export const otpRequestSchema = z.strictObject({ mobile });
+function validateOtpTarget(data, ctx) {
+  const ch = data.channel ?? (!data.mobile && data.email ? 'email' : 'sms');
+  if (ch === 'email' && !data.email) {
+    ctx.addIssue({ code: 'custom', path: ['email'], message: 'Email is required when channel is email' });
+  }
+  if (ch === 'sms' && !data.mobile) {
+    ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'Mobile number is required when channel is sms' });
+  }
+}
 
-export const otpVerifySchema = z.strictObject({ mobile, otp, deviceLabel: text(1, 180).optional() });
+export const otpRequestSchema = z
+  .strictObject({
+    channel: otpChannel,
+    mobile: optionalMobile,
+    email: optionalEmail,
+  })
+  .superRefine(validateOtpTarget);
+
+export const otpVerifySchema = z
+  .strictObject({
+    channel: otpChannel,
+    mobile: optionalMobile,
+    email: optionalEmail,
+    otp,
+    deviceLabel: text(1, 180).optional(),
+  })
+  .superRefine(validateOtpTarget);
 
 export const referralParamSchema = z.object({ code: referralCode });
 
-export const registerSchema = z.strictObject({
-  fullName: text(2, 150),
-  mobile,
-  email: optionalEmail,
-  referralCode: optionalReferralCode,
-  acceptedTerms: z.literal(true, 'You must agree to the Terms & Conditions and Privacy Policy'),
-});
+export const registerSchema = z
+  .strictObject({
+    fullName: text(2, 150),
+    channel: otpChannel,
+    mobile: optionalMobile,
+    email: optionalEmail,
+    referralCode: optionalReferralCode,
+    acceptedTerms: z.literal(true, 'You must agree to the Terms & Conditions and Privacy Policy'),
+  })
+  .superRefine(validateOtpTarget);
 
 export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).max(200) });
 
@@ -64,7 +107,7 @@ export const profileUpdateSchema = z
   .strictObject({ fullName: text(2, 150).optional(), email: email.nullable().optional() })
   .refine((value) => Object.keys(value).length > 0, 'Send at least one field');
 
-export const deletionSchema = z.strictObject({ otp });
+export const deletionSchema = z.strictObject({ otp, channel: otpChannel });
 
 export const deviceSchema = z.strictObject({ pushToken: text(1, 255), appVersion: text(1, 20).optional() });
 

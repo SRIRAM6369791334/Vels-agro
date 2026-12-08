@@ -24,12 +24,12 @@ export const appOpenApi = {
     description: [
       'Public & customer-facing REST APIs for the **Vels Agro E-Commerce App / Storefront**.',
       '',
-      '### Customer Authentication Flow',
-      '1. New customer: `POST /api/v1/customer/auth/register` → `POST /api/v1/customer/auth/otp/verify`',
-      '2. Existing customer: `POST /api/v1/customer/auth/otp/request` → `POST /api/v1/customer/auth/otp/verify`',
+      '### Customer Authentication Flow (Phone SMS or Email SMTP)',
+      '1. New customer: `POST /api/v1/customer/auth/register` (`channel: "sms"` or `"email"`) → `POST /api/v1/customer/auth/otp/verify`',
+      '2. Existing customer: `POST /api/v1/customer/auth/otp/request` (`channel: "sms"` or `"email"`) → `POST /api/v1/customer/auth/otp/verify`',
       '3. Click **Authorize** and paste the returned `accessToken`.',
       '',
-      '> **Dev/Staging OTP:** While `SMS_PROVIDER=console` (`DEV_DEFAULT_OTP=1234`), you can verify OTP with `1234`. Set `DEV_DEFAULT_OTP=off` and configure a real `SMS_PROVIDER` before production SMS launch.',
+      '> **OTP Delivery:** Phone (`sms`) uses `DEV_DEFAULT_OTP=1234` while `SMS_PROVIDER=console`. Email (`email`) sends a live 4-digit OTP to the recipient inbox when `MAIL_MAILER=smtp` is configured.',
     ].join('\n'),
   },
   servers: [
