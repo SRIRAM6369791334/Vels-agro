@@ -20,7 +20,7 @@ import customerRoutes from './routes/customerRoutes.js';
 import adminBannerRoutes from './routes/adminBannerRoutes.js';
 import publicBannerRoutes from './routes/publicBannerRoutes.js';
 import { customerOpenApi } from './docs/customerOpenApi.js';
-import { fullOpenApi } from './docs/fullOpenApi.js';
+import { appOpenApi } from './docs/appOpenApi.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
 
 const app = express();
@@ -129,24 +129,18 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
-// Interactive Swagger UI for all APIs (plus Customer-only spec). Off in production unless SWAGGER_ENABLED=true.
+// Interactive Swagger UI strictly for E-Commerce App / Storefront APIs. Off in production unless SWAGGER_ENABLED=true.
 if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
-  app.get('/api/docs.json', (req, res) => res.json(fullOpenApi));
-  app.get('/api/docs/customer.json', (req, res) => res.json(customerOpenApi));
+  app.get('/api/docs.json', (req, res) => res.json(appOpenApi));
   app.use(
     '/api/docs',
     swaggerUi.serve,
-    swaggerUi.setup(null, {
-      explorer: true,
-      customSiteTitle: 'Vels Agro Enterprise API Docs',
+    swaggerUi.setup(appOpenApi, {
+      customSiteTitle: 'Vels Agro E-Commerce App API',
       swaggerOptions: {
         persistAuthorization: true,
         displayRequestDuration: true,
         filter: true,
-        urls: [
-          { url: '/api/docs.json', name: 'Full Vels Agro API (All Modules)' },
-          { url: '/api/docs/customer.json', name: 'Customer App API Only' },
-        ],
       },
     })
   );

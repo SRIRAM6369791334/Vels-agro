@@ -23,7 +23,7 @@ Object.assign(process.env, {
 });
 
 const { default: app } = await import('../src/app.js');
-const { fullOpenApi } = await import('../src/docs/fullOpenApi.js');
+const { appOpenApi } = await import('../src/docs/appOpenApi.js');
 
 let server;
 let root;
@@ -36,43 +36,40 @@ before(async () => {
 
 after(() => server.close());
 
-describe('Full Vels Agro Swagger', () => {
-  it('documents core Admin, Banner, Portal, Health, and Customer endpoints', () => {
-    assert.equal(fullOpenApi.openapi, '3.1.0');
-    const paths = Object.keys(fullOpenApi.paths);
+describe('E-Commerce App Swagger', () => {
+  it('includes Customer App & Public Banner routes and excludes internal Admin/Portal routes', () => {
+    assert.equal(appOpenApi.openapi, '3.1.0');
+    const paths = Object.keys(appOpenApi.paths);
+
     for (const expected of [
-      '/health',
-      '/api/health',
-      '/api/v1/admin/auth/login',
-      '/api/v1/admin/banners',
-      '/api/v1/admin/banners/{id}',
+      '/api/v1/customer/auth/register',
+      '/api/v1/customer/auth/otp/request',
+      '/api/v1/customer/auth/otp/verify',
+      '/api/v1/customer/me',
+      '/api/v1/customer/addresses',
       '/api/v1/banners',
       '/api/v1/banners/{id}/image',
-      '/api/v1/admin/roles',
-      '/api/v1/admin/dashboard-users',
-      '/api/v1/admin/audit-logs',
-      '/api/v1/auth/login',
-      '/api/v1/dealerships/{dealerCode}',
-      '/api/v1/customer/auth/otp/request',
     ]) {
-      assert.ok(paths.includes(expected), `Missing OpenAPI path: ${expected}`);
+      assert.ok(paths.includes(expected), `Missing e-commerce app path: ${expected}`);
+    }
+
+    for (const path of paths) {
+      assert.ok(!path.startsWith('/api/v1/admin/'), `Admin path leaked into app Swagger: ${path}`);
+      assert.ok(!path.startsWith('/api/v1/auth/'), `Portal auth path leaked into app Swagger: ${path}`);
+      assert.ok(!path.startsWith('/api/v1/dealerships'), `Portal settings leaked into app Swagger: ${path}`);
     }
   });
 
-  it('serves Swagger UI, full OpenAPI JSON, and customer OpenAPI JSON', async () => {
+  it('serves Swagger UI and app-only OpenAPI JSON', async () => {
     const uiRes = await fetch(`${root}/api/docs/`);
     assert.equal(uiRes.status, 200);
     assert.match(await uiRes.text(), /swagger-ui/);
 
-    const fullRes = await fetch(`${root}/api/docs.json`);
-    assert.equal(fullRes.status, 200);
-    const fullJson = await fullRes.json();
-    assert.equal(fullJson.info.title, 'Vels Agro Enterprise API');
-    assert.ok(fullJson.paths['/api/v1/admin/banners']);
-
-    const custRes = await fetch(`${root}/api/docs/customer.json`);
-    assert.equal(custRes.status, 200);
-    const custJson = await custRes.json();
-    assert.equal(custJson.info.title, 'Customer App API');
+    const jsonRes = await fetch(`${root}/api/docs.json`);
+    assert.equal(jsonRes.status, 200);
+    const json = await jsonRes.json();
+    assert.equal(json.info.title, 'Vels Agro E-Commerce App API');
+    assert.ok(json.paths['/api/v1/banners']);
+    assert.equal(json.paths['/api/v1/admin/banners'], undefined);
   });
 });
