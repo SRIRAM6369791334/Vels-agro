@@ -276,3 +276,30 @@ model IdempotencyKey {
   @@index([expiresAt])
   @@map("idempotency_keys")
 }
+
+model Banner {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  title          String    @db.VarChar(120)
+  subtitle       String?   @db.VarChar(200)
+  badgeText      String?   @map("badge_text") @db.VarChar(60)
+  placement      String    @default("HOME") @db.VarChar(30)
+  imageUrl       String?   @map("image_url") @db.VarChar(500)
+  imageData      Bytes?    @map("image_data") @db.MediumBlob
+  imageMime      String?   @map("image_mime") @db.VarChar(50)
+  imageWidth     Int       @default(1200) @map("image_width")
+  imageHeight    Int       @default(400) @map("image_height")
+  imageSizeBytes Int?      @map("image_size_bytes")
+  buttonText     String?   @map("button_text") @db.VarChar(40)
+  linkType       String    @default("NONE") @map("link_type") @db.VarChar(20)
+  linkTargetId   String?   @map("link_target_id") @db.VarChar(100)
+  deepLink       String?   @map("deep_link") @db.VarChar(500)
+  sortOrder      Int       @default(0) @map("sort_order")
+  isActive       Boolean   @default(true) @map("is_active")
+  deletedAt      DateTime? @map("deleted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([placement, isActive, sortOrder])
+  @@index([deletedAt])
+  @@map("banners")
+}

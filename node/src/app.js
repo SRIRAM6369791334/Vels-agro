@@ -17,6 +17,8 @@ import dashboardUserRoutes from './routes/dashboardUserRoutes.js';
 import roleRoutes from './routes/roleRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
+import adminBannerRoutes from './routes/adminBannerRoutes.js';
+import publicBannerRoutes from './routes/publicBannerRoutes.js';
 import { customerOpenApi } from './docs/customerOpenApi.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
 
@@ -141,12 +143,14 @@ if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
 // /sessions, /password and /logout. Unmatched legacy aliases such as
 // /admin/login and /dashboard/login fall through to the existing router.
 app.use('/api/v1/customer', customerRoutes);
+app.use('/api/v1/banners', publicBannerRoutes);
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/admin/auth', authRoutes);
 app.use('/api/v1/admin/dashboard-users', dashboardUserRoutes);
 app.use('/api/v1/admin/roles', roleRoutes);
+app.use('/api/v1/admin/banners', adminBannerRoutes);
 app.use('/api/v1/admin', auditRoutes);
 
 // 8. 404 Route Not Found Handler
