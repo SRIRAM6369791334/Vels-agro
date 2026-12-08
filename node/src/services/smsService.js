@@ -15,7 +15,7 @@ export async function sendOtpSms(mobile, otp) {
   if (override) {
     return override(mobile, otp);
   }
-  if (customerEnv.smsProvider === 'console' && !customerEnv.isProduction) {
+  if (customerEnv.smsProvider === 'console' && (!customerEnv.isProduction || Boolean(customerEnv.devDefaultOtp))) {
     console.log(`[DEV ONLY] OTP for ${mobile}: ${otp}`);
     return { messageId: null };
   }

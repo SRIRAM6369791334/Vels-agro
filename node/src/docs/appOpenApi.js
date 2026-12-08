@@ -28,6 +28,8 @@ export const appOpenApi = {
       '1. New customer: `POST /api/v1/customer/auth/register` → `POST /api/v1/customer/auth/otp/verify`',
       '2. Existing customer: `POST /api/v1/customer/auth/otp/request` → `POST /api/v1/customer/auth/otp/verify`',
       '3. Click **Authorize** and paste the returned `accessToken`.',
+      '',
+      '> **Dev/Staging OTP:** While `SMS_PROVIDER=console` (`DEV_DEFAULT_OTP=1234`), you can verify OTP with `1234`. Set `DEV_DEFAULT_OTP=off` and configure a real `SMS_PROVIDER` before production SMS launch.',
     ].join('\n'),
   },
   servers: [

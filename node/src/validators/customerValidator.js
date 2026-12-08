@@ -10,7 +10,7 @@ export const STATES = [
 ];
 
 const mobile = z.string().regex(/^\+91[6-9]\d{9}$/, 'Enter an Indian mobile number like +919800000001');
-const otp = z.string().regex(/^\d{6}$/, 'OTP must be 6 digits');
+const otp = z.string().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 digits');
 const text = (min, max) => z.string().trim().min(min).max(max);
 const email = z.string().trim().max(191).pipe(z.email('Enter a valid email'));
 const referralCode = z.string().trim().toUpperCase().min(1).max(20);

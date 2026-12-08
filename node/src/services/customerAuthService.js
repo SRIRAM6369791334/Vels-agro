@@ -47,7 +47,7 @@ export async function requestOtp({ mobile }, ip, pending = null) {
       throw new ApiError('OTP_LIMIT', null, wait);
     }
 
-    const otp = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const otp = customerEnv.devDefaultOtp || String(randomInt(0, 1_000_000)).padStart(6, '0');
     const existing = await prisma.customer.findUnique({ where: { mobile }, select: { id: true } });
 
     const row = await prisma.$transaction(async (tx) => {

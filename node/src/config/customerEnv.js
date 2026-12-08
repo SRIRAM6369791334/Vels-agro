@@ -36,6 +36,21 @@ const customerEnv = {
   get smsProvider() {
     return process.env.SMS_PROVIDER?.trim() || 'none';
   },
+  get devDefaultOtp() {
+    const raw = process.env.DEV_DEFAULT_OTP?.trim();
+    if (raw) {
+      if (/^(off|false|none)$/i.test(raw)) {
+        return null;
+      }
+      if (/^\d{4,6}$/.test(raw)) {
+        return raw;
+      }
+    }
+    if (!this.isTest && this.smsProvider === 'console') {
+      return '1234';
+    }
+    return null;
+  },
   /** Path of the Firebase service account JSON file. Keep the file outside the repository. */
   get fcmServiceAccountFile() {
     return process.env.FCM_SERVICE_ACCOUNT_FILE?.trim() || null;
@@ -84,6 +99,9 @@ export function productionWarnings() {
   }
   if (customerEnv.smsProvider === 'none' || customerEnv.smsProvider === 'console') {
     warnings.push('No real SMS provider: customer OTP login will not work');
+  }
+  if (customerEnv.devDefaultOtp) {
+    warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');
   }
   if (!customerEnv.fcmServiceAccountFile) {
     warnings.push('FCM_SERVICE_ACCOUNT_FILE is not set: push notifications are off');
