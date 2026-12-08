@@ -54,48 +54,108 @@ import {
   INITIAL_COMPATIBILITY_RULES,
   INITIAL_BRANDS,
 } from './category-data';
+import {
+  listAdminCategories,
+  createAdminCategory,
+  updateAdminCategory,
+  deleteAdminCategory,
+  createAdminSubcategory,
+  updateAdminSubcategory,
+  deleteAdminSubcategory,
+  validateCategoryImageFile,
+  resolveCategoryImageUrl,
+  ApiCategoryItem,
+  ApiSubcategoryItem,
+} from '../../core/api/categoryService';
 
-// Persistent State Handlers
-function getStoredCategories(): MainCategory[] {
+// Live API State (synced from /api/v1/admin/categories & /api/v1/admin/subcategories)
+let liveCategories: MainCategory[] = [];
+let liveSubCategories: SubCategory[] = [];
+let isSyncingCategories = false;
+
+function mapApiSubcategory(item: ApiSubcategoryItem, fallbackParentName = ''): SubCategory {
+  return {
+    id: String(item.id),
+    parentId: String(item.categoryId),
+    parentName: item.parentName || fallbackParentName || 'Category',
+    name: item.name,
+    slug: item.slug,
+    code: item.code || `SUB-${item.id}`,
+    description: item.description || '',
+    implementType: item.implementType || 'Standard',
+    productCount: item.productCount || 0,
+    order: item.sortOrder ?? 0,
+    active: item.isActive,
+    minHPRange: item.minHPRange || '',
+  };
+}
+
+function mapApiCategory(item: ApiCategoryItem): MainCategory {
+  return {
+    id: String(item.id),
+    name: item.name,
+    slug: item.slug,
+    code: item.code || `CAT-${item.id}`,
+    description: item.description || '',
+    icon: item.icon || 'grid',
+    accentColor: item.accentColor || '#009140',
+    order: item.sortOrder ?? 0,
+    subCategoryCount: item.subCategoryCount ?? item.subcategories?.length ?? 0,
+    productCount: item.productCount || 0,
+    featured: item.isFeatured,
+    active: item.isActive,
+    bannerUrl: resolveCategoryImageUrl(item.imageUrl) || '/brand/cat_tractor.jpg',
+  };
+}
+
+async function syncCategoriesFromApi(animate = false): Promise<void> {
+  if (isSyncingCategories) return;
+  isSyncingCategories = true;
   try {
-    const raw = localStorage.getItem('Vels:categories');
-    if (raw) {
-      const list: MainCategory[] = JSON.parse(raw);
-      let updated = false;
-      list.forEach((c) => {
-        if (!c.bannerUrl) {
-          const init = INITIAL_CATEGORIES.find((i) => i.id === c.id);
-          if (init?.bannerUrl) {
-            c.bannerUrl = init.bannerUrl;
-            updated = true;
-          }
-        }
-      });
-      if (updated) saveStoredCategories(list);
-      return list;
+    const apiCats = await listAdminCategories();
+    liveCategories = apiCats.map(mapApiCategory);
+    const flatSubs: SubCategory[] = [];
+    for (const c of apiCats) {
+      for (const s of c.subcategories || []) {
+        flatSubs.push(mapApiSubcategory(s, c.name));
+      }
     }
-  } catch {}
-  return [...INITIAL_CATEGORIES];
+    liveSubCategories = flatSubs;
+
+    const listView = subEl('list');
+    if (listView) {
+      listView.innerHTML = renderMainCategoriesSubtabHTML();
+      updateMainCategoriesGrid(animate && currentSubtab === 'list');
+      bindMainCategoriesEvents();
+    }
+    const subView = subEl('sub');
+    if (subView) {
+      subView.innerHTML = renderSubCategoriesSubtabHTML();
+      updateSubCategoriesTable(animate && currentSubtab === 'sub');
+      bindSubCategoriesEvents();
+    }
+  } catch (err: any) {
+    showToast(err?.message || 'Failed to load categories from server', { ico: 'alert' });
+  } finally {
+    isSyncingCategories = false;
+  }
+}
+
+// State accessors used across existing render helpers
+function getStoredCategories(): MainCategory[] {
+  return [...liveCategories];
 }
 
 function saveStoredCategories(cats: MainCategory[]): void {
-  try {
-    localStorage.setItem('Vels:categories', JSON.stringify(cats));
-  } catch {}
+  liveCategories = [...cats];
 }
 
 function getStoredSubCategories(): SubCategory[] {
-  try {
-    const raw = localStorage.getItem('Vels:subcategories');
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return [...INITIAL_SUBCATEGORIES];
+  return [...liveSubCategories];
 }
 
 function saveStoredSubCategories(subs: SubCategory[]): void {
-  try {
-    localStorage.setItem('Vels:subcategories', JSON.stringify(subs));
-  } catch {}
+  liveSubCategories = [...subs];
 }
 
 function getStoredCompatibility(): CompatibilityRule[] {
@@ -578,15 +638,25 @@ function bindMainCategoriesEvents(): void {
         const cards = domQueryAll('.pcard', wrap);
         const state = Flip.getState(cards);
 
-        const temp = cats[idx].order;
-        cats[idx].order = cats[idx - 1].order;
-        cats[idx - 1].order = temp;
+        const curr = cats[idx];
+        const prev = cats[idx - 1];
+        const newCurrOrder = prev.order === curr.order ? Math.max(0, curr.order - 1) : prev.order;
+        const newPrevOrder = prev.order === curr.order ? curr.order + 1 : curr.order;
+        curr.order = newCurrOrder;
+        prev.order = newPrevOrder;
         saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
-
-        const newCards = domQueryAll('.pcard', wrap);
         Flip.from(state, { duration: 0.35, ease: 'power3.out' });
-        showToast(`Moved "${cats[idx].name}" up to #${cats[idx].order}`, { ico: 'check' });
+
+        void Promise.all([
+          updateAdminCategory(Number(curr.id), { sortOrder: newCurrOrder }),
+          updateAdminCategory(Number(prev.id), { sortOrder: newPrevOrder }),
+        ])
+          .then(() => showToast(`Moved "${curr.name}" up to #${newCurrOrder}`, { ico: 'check' }))
+          .catch((err: any) => {
+            showToast(err?.message || 'Failed to save category order', { ico: 'alert' });
+            void syncCategoriesFromApi(false);
+          });
       }
       return;
     }
@@ -603,15 +673,25 @@ function bindMainCategoriesEvents(): void {
         const cards = domQueryAll('.pcard', wrap);
         const state = Flip.getState(cards);
 
-        const temp = cats[idx].order;
-        cats[idx].order = cats[idx + 1].order;
-        cats[idx + 1].order = temp;
+        const curr = cats[idx];
+        const next = cats[idx + 1];
+        const newCurrOrder = next.order === curr.order ? curr.order + 1 : next.order;
+        const newNextOrder = next.order === curr.order ? Math.max(0, curr.order - 1) : curr.order;
+        curr.order = newCurrOrder;
+        next.order = newNextOrder;
         saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
-
-        const newCards = domQueryAll('.pcard', wrap);
         Flip.from(state, { duration: 0.35, ease: 'power3.out' });
-        showToast(`Moved "${cats[idx].name}" down to #${cats[idx].order}`, { ico: 'check' });
+
+        void Promise.all([
+          updateAdminCategory(Number(curr.id), { sortOrder: newCurrOrder }),
+          updateAdminCategory(Number(next.id), { sortOrder: newNextOrder }),
+        ])
+          .then(() => showToast(`Moved "${curr.name}" down to #${newCurrOrder}`, { ico: 'check' }))
+          .catch((err: any) => {
+            showToast(err?.message || 'Failed to save category order', { ico: 'alert' });
+            void syncCategoriesFromApi(false);
+          });
       }
       return;
     }
@@ -635,10 +715,12 @@ function bindMainCategoriesEvents(): void {
       const cat = cats.find((c) => c.id === id);
       if (!cat) return;
       if (confirm(`Are you sure you want to delete category "${cat.name}"?`)) {
-        const filtered = cats.filter((c) => c.id !== id);
-        saveStoredCategories(filtered);
-        updateMainCategoriesGrid(true);
-        showToast(`Deleted category "${cat.name}"`, { ico: 'trash' });
+        void deleteAdminCategory(Number(cat.id))
+          .then(() => {
+            showToast(`Deleted category "${cat.name}"`, { ico: 'trash' });
+            return syncCategoriesFromApi(true);
+          })
+          .catch((err: any) => showToast(err?.message || 'Failed to delete category', { ico: 'alert' }));
       }
       return;
     }
@@ -1091,10 +1173,12 @@ function bindSubCategoriesEvents(): void {
       const sub = subs.find((s) => s.id === id);
       if (!sub) return;
       if (confirm(`Delete sub-category "${sub.name}"?`)) {
-        const filtered = subs.filter((s) => s.id !== id);
-        saveStoredSubCategories(filtered);
-        updateSubCategoriesTable(true);
-        showToast(`Deleted "${sub.name}"`, { ico: 'trash' });
+        void deleteAdminSubcategory(Number(sub.id))
+          .then(() => {
+            showToast(`Deleted "${sub.name}"`, { ico: 'trash' });
+            return syncCategoriesFromApi(true);
+          })
+          .catch((err: any) => showToast(err?.message || 'Failed to delete sub-category', { ico: 'alert' }));
       }
       return;
     }
@@ -1788,9 +1872,16 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
           </div>
         </div>
 
-        <!-- Machinery Banner Image Presets -->
+        <!-- Category 1:1 Square Image Upload & URL -->
         <div class="cat-form-group cat-img-picker">
-          <label>Machinery Banner Image</label>
+          <label for="cat-in-file">Category Image (1:1 Square · 200×200 to 2048×2048 px · Max 2 MB)</label>
+          <div style="display:flex; gap:12px; align-items:center; margin-bottom:8px;">
+            <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" style="width:72px; height:72px; object-fit:cover; border-radius:12px; border:1px solid var(--border, #e5e7eb); background:#f8fafc; flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />
+            <div style="flex:1; min-width:0;">
+              <input type="file" id="cat-in-file" accept="image/jpeg,image/png,image/webp" />
+              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">Upload a 1:1 square JPG, PNG, or WEBP (recommended 512×512 px)</div>
+            </div>
+          </div>
           <div class="cat-img-presets" id="cat-img-presets">
             <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_tractor') ? 'is-selected' : ''}" data-url="/brand/cat_tractor.jpg">
               <img src="/brand/cat_tractor.jpg" alt="Tractor" />
@@ -1813,7 +1904,25 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
               <span>Spares</span>
             </button>
           </div>
-          <input type="text" id="cat-in-banner" value="${activeBanner}" placeholder="Image URL (e.g. /brand/cat_tractor.jpg)" />
+          <input type="text" id="cat-in-banner" value="${escapeHtml(activeBanner)}" placeholder="Or paste image URL (e.g. /brand/cat_tractor.jpg)" />
+        </div>
+
+        <!-- 2-column Grid: Storefront Status & Featured -->
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div class="cat-form-group">
+            <label for="cat-in-active">Storefront Status</label>
+            <select id="cat-in-active">
+              <option value="true" ${catToEdit?.active !== false ? 'selected' : ''}>🟢 Active (Visible in App)</option>
+              <option value="false" ${catToEdit?.active === false ? 'selected' : ''}>⚪ Inactive (Hidden)</option>
+            </select>
+          </div>
+          <div class="cat-form-group">
+            <label for="cat-in-featured">Home Screen Featured</label>
+            <select id="cat-in-featured">
+              <option value="true" ${catToEdit?.featured !== false ? 'selected' : ''}>⭐ Featured on Home</option>
+              <option value="false" ${catToEdit?.featured === false ? 'selected' : ''}>Standard Category</option>
+            </select>
+          </div>
         </div>
 
         <!-- Description -->
@@ -1866,14 +1975,52 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(1.4)', clearProps: 'transform' }
   );
 
-  // Preset button selection
+  // 1:1 File Upload validation + Preset button selection
+  let uploadedImageDataUrl: string | null = null;
+  let imageUrlChanged = false;
   const bannerInput = modalEl.querySelector('#cat-in-banner') as HTMLInputElement;
+  const fileInput = modalEl.querySelector('#cat-in-file') as HTMLInputElement;
+  const previewImg = modalEl.querySelector('#cat-img-preview') as HTMLImageElement;
+  const statusEl = modalEl.querySelector('#cat-img-status') as HTMLElement;
+
+  fileInput?.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    const check = await validateCategoryImageFile(file);
+    if (!check.valid || !check.dataUrl) {
+      uploadedImageDataUrl = null;
+      if (statusEl) {
+        statusEl.textContent = `❌ ${check.error || 'Invalid 1:1 image'}`;
+        statusEl.style.color = '#dc2626';
+      }
+      fileInput.value = '';
+      showToast(check.error || 'Category image must be 1:1 square', { ico: 'alert' });
+      return;
+    }
+    uploadedImageDataUrl = check.dataUrl;
+    if (previewImg) previewImg.src = check.dataUrl;
+    if (statusEl) {
+      statusEl.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
+      statusEl.style.color = '#15803d';
+    }
+    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
+  });
+
+  bannerInput?.addEventListener('input', () => {
+    uploadedImageDataUrl = null;
+    imageUrlChanged = true;
+    if (previewImg && bannerInput.value.trim()) previewImg.src = bannerInput.value.trim();
+  });
+
   modalEl.querySelectorAll('.cat-img-preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
       btn.classList.add('is-selected');
       const url = (btn as HTMLElement).dataset.url || '';
+      uploadedImageDataUrl = null;
+      imageUrlChanged = true;
       if (bannerInput) bannerInput.value = url;
+      if (previewImg && url) previewImg.src = url;
     });
   });
 
@@ -1919,56 +2066,60 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     if (e.target === modalEl) closeModal();
   });
 
-  modalEl.querySelector('.btn-save-cat')?.addEventListener('click', () => {
+  modalEl.querySelector('.btn-save-cat')?.addEventListener('click', async () => {
+    const saveBtn = modalEl.querySelector('.btn-save-cat') as HTMLButtonElement;
     const name = (modalEl.querySelector('#cat-in-name') as HTMLInputElement).value.trim();
     const code = (modalEl.querySelector('#cat-in-code') as HTMLInputElement).value.trim();
     const slug = (modalEl.querySelector('#cat-in-slug') as HTMLInputElement).value.trim();
     const desc = (modalEl.querySelector('#cat-in-desc') as HTMLTextAreaElement).value.trim();
     const icon = (modalEl.querySelector('#cat-in-icon') as HTMLSelectElement).value;
     const color = activeColor || '#009140';
-    const banner = (modalEl.querySelector('#cat-in-banner') as HTMLInputElement).value.trim() || '/brand/cat_tractor.jpg';
+    const banner = (modalEl.querySelector('#cat-in-banner') as HTMLInputElement).value.trim();
+    const isActive = (modalEl.querySelector('#cat-in-active') as HTMLSelectElement).value === 'true';
+    const isFeatured = (modalEl.querySelector('#cat-in-featured') as HTMLSelectElement).value === 'true';
 
     if (!name) {
       showToast('Please enter category name', { ico: 'alert' });
       return;
     }
 
-    const cats = getStoredCategories();
-    if (isEdit) {
-      const target = cats.find((c) => c.id === catToEdit.id);
-      if (target) {
-        target.name = name;
-        target.code = code || target.code;
-        target.slug = slug || target.slug;
-        target.description = desc;
-        target.icon = icon;
-        target.accentColor = color;
-        target.bannerUrl = banner;
-      }
-      showToast('Category updated successfully!', { ico: 'check' });
-    } else {
-      const newCat: MainCategory = {
-        id: `cat-${Date.now()}`,
-        name,
-        code: code || `CAT-${name.slice(0, 4).toUpperCase()}`,
-        slug: slug || name.toLowerCase().replace(/\s+/g, '-'),
-        description: desc,
-        icon: icon || 'grid',
-        accentColor: color || '#009140',
-        order: cats.length + 1,
-        subCategoryCount: 0,
-        productCount: 0,
-        featured: true,
-        active: true,
-        bannerUrl: banner,
-      };
-      cats.push(newCat);
-      showToast(`Category "${newCat.name}" created!`, { ico: 'check' });
+    const payload: Record<string, any> = {
+      name,
+      code: code || undefined,
+      slug: slug || undefined,
+      description: desc || null,
+      icon: icon || 'grid',
+      accentColor: color,
+      isActive,
+      isFeatured,
+    };
+
+    if (uploadedImageDataUrl) {
+      payload.imageDataUrl = uploadedImageDataUrl;
+    } else if (!isEdit || imageUrlChanged) {
+      payload.imageUrl = banner || null;
     }
 
-    saveStoredCategories(cats);
-    closeModal();
-    updateMainCategoriesGrid(true);
+    if (!isEdit) {
+      payload.sortOrder = getStoredCategories().length + 1;
+    }
+
+    try {
+      if (saveBtn) saveBtn.disabled = true;
+      if (isEdit) {
+        await updateAdminCategory(Number(catToEdit.id), payload);
+        showToast('Category updated successfully!', { ico: 'check' });
+      } else {
+        const created = await createAdminCategory(payload as any);
+        showToast(`Category "${created.name}" created!`, { ico: 'check' });
+      }
+      closeModal();
+      await syncCategoriesFromApi(true);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save category', { ico: 'alert' });
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   });
 }
 
@@ -2021,6 +2172,12 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
           <textarea id="sub-in-desc" rows="2" placeholder="Summary for catalog filtering...">${subToEdit ? escapeHtml(subToEdit.description) : ''}</textarea>
         </div>
 
+        <div class="cat-form-group">
+          <label for="sub-in-file">Sub-Category Image (Optional 1:1 Square · 200×200–2048×2048 px · Max 2 MB)</label>
+          <input type="file" id="sub-in-file" accept="image/jpeg,image/png,image/webp" />
+          <div id="sub-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">Optional 1:1 square image for mobile sub-category tile</div>
+        </div>
+
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
           <div class="cat-form-group">
             <label for="sub-in-status">Storefront Status</label>
@@ -2070,7 +2227,33 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
     if (e.target === modalEl) closeModal();
   });
 
-  modalEl.querySelector('.btn-save-sub')?.addEventListener('click', () => {
+  let subImageDataUrl: string | null = null;
+  const subFileInput = modalEl.querySelector('#sub-in-file') as HTMLInputElement;
+  const subImgStatus = modalEl.querySelector('#sub-img-status') as HTMLElement;
+
+  subFileInput?.addEventListener('change', async () => {
+    const file = subFileInput.files?.[0];
+    if (!file) return;
+    const check = await validateCategoryImageFile(file);
+    if (!check.valid || !check.dataUrl) {
+      subImageDataUrl = null;
+      if (subImgStatus) {
+        subImgStatus.textContent = `❌ ${check.error || 'Invalid 1:1 image'}`;
+        subImgStatus.style.color = '#dc2626';
+      }
+      subFileInput.value = '';
+      showToast(check.error || 'Sub-category image must be 1:1 square', { ico: 'alert' });
+      return;
+    }
+    subImageDataUrl = check.dataUrl;
+    if (subImgStatus) {
+      subImgStatus.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
+      subImgStatus.style.color = '#15803d';
+    }
+  });
+
+  modalEl.querySelector('.btn-save-sub')?.addEventListener('click', async () => {
+    const saveBtn = modalEl.querySelector('.btn-save-sub') as HTMLButtonElement;
     const parentId = (modalEl.querySelector('#sub-in-parent') as HTMLSelectElement).value;
     const name = (modalEl.querySelector('#sub-in-name') as HTMLInputElement).value.trim();
     const code = (modalEl.querySelector('#sub-in-code') as HTMLInputElement).value.trim();
@@ -2080,50 +2263,45 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
     const active = (modalEl.querySelector('#sub-in-status') as HTMLSelectElement).value === 'true';
     const order = Number((modalEl.querySelector('#sub-in-order') as HTMLInputElement).value) || 1;
 
+    if (!parentId) {
+      showToast('Please select a parent category first', { ico: 'alert' });
+      return;
+    }
     if (!name) {
       showToast('Please enter sub-category name', { ico: 'alert' });
       return;
     }
 
-    const parentCat = cats.find((c) => c.id === parentId);
-    const subs = getStoredSubCategories();
-
-    if (isEdit) {
-      const target = subs.find((s) => s.id === subToEdit.id);
-      if (target) {
-        target.parentId = parentId;
-        target.parentName = parentCat?.name || target.parentName;
-        target.name = name;
-        target.code = code || target.code;
-        target.minHPRange = hp;
-        target.implementType = imp;
-        target.description = desc;
-        target.active = active;
-        target.order = order;
-      }
-      showToast('Sub-category updated!', { ico: 'check' });
-    } else {
-      const newSub: SubCategory = {
-        id: `sub-${Date.now()}`,
-        parentId,
-        parentName: parentCat?.name || 'General Machinery',
-        name,
-        slug: name.toLowerCase().replace(/\s+/g, '-'),
-        code: code || `SUB-${name.slice(0, 4).toUpperCase()}`,
-        description: desc,
-        implementType: imp || 'Cat-1 Standard',
-        productCount: 0,
-        order,
-        active,
-        minHPRange: hp,
-      };
-      subs.push(newSub);
-      showToast(`Sub-category "${newSub.name}" added!`, { ico: 'check' });
+    const payload: Record<string, any> = {
+      categoryId: Number(parentId),
+      name,
+      code: code || undefined,
+      minHPRange: hp || null,
+      implementType: imp || null,
+      description: desc || null,
+      isActive: active,
+      sortOrder: order,
+    };
+    if (subImageDataUrl) {
+      payload.imageDataUrl = subImageDataUrl;
     }
 
-    saveStoredSubCategories(subs);
-    closeModal();
-    updateSubCategoriesTable(true);
+    try {
+      if (saveBtn) saveBtn.disabled = true;
+      if (isEdit) {
+        await updateAdminSubcategory(Number(subToEdit.id), payload);
+        showToast('Sub-category updated!', { ico: 'check' });
+      } else {
+        const created = await createAdminSubcategory(payload as any);
+        showToast(`Sub-category "${created.name}" added!`, { ico: 'check' });
+      }
+      closeModal();
+      await syncCategoriesFromApi(true);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save sub-category', { ico: 'alert' });
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   });
 }
 
@@ -2430,13 +2608,15 @@ export const page = {
       updateCompatibilityMatrix();
       bindBrandMatrixEvents();
     }
+
+    void syncCategoriesFromApi(true);
   },
 
   enter({ params }: { params?: string[]; same?: boolean } = {}) {
     const sub = SUBTABS.includes(params?.[0] || '') ? params![0] : 'list';
     currentSubtab = sub;
 
-    // Support query params e.g. parent=cat-tractors
+    // Support query params e.g. parent=1
     if (window.location.hash.includes('parent=')) {
       const match = window.location.hash.match(/parent=([^&]+)/);
       if (match && match[1]) {
@@ -2450,10 +2630,10 @@ export const page = {
     });
 
     if (sub === 'list') {
-      updateMainCategoriesGrid();
+      void syncCategoriesFromApi(true);
       animateCategoriesEntrance();
     } else if (sub === 'sub') {
-      updateSubCategoriesTable();
+      void syncCategoriesFromApi(true);
       animateSubCategoriesEntrance();
     } else if (sub === 'brands') {
       updateCompatibilityMatrix();

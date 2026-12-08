@@ -44,6 +44,10 @@ export const appOpenApi = {
       name: 'Banners',
       description: 'Active homepage/storefront banners, deep links, and banner image delivery',
     },
+    {
+      name: 'Categories',
+      description: 'Active storefront & mobile app categories, nested subcategories, and 1:1 category images',
+    },
   ],
   components: {
     securitySchemes: {
@@ -133,9 +137,133 @@ export const appOpenApi = {
       },
     },
 
+    // --- Categories & Subcategories (/api/v1/categories/*) ---
+    '/api/v1/categories': {
+      get: {
+        tags: ['Categories'],
+        summary: 'API-C018 List active categories with subcategories',
+        description:
+          'Returns all active categories ordered by `sortOrder` ascending, including nested active `subcategories`. Pass `?featured=true` for home screen quick-category icons.',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'featured',
+            in: 'query',
+            required: false,
+            schema: { type: 'boolean' },
+            description: 'Optional filter: pass `true` to return featured home screen categories only',
+          },
+        ],
+        responses: {
+          200: {
+            description: 'Active categories fetched successfully',
+            content: {
+              'application/json': {
+                example: {
+                  success: true,
+                  statusCode: 200,
+                  message: 'Active categories fetched successfully.',
+                  data: [
+                    {
+                      id: 1,
+                      name: 'Planting Claws',
+                      slug: 'planting-claws',
+                      code: 'CAT-CLAW',
+                      description: 'Genuine RH & LH paddy transplanter planting claws',
+                      icon: 'gear',
+                      accentColor: '#009140',
+                      imageUrl: '/api/v1/categories/1/image?v=1765180000000',
+                      imageWidth: 512,
+                      imageHeight: 512,
+                      sortOrder: 1,
+                      isFeatured: true,
+                      isActive: true,
+                      subCategoryCount: 3,
+                      subcategories: [
+                        {
+                          id: 1,
+                          categoryId: 1,
+                          name: 'RH Assy Claws',
+                          slug: 'rh-assy-claws',
+                          code: 'SUB-CLAW-RH',
+                          imageUrl: null,
+                          sortOrder: 1,
+                          isActive: true,
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          500: { description: 'INTERNAL_ERROR' },
+        },
+      },
+    },
+    '/api/v1/categories/{slugOrId}/subcategories': {
+      get: {
+        tags: ['Categories'],
+        summary: 'Get a category with its active subcategories',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'slugOrId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            example: 'planting-claws',
+            description: 'Category numeric ID or slug (e.g. `1` or `planting-claws`)',
+          },
+        ],
+        responses: {
+          200: { description: 'Category and its active subcategories fetched successfully' },
+          404: { description: 'Category not found' },
+        },
+      },
+    },
+    '/api/v1/categories/{id}/image': {
+      get: {
+        tags: ['Categories'],
+        summary: 'Get category image (1:1 square)',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer', minimum: 1 },
+            description: 'Category ID',
+          },
+        ],
+        responses: {
+          200: { description: 'Binary 1:1 image stream (image/jpeg, image/png, image/webp)' },
+          404: { description: 'Category image not found' },
+        },
+      },
+    },
+    '/api/v1/categories/subcategories/{id}/image': {
+      get: {
+        tags: ['Categories'],
+        summary: 'Get subcategory image (1:1 square)',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer', minimum: 1 },
+            description: 'Subcategory ID',
+          },
+        ],
+        responses: {
+          200: { description: 'Binary 1:1 image stream (image/jpeg, image/png, image/webp)' },
+          404: { description: 'Subcategory image not found' },
+        },
+      },
+    },
+
     // --- Upcoming E-Commerce Modules (plug in paths as implemented) ---
-    // Categories (/api/v1/categories)
-    // Subcategories (/api/v1/subcategories)
     // Products (/api/v1/products)
     // Offers & Coupons (/api/v1/offers, /api/v1/coupons)
     // Cart & Orders (/api/v1/cart, /api/v1/orders)

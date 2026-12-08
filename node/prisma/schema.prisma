@@ -303,3 +303,60 @@ model Banner {
   @@index([deletedAt])
   @@map("banners")
 }
+
+model Category {
+  id             BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  name           String        @db.VarChar(120)
+  slug           String        @unique @db.VarChar(140)
+  code           String?       @unique @db.VarChar(40)
+  description    String?       @db.VarChar(500)
+  icon           String?       @db.VarChar(40)
+  accentColor    String?       @map("accent_color") @db.VarChar(20)
+  imageUrl       String?       @map("image_url") @db.VarChar(500)
+  imageData      Bytes?        @map("image_data") @db.MediumBlob
+  imageMime      String?       @map("image_mime") @db.VarChar(50)
+  imageWidth     Int?          @map("image_width")
+  imageHeight    Int?          @map("image_height")
+  imageSizeBytes Int?          @map("image_size_bytes")
+  sortOrder      Int           @default(0) @map("sort_order")
+  isFeatured     Boolean       @default(false) @map("is_featured")
+  isActive       Boolean       @default(true) @map("is_active")
+  deletedAt      DateTime?     @map("deleted_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at")
+
+  subcategories Subcategory[]
+
+  @@index([isActive, sortOrder])
+  @@index([isFeatured, isActive])
+  @@index([deletedAt])
+  @@map("categories")
+}
+
+model Subcategory {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  categoryId     BigInt    @map("category_id") @db.UnsignedBigInt
+  category       Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name           String    @db.VarChar(120)
+  slug           String    @unique @db.VarChar(140)
+  code           String?   @unique @db.VarChar(40)
+  description    String?   @db.VarChar(500)
+  implementType  String?   @map("implement_type") @db.VarChar(120)
+  minHPRange     String?   @map("min_hp_range") @db.VarChar(60)
+  imageUrl       String?   @map("image_url") @db.VarChar(500)
+  imageData      Bytes?    @map("image_data") @db.MediumBlob
+  imageMime      String?   @map("image_mime") @db.VarChar(50)
+  imageWidth     Int?      @map("image_width")
+  imageHeight    Int?      @map("image_height")
+  imageSizeBytes Int?      @map("image_size_bytes")
+  sortOrder      Int       @default(0) @map("sort_order")
+  isActive       Boolean   @default(true) @map("is_active")
+  deletedAt      DateTime? @map("deleted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([categoryId, name])
+  @@index([categoryId, isActive, sortOrder])
+  @@index([deletedAt])
+  @@map("subcategories")
+}

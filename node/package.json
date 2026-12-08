@@ -19,6 +19,7 @@
     "migrate:prisma": "prisma migrate deploy",
     "db:seed": "node prisma/seed.js",
     "seed:banners": "node prisma/seedBanners.js",
+    "seed:categories": "node prisma/seedCategories.js",
     "seed:referral": "node prisma/seedReferralPartner.js",
     "test:auth": "node --test tests/portalAuth.test.js",
     "test:customer": "node --test tests/customerAccount.test.js tests/customerSecurityPush.test.js tests/customerSwagger.test.js",

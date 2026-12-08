@@ -49,6 +49,10 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/customer/addresses',
       '/api/v1/banners',
       '/api/v1/banners/{id}/image',
+      '/api/v1/categories',
+      '/api/v1/categories/{slugOrId}/subcategories',
+      '/api/v1/categories/{id}/image',
+      '/api/v1/categories/subcategories/{id}/image',
     ]) {
       assert.ok(paths.includes(expected), `Missing e-commerce app path: ${expected}`);
     }
@@ -70,7 +74,9 @@ describe('E-Commerce App Swagger', () => {
     const json = await jsonRes.json();
     assert.equal(json.info.title, 'Vels Agro E-Commerce App API');
     assert.ok(json.paths['/api/v1/banners']);
+    assert.ok(json.paths['/api/v1/categories']);
     assert.equal(json.paths['/api/v1/admin/banners'], undefined);
+    assert.equal(json.paths['/api/v1/admin/categories'], undefined);
   });
 
   it('allows same-origin Swagger requests and rejects disallowed CORS origins with 403', async () => {
