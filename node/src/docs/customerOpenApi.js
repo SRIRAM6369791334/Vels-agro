@@ -91,15 +91,21 @@ export const customerOpenApi = {
   paths: {
     '/auth/register': {
       post: operation(LOGIN, 'API-C005', 'Register: send OTP', PUBLIC, {
-        requestBody: body(schema.registerSchema, { fullName: 'Ravi Kumar', mobile: '+919800000001', email: 'ravi@example.com' }),
-        example: { expiresInSeconds: 300, resendAfterSeconds: 30 },
-        note: 'Sends the OTP. Then call `/auth/otp/verify`. To resend, call this again. `email` and `referralCode` are optional.',
+        requestBody: body(schema.registerSchema, {
+          fullName: 'Ravi Kumar',
+          mobile: '+919800000001',
+          email: 'ravi@example.com',
+          referralCode: '',
+          acceptedTerms: true,
+        }),
+        example: { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
+        note: 'Sends a 4-digit OTP. Accepts 10-digit mobile (`9800000001`) or `+919800000001`. `email` and `referralCode` (Dealer/Mechanic, e.g. `VELS1234`) are optional (empty string allowed). `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
         errors: ['409 ALREADY_EXISTS', '422 REFERRAL_INVALID', '422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },
     '/auth/otp/verify': {
       post: operation(LOGIN, 'API-C003', 'Verify OTP', PUBLIC, {
-        requestBody: body(schema.otpVerifySchema, { mobile: '+919800000001', otp: '123456', deviceLabel: 'Redmi Note' }),
+        requestBody: body(schema.otpVerifySchema, { mobile: '+919800000001', otp: '1234', deviceLabel: 'Redmi Note' }),
         example: { isNewCustomer: true, ...tokens },
         note: 'After register: creates the account (`isNewCustomer: true`). After a login OTP: logs in (`isNewCustomer: false`). A login OTP of an unregistered number returns `{ "isNewCustomer": true, "registrationRequired": true }`.',
         errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '403 ACCOUNT_BLOCKED', '422 VALIDATION_FAILED', '429 OTP_LIMIT'],
@@ -108,13 +114,21 @@ export const customerOpenApi = {
     '/auth/otp/request': {
       post: operation(LOGIN, 'API-C002', 'Login: send OTP', PUBLIC, {
         requestBody: body(schema.otpRequestSchema, { mobile: '+919800000001' }),
-        example: { expiresInSeconds: 300, resendAfterSeconds: 30 },
+        example: { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
+        note: 'Sends a 4-digit login OTP. Accepts 10-digit mobile (`9800000001`) or `+919800000001`.',
         errors: ['422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },
     '/auth/referral/{code}': {
       get: operation(LOGIN, 'API-C004', 'Check referral code', PUBLIC, {
-        parameters: [{ name: 'code', in: 'path', required: true, schema: { type: 'string', maxLength: 20 } }],
+        parameters: [{
+          name: 'code',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', maxLength: 20 },
+          example: 'VELS1234',
+          description: 'Optional Dealer/Mechanic referral code, e.g. VELS1234',
+        }],
         example: { valid: true, partnerType: 'DEALER', partnerName: 'Sri Agro' },
         errors: ['422 REFERRAL_INVALID'],
       }),
@@ -143,7 +157,7 @@ export const customerOpenApi = {
     },
     '/me/deletion': {
       post: operation(ACCOUNT, 'API-C010', 'Delete account', ACCESS, {
-        requestBody: body(schema.deletionSchema, { otp: '123456' }),
+        requestBody: body(schema.deletionSchema, { otp: '1234' }),
         note: 'Request an OTP for your own number first. This removes the account.',
         errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '409 OPEN_ORDERS'],
       }),

@@ -3,6 +3,7 @@ import { getPrisma } from '../config/prismaClient.js';
 import customerEnv, { hashOtp } from '../config/customerEnv.js';
 import { ApiError } from '../utils/customerResponse.js';
 import { newRefreshToken, sha256, signAccessToken } from '../utils/customerTokens.js';
+import { logAudit } from './auditService.js';
 import { sendOtpSms } from './smsService.js';
 
 const MINUTE = 60 * 1000;
@@ -47,7 +48,9 @@ export async function requestOtp({ mobile }, ip, pending = null) {
       throw new ApiError('OTP_LIMIT', null, wait);
     }
 
-    const otp = customerEnv.devDefaultOtp || String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const otp =
+      customerEnv.devDefaultOtp ||
+      String(randomInt(0, 10 ** customerEnv.otpLength)).padStart(customerEnv.otpLength, '0');
     const existing = await prisma.customer.findUnique({ where: { mobile }, select: { id: true } });
 
     const row = await prisma.$transaction(async (tx) => {
@@ -79,7 +82,11 @@ export async function requestOtp({ mobile }, ip, pending = null) {
       throw new ApiError('PROVIDER_DOWN');
     }
 
-    return { expiresInSeconds: customerEnv.otpTtlSeconds, resendAfterSeconds: customerEnv.otpResendSeconds };
+    return {
+      expiresInSeconds: customerEnv.otpTtlSeconds,
+      resendAfterSeconds: customerEnv.otpResendSeconds,
+      otpLength: customerEnv.otpLength,
+    };
   } finally {
     requesting.delete(mobile);
   }
@@ -166,7 +173,7 @@ export async function verifyOtp({ mobile, otp, deviceLabel }) {
     return { isNewCustomer: true, registrationRequired: true };
   }
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const created = await tx.customer.create({
       data: {
         fullName: row.pendingFullName,
@@ -178,6 +185,18 @@ export async function verifyOtp({ mobile, otp, deviceLabel }) {
     });
     return signedIn(tx, created, deviceLabel, true);
   });
+  await logAudit({
+    actorType: 'CUSTOMER',
+    actorId: result.customer.id,
+    action: 'CUSTOMER_REGISTERED',
+    resource: 'customers',
+    resourceId: result.customer.id,
+    payloadAfter: {
+      termsAccepted: true,
+      referrerPartnerId: row.pendingReferrerId ? Number(row.pendingReferrerId) : null,
+    },
+  });
+  return result;
 }
 
 async function findActiveReferrer(db, code) {

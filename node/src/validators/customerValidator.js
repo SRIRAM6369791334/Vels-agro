@@ -9,11 +9,38 @@ export const STATES = [
   'West Bengal',
 ];
 
-const mobile = z.string().regex(/^\+91[6-9]\d{9}$/, 'Enter an Indian mobile number like +919800000001');
-const otp = z.string().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 digits');
+const mobile = z
+  .string()
+  .trim()
+  .regex(/^(?:\+91)?[6-9]\d{9}$/, 'Enter a 10-digit Indian mobile number like +919800000001 or 9800000001')
+  .transform((value) => (value.startsWith('+91') ? value : `+91${value}`));
+const otp = z.string().trim().regex(/^\d{4}$/, 'OTP must be 4 digits');
 const text = (min, max) => z.string().trim().min(min).max(max);
 const email = z.string().trim().max(191).pipe(z.email('Enter a valid email'));
 const referralCode = z.string().trim().toUpperCase().min(1).max(20);
+
+const optionalEmail = z
+  .string()
+  .trim()
+  .max(191)
+  .refine((value) => value === '' || z.email().safeParse(value).success, 'Enter a valid email')
+  .nullable()
+  .optional()
+  .transform((value) => {
+    const cleaned = (value ?? '').trim().toLowerCase();
+    return cleaned === '' ? undefined : cleaned;
+  });
+
+const optionalReferralCode = z
+  .string()
+  .trim()
+  .max(20)
+  .nullable()
+  .optional()
+  .transform((value) => {
+    const cleaned = (value ?? '').trim().toUpperCase();
+    return cleaned === '' ? undefined : cleaned;
+  });
 
 export const otpRequestSchema = z.strictObject({ mobile });
 
@@ -24,8 +51,9 @@ export const referralParamSchema = z.object({ code: referralCode });
 export const registerSchema = z.strictObject({
   fullName: text(2, 150),
   mobile,
-  email: email.optional(),
-  referralCode: referralCode.optional(),
+  email: optionalEmail,
+  referralCode: optionalReferralCode,
+  acceptedTerms: z.literal(true, 'You must agree to the Terms & Conditions and Privacy Policy'),
 });
 
 export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).max(200) });

@@ -150,7 +150,7 @@ async function requestOtp(mobile = MOBILE) {
   return sent.get(mobile);
 }
 
-const wrong = (otp) => (otp === '000000' ? '111111' : '000000');
+const wrong = (otp) => (otp === '0000' ? '1111' : '0000');
 
 const address = (extra = {}) => ({
   fullName: 'Kumar S', phone: MOBILE, pincode: '625001', addressLine: '12, North Street', area: 'Melur',
@@ -176,11 +176,14 @@ describe('customer login and registration', () => {
     const response = await call('POST', '/auth/otp/request', { body: { mobile: '9800000001', extra: 1 } });
     assert.equal(response.status, 422);
     assert.equal(response.code, 'VALIDATION_FAILED');
+    const shortMobile = await call('POST', '/auth/otp/request', { body: { mobile: '12345' } });
+    assert.equal(shortMobile.status, 422);
+    assert.equal(shortMobile.code, 'VALIDATION_FAILED');
   });
 
   it('sends an OTP, stores only its hash and blocks an immediate resend', async () => {
     const otp = await requestOtp();
-    assert.match(otp, /^\d{6}$/);
+    assert.match(otp, /^\d{4}$/);
     assert.notEqual(tables.customerOtp.at(-1).otpHash, otp);
     const again = await call('POST', '/auth/otp/request', { body: { mobile: MOBILE } });
     assert.equal(again.code, 'OTP_LIMIT');
@@ -219,12 +222,21 @@ describe('customer login and registration', () => {
   });
 
   it('registers first and creates the account when the OTP is verified', async () => {
-    const form = { fullName: 'Kumar S', mobile: MOBILE, email: 'kumar@example.com', referralCode: 'MEC0102' };
+    const form = {
+      fullName: 'Kumar S',
+      mobile: MOBILE,
+      email: 'kumar@example.com',
+      referralCode: 'MEC0102',
+      acceptedTerms: true,
+    };
     age();
-    assert.equal((await call('POST', '/auth/register', { body: { fullName: 'Kumar S' } })).code, 'VALIDATION_FAILED');
+    assert.equal((await call('POST', '/auth/register', { body: { fullName: 'Kumar S', mobile: MOBILE } })).code, 'VALIDATION_FAILED');
+    const unaccepted = await call('POST', '/auth/register', { body: { ...form, acceptedTerms: false } });
+    assert.equal(unaccepted.code, 'VALIDATION_FAILED');
+    assert.ok(unaccepted.errors.some((e) => e.field === 'acceptedTerms'));
     assert.equal((await call('POST', '/auth/register', { body: { ...form, referralCode: 'NOPE' } })).code, 'REFERRAL_INVALID');
     const sentForm = await call('POST', '/auth/register', { body: form });
-    assert.deepEqual(sentForm.data, { expiresInSeconds: 300, resendAfterSeconds: 30 });
+    assert.deepEqual(sentForm.data, { expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 });
     assert.equal(tables.customer.length, 0);
 
     const response = await call('POST', '/auth/otp/verify', { body: { mobile: MOBILE, otp: sent.get(MOBILE) } });
@@ -238,10 +250,37 @@ describe('customer login and registration', () => {
     assert.equal((await call('POST', '/auth/register', { body: form })).code, 'ALREADY_EXISTS');
   });
 
+  it('accepts 10-digit mobile and empty optional email/referralCode on register', async () => {
+    const rawMobile = '9800000088';
+    const normalized = `+91${rawMobile}`;
+    age();
+    const sentForm = await call('POST', '/auth/register', {
+      body: {
+        fullName: 'Suresh Kumar',
+        mobile: rawMobile,
+        email: '',
+        referralCode: '',
+        acceptedTerms: true,
+      },
+    });
+    assert.equal(sentForm.status, 200, JSON.stringify(sentForm));
+    assert.equal(sentForm.data.otpLength, 4);
+
+    const verified = await call('POST', '/auth/otp/verify', {
+      body: { mobile: rawMobile, otp: sent.get(normalized) },
+    });
+    assert.equal(verified.status, 200, JSON.stringify(verified));
+    assert.equal(verified.data.isNewCustomer, true);
+    const created = tables.customer.find((c) => c.mobile === normalized);
+    assert.ok(created);
+    assert.equal(created.email, null);
+    assert.equal(created.referrerPartnerId, null);
+  });
+
   it('does not carry register data into a later login OTP', async () => {
     const mobile = '+919800000077';
     age();
-    await call('POST', '/auth/register', { body: { fullName: 'Someone Else', mobile } });
+    await call('POST', '/auth/register', { body: { fullName: 'Someone Else', mobile, acceptedTerms: true } });
     const otp = await requestOtp(mobile);
     const response = await call('POST', '/auth/otp/verify', { body: { mobile, otp } });
     assert.equal(response.data.registrationRequired, true);

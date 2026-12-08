@@ -141,7 +141,11 @@ describe('Customer Auth Default Dev OTP (1234)', () => {
     process.env.DEV_DEFAULT_OTP = '1234';
     const mobile = '+919800000011';
 
-    const reg = await call('POST', '/auth/register', { fullName: 'Sriram Dev', mobile });
+    const reg = await call('POST', '/auth/register', {
+      fullName: 'Sriram Dev',
+      mobile,
+      acceptedTerms: true,
+    });
     assert.equal(reg.status, 200);
     assert.equal(lastSentOtp, '1234');
 
@@ -156,19 +160,23 @@ describe('Customer Auth Default Dev OTP (1234)', () => {
     process.env.DEV_DEFAULT_OTP = '1234';
     const mobile = '+919800000012';
 
-    await call('POST', '/auth/register', { fullName: 'Sriram Dev', mobile });
+    await call('POST', '/auth/register', { fullName: 'Sriram Dev', mobile, acceptedTerms: true });
     const bad = await call('POST', '/auth/otp/verify', { mobile, otp: '9999' });
     assert.equal(bad.status, 400);
     assert.equal(bad.code, 'OTP_INVALID');
   });
 
-  it('generates a random 6-digit OTP when DEV_DEFAULT_OTP=off', async () => {
+  it('generates a random 4-digit OTP when DEV_DEFAULT_OTP=off and rejects 6-digit OTPs', async () => {
     process.env.DEV_DEFAULT_OTP = 'off';
     const mobile = '+919800000013';
 
     const req = await call('POST', '/auth/otp/request', { mobile });
     assert.equal(req.status, 200);
-    assert.match(lastSentOtp, /^\d{6}$/);
-    assert.notEqual(lastSentOtp, '1234');
+    assert.equal(req.data.otpLength, 4);
+    assert.match(lastSentOtp, /^\d{4}$/);
+
+    const sixDigit = await call('POST', '/auth/otp/verify', { mobile, otp: '123456' });
+    assert.equal(sixDigit.status, 422);
+    assert.equal(sixDigit.code, 'VALIDATION_FAILED');
   });
 });

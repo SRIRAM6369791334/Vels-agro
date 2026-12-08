@@ -42,7 +42,7 @@ const customerEnv = {
       if (/^(off|false|none)$/i.test(raw)) {
         return null;
       }
-      if (/^\d{4,6}$/.test(raw)) {
+      if (/^\d{4}$/.test(raw)) {
         return raw;
       }
     }
@@ -72,6 +72,7 @@ const customerEnv = {
   refreshGraceMs: 30 * 1000,
   otpTtlSeconds: 5 * 60,
   otpResendSeconds: 30,
+  otpLength: 4,
   otpMaxAttempts: 5,
   otpPerMobile10Min: 3,
   otpPerMobileDay: 10,
