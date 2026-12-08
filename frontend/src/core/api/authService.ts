@@ -1,6 +1,6 @@
 // Vels Agro Enterprise Authentication Service
 // Unified Auth handling for Superadmin & Dashboard Staff
-import { request } from './apiClient';
+import { ApiError, request } from './apiClient';
 
 export interface UserProfile {
   id: number;
@@ -22,13 +22,18 @@ export interface AuthLoginResponse {
  * Superadmin Dedicated Login Endpoint
  */
 export async function adminLogin(email: string, password: string): Promise<AuthLoginResponse> {
-  const res = await request<any>('/auth/admin/login', {
+  const res = await request<any>('/admin/auth/admin/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
 
+  const token = res.data?.token;
+  if (!token) {
+    throw new ApiError('Authentication token missing from server response.', 500);
+  }
+
   const rawUser = res.data.user || res.data.admin;
-  const fullName = `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
+  const fullName = rawUser.fullName || `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
 
   const userProfile: UserProfile = {
     id: rawUser.id,
@@ -41,21 +46,26 @@ export async function adminLogin(email: string, password: string): Promise<AuthL
     user_type: 'SUPER_ADMIN',
   };
 
-  saveSession(res.data.token, userProfile);
-  return { token: res.data.token, user: userProfile };
+  saveSession(token, userProfile);
+  return { token, user: userProfile };
 }
 
 /**
  * Dashboard Staff Dedicated Login Endpoint
  */
 export async function dashboardLogin(email: string, password: string): Promise<AuthLoginResponse> {
-  const res = await request<any>('/auth/dashboard/login', {
+  const res = await request<any>('/admin/auth/dashboard/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
 
+  const token = res.data?.token;
+  if (!token) {
+    throw new ApiError('Authentication token missing from server response.', 500);
+  }
+
   const rawUser = res.data.user;
-  const fullName = `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
+  const fullName = rawUser.fullName || `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
 
   const userProfile: UserProfile = {
     id: rawUser.id,
@@ -68,8 +78,8 @@ export async function dashboardLogin(email: string, password: string): Promise<A
     user_type: 'DASHBOARD_USER',
   };
 
-  saveSession(res.data.token, userProfile);
-  return { token: res.data.token, user: userProfile };
+  saveSession(token, userProfile);
+  return { token, user: userProfile };
 }
 
 /**
@@ -81,17 +91,22 @@ export async function unifiedLogin(
   email: string,
   password: string
 ): Promise<{ token: string; user: UserProfile; userType: 'SUPER_ADMIN' | 'DASHBOARD_USER' }> {
-  const res = await request<any>('/auth/login', {
+  const res = await request<any>('/admin/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
 
   const data = res.data;
+  const token = data?.token || data?.accessToken;
+  if (!token) {
+    throw new ApiError('Authentication token missing from server response.', 500);
+  }
+
   const rawUser = data.user || data.admin;
   const userType: 'SUPER_ADMIN' | 'DASHBOARD_USER' =
     rawUser.userType || (data.admin ? 'SUPER_ADMIN' : 'DASHBOARD_USER');
 
-  const fullName = `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
+  const fullName = rawUser.fullName || `${rawUser.firstName || ''} ${rawUser.lastName || ''}`.trim();
   const userProfile: UserProfile = {
     id: rawUser.id,
     email: rawUser.email,
@@ -106,8 +121,8 @@ export async function unifiedLogin(
     user_type: userType,
   };
 
-  saveSession(data.token, userProfile);
-  return { token: data.token, user: userProfile, userType };
+  saveSession(token, userProfile);
+  return { token, user: userProfile, userType };
 }
 
 function saveSession(token: string, user: UserProfile): void {
@@ -123,7 +138,7 @@ function saveSession(token: string, user: UserProfile): void {
 
 export async function logout(): Promise<void> {
   try {
-    await request('/auth/logout', { method: 'POST' });
+    await request('/admin/auth/logout', { method: 'POST' });
   } catch (err) {
     console.warn('Server logout error (clearing local session anyway):', err);
   } finally {
@@ -135,7 +150,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function getMe(): Promise<UserProfile> {
-  const res = await request<{ user: any }>('/auth/me');
+  const res = await request<{ user: any }>('/admin/auth/me');
   return res.data.user;
 }
 
@@ -146,7 +161,7 @@ export async function updateProfile(data: {
   phone?: string;
   jobTitle?: string;
 }): Promise<any> {
-  const res = await request<{ user: any }>('/auth/me', {
+  const res = await request<{ user: any }>('/admin/auth/me', {
     method: 'PUT',
     body: JSON.stringify(data),
   });
@@ -158,10 +173,10 @@ export async function updateProfile(data: {
 }
 
 export async function getActiveSessions(): Promise<any[]> {
-  const res = await request<{ sessions: any[] }>('/auth/sessions');
+  const res = await request<{ sessions: any[] }>('/admin/auth/sessions');
   return res.data.sessions;
 }
 
 export async function revokeOtherSessions(): Promise<void> {
-  await request('/auth/sessions/revoke-others', { method: 'POST' });
+  await request('/admin/auth/sessions/revoke-others', { method: 'POST' });
 }

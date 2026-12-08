@@ -144,6 +144,7 @@ app.use('/api/v1/customer', customerRoutes);
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/admin/auth', authRoutes);
 app.use('/api/v1/admin/dashboard-users', dashboardUserRoutes);
 app.use('/api/v1/admin/roles', roleRoutes);
 app.use('/api/v1/admin', auditRoutes);
