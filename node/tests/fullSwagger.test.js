@@ -64,11 +64,20 @@ describe('E-Commerce App Swagger', () => {
     }
   });
 
-  it('serves Swagger UI and app-only OpenAPI JSON', async () => {
+  it('serves Swagger UI, OTP channel switcher script, and app-only OpenAPI JSON', async () => {
     const uiRes = await fetch(`${root}/api/docs/`);
     assert.equal(uiRes.status, 200);
     assert.match(uiRes.headers.get('content-security-policy') || '', /img-src[^;]*blob:/);
-    assert.match(await uiRes.text(), /swagger-ui/);
+    const uiHtml = await uiRes.text();
+    assert.match(uiHtml, /swagger-ui/);
+    assert.match(uiHtml, /otp-switcher\.js/);
+
+    const switcherRes = await fetch(`${root}/api/docs/otp-switcher.js`);
+    assert.equal(switcherRes.status, 200);
+    assert.match(switcherRes.headers.get('content-type') || '', /javascript/);
+    const switcherJs = await switcherRes.text();
+    assert.match(switcherJs, /Email OTP \(SMTP\)/);
+    assert.match(switcherJs, /Phone OTP \(SMS\)/);
 
     const jsonRes = await fetch(`${root}/api/docs.json`);
     assert.equal(jsonRes.status, 200);

@@ -204,8 +204,19 @@ export const customerOpenApi = {
     },
     '/me/deletion': {
       post: operation(ACCOUNT, 'API-C010', 'Delete account', ACCESS, {
-        requestBody: body(schema.deletionSchema, { otp: '1234' }),
-        note: 'Request an OTP for your own number first. This removes the account.',
+        requestBody: body(schema.deletionSchema, {
+          examples: {
+            sms: {
+              summary: 'Delete via Phone OTP',
+              value: { channel: 'sms', otp: '1234' },
+            },
+            email: {
+              summary: 'Delete via Email OTP',
+              value: { channel: 'email', otp: '1234' },
+            },
+          },
+        }),
+        note: 'Request a 4-digit OTP via Phone (`sms`) or Email (`email`) first. This removes the account.',
         errors: ['400 OTP_INVALID', '400 OTP_EXPIRED', '409 OPEN_ORDERS'],
       }),
     },

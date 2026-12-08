@@ -24,6 +24,7 @@ import adminSubcategoryRoutes from './routes/adminSubcategoryRoutes.js';
 import publicCategoryRoutes from './routes/publicCategoryRoutes.js';
 import { customerOpenApi } from './docs/customerOpenApi.js';
 import { appOpenApi } from './docs/appOpenApi.js';
+import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
 
 const app = express();
@@ -160,11 +161,36 @@ app.get('/api/health', async (req, res) => {
 // Interactive Swagger UI strictly for E-Commerce App / Storefront APIs. Off in production unless SWAGGER_ENABLED=true.
 if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
   app.get('/api/docs.json', (req, res) => res.json(appOpenApi));
+  app.get('/api/docs/otp-switcher.js', (req, res) => {
+    res.type('application/javascript; charset=utf-8').send(swaggerOtpSwitcherScript);
+  });
   app.use(
     '/api/docs',
     swaggerUi.serve,
     swaggerUi.setup(appOpenApi, {
       customSiteTitle: 'Vels Agro E-Commerce App API',
+      customJs: '/api/docs/otp-switcher.js',
+      customCss: `
+        .vels-otp-channel-bar {
+          display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+          margin: 10px 0 12px; padding: 10px 14px;
+          background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px;
+          font-family: inherit;
+        }
+        .vels-otp-channel-label { font-weight: 700; font-size: 13px; color: #14532d; margin-right: 4px; }
+        .vels-otp-pill {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 5px 12px; border-radius: 999px; cursor: pointer;
+          border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b;
+          font-size: 13px; font-weight: 600; transition: all .15s ease;
+        }
+        .vels-otp-pill input { accent-color: #009140; cursor: pointer; margin: 0; }
+        .vels-otp-pill.is-active {
+          background: #009140; border-color: #007a35; color: #ffffff;
+        }
+        .vels-otp-pill.is-active input { accent-color: #ffffff; }
+        .vels-otp-hint { font-size: 12px; color: #15803d; margin-left: auto; }
+      `,
       swaggerOptions: {
         persistAuthorization: true,
         displayRequestDuration: true,
