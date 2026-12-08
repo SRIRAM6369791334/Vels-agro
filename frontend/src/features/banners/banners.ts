@@ -18,7 +18,10 @@ import {
   validateBannerImageFile,
   validateBannerImageUrl,
 } from '../../core/api/bannerService';
+import { listAdminCategories } from '../../core/api/categoryService';
 import { getStoredCoupons, getStoredDiscounts } from '../promotions/promotions-data';
+
+let liveCategoryNames: string[] = [];
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 type PlacementFilter = 'ALL' | BannerPlacement;
@@ -70,7 +73,9 @@ function getTargetSuggestions(linkType: BannerLinkType): string[] {
     return getStoredDiscounts().map((d) => d.id);
   }
   if (linkType === 'CATEGORY') {
-    return ['Tractors', 'Harvesters', 'Tillers', 'Sprayers', 'Spares', 'Implements'];
+    return liveCategoryNames.length
+      ? liveCategoryNames
+      : ['Planting Claws', 'Planting Arms', 'Shafts & Joints', 'Push Mechanism'];
   }
   return [];
 }
@@ -391,7 +396,14 @@ async function loadBanners(): Promise<void> {
   renderShell();
 
   try {
-    state.banners = await listBanners();
+    const [banners, cats] = await Promise.all([
+      listBanners(),
+      listAdminCategories().catch(() => []),
+    ]);
+    state.banners = banners;
+    if (cats.length) {
+      liveCategoryNames = cats.map((c) => c.name);
+    }
   } catch (err: any) {
     state.error = err?.message || 'Unable to load banners from server.';
   } finally {

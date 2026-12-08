@@ -54,6 +54,7 @@ import {
   INITIAL_COMPATIBILITY_RULES,
   INITIAL_BRANDS,
 } from './category-data';
+import { navigateTo } from '../../core/router';
 import {
   listAdminBrands,
   createAdminBrand,
@@ -492,6 +493,7 @@ function updateMainCategoriesGrid(animate = false): void {
     `;
     queryOne('#btn-clear-cat-filters', grid)?.addEventListener('click', () => {
       catFilter = 'all';
+      catBrandFilter = 'all';
       catFeaturedOnly = false;
       searchCategoryQuery = '';
       const input = queryOne('#cat-search-input', subEl('list')) as HTMLInputElement;
@@ -752,9 +754,9 @@ function bindMainCategoriesEvents(): void {
     const viewSubsBtn = target.closest('[data-act="view-subs"]') as HTMLElement;
     if (viewSubsBtn) {
       e.stopPropagation();
-      const id = viewSubsBtn.dataset.id;
-      subParentFilter = id || 'all';
-      window.location.hash = `#/categories/sub?parent=${id}`;
+      const id = viewSubsBtn.dataset.id || 'all';
+      subParentFilter = id;
+      navigateTo(`/categories/sub?parent=${encodeURIComponent(id)}`);
     }
   });
 }
@@ -1337,7 +1339,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
         liveBrands.length === 0
           ? `<div class="card" style="grid-column:1/-1; padding:28px; text-align:center;">
                <b>No catalog brands loaded yet</b>
-               <p style="font-size:13px; color:var(--muted, #64748b); margin:6px 0 12px;">Create your first brand (e.g. Vels Agro, Kubota, Yanmar) to organize Categories → Sub-categories → Products.</p>
+               <p style="font-size:13px; color:var(--muted, #64748b); margin:6px 0 12px;">Create your Vels brand with its 1:1 logo to organize Categories → Sub-categories → Products.</p>
                <button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-brand">${renderIcon('plus')}<span>Add Brand</span></button>
              </div>`
           : liveBrands
@@ -1943,7 +1945,7 @@ function bindBrandMatrixEvents(): void {
     btn.addEventListener('click', () => {
       const id = btn.dataset.id || 'all';
       catBrandFilter = id;
-      window.location.hash = `#/categories/list?brand=${encodeURIComponent(id)}`;
+      navigateTo(`/categories/list?brand=${encodeURIComponent(id)}`);
     });
   });
 
@@ -2131,6 +2133,9 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
   modalEl.querySelectorAll('.btn-close-modal').forEach((b) => {
     b.addEventListener('click', () => modalEl.close());
   });
+  modalEl.addEventListener('click', (e) => {
+    if (e.target === modalEl) modalEl.close();
+  });
 
   modalEl.querySelector('.btn-save-brand')?.addEventListener('click', async () => {
     const saveBtn = modalEl.querySelector('.btn-save-brand') as HTMLButtonElement;
@@ -2158,7 +2163,7 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
       isActive,
       sortOrder: Number.isFinite(sortOrder) ? sortOrder : 0,
       ...(uploadedImageDataUrl ? { imageDataUrl: uploadedImageDataUrl } : {}),
-      ...(isEdit && removeImage && !uploadedImageDataUrl ? { removeImage: true } : {}),
+      ...(isEdit && removeImage && !uploadedImageDataUrl ? { clearImage: true } : {}),
     };
 
     try {
@@ -2951,7 +2956,7 @@ function showSubCategoryProductsDrawer(subId: string): void {
   queryOne('#btn-assign-prods')?.addEventListener('click', () => {
     showToast('Redirecting to Products Catalog...', { ico: 'box' });
     closeDrawer();
-    window.location.hash = '#/products/catalog';
+    navigateTo('/products/catalog');
   });
 }
 
@@ -3000,18 +3005,19 @@ export const page = {
     const sub = SUBTABS.includes(params?.[0] || '') ? params![0] : 'list';
     currentSubtab = sub;
 
-    // Support query params e.g. parent=1 or brand=1
-    if (window.location.hash.includes('parent=')) {
-      const match = window.location.hash.match(/parent=([^&]+)/);
-      if (match && match[1]) {
-        subParentFilter = match[1];
-      }
+    // Support query params from HTML5 search or hash e.g. ?parent=1 or ?brand=1
+    const qs = new URLSearchParams(window.location.search || (window.location.hash.split('?')[1] || ''));
+    const parentParam = qs.get('parent');
+    if (parentParam) {
+      subParentFilter = parentParam;
+    } else if (sub === 'sub' && !subParentFilter) {
+      subParentFilter = 'all';
     }
-    if (window.location.hash.includes('brand=')) {
-      const match = window.location.hash.match(/brand=([^&]+)/);
-      if (match && match[1]) {
-        catBrandFilter = decodeURIComponent(match[1]);
-      }
+    const brandParam = qs.get('brand');
+    if (brandParam) {
+      catBrandFilter = brandParam;
+    } else if (sub === 'list') {
+      catBrandFilter = 'all';
     }
 
     SUBTABS.forEach((s) => {

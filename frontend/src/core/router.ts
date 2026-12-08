@@ -155,36 +155,38 @@ export const ROUTE_LOADERS: Record<string, () => Promise<{ page: any }>> = new P
   },
 });
 
-export function parseRoute(input: string): { name: string; params: string[] } {
-  const clean = (input || '').replace(/^#?\/?/, '');
+export function parseRoute(input: string): { name: string; params: string[]; search: string } {
+  const [rawPathPart, rawSearchPart = ''] = (input || '').split('?');
+  const clean = rawPathPart.replace(/^#?\/?/, '');
   const [section, ...rest] = clean.split('/').filter(Boolean).map(decodeURIComponent);
+  const search = rawSearchPart ? `?${rawSearchPart}` : '';
 
   if (section === 'login') {
-    return { name: 'login', params: [] };
+    return { name: 'login', params: [], search };
   }
 
   if (section === 'payments') {
-    return { name: 'orders', params: ['payments', ...rest] };
+    return { name: 'orders', params: ['payments', ...rest], search };
   }
 
   if (section === 'shipments') {
-    return { name: 'orders', params: ['shipments', ...rest] };
+    return { name: 'orders', params: ['shipments', ...rest], search };
   }
 
   if (section === 'offers') {
-    return { name: 'promotions', params: ['coupons', ...rest] };
+    return { name: 'promotions', params: ['coupons', ...rest], search };
   }
 
   if (section === 'farmers') {
-    return { name: 'customers', params: ['farmers', ...rest] };
+    return { name: 'customers', params: ['farmers', ...rest], search };
   }
 
   if (section === 'ratings') {
-    return { name: 'reviews', params: ['products', ...rest] };
+    return { name: 'reviews', params: ['products', ...rest], search };
   }
 
   if (!section || !KNOWN_ROUTE_NAMES.includes(section)) {
-    return { name: 'dashboard', params: ['overview'] };
+    return { name: 'dashboard', params: ['overview'], search };
   }
 
   const meta = ROUTES_CONFIG[section];
@@ -196,7 +198,7 @@ export function parseRoute(input: string): { name: string; params: string[] } {
     ? rest
     : [defaultSub, ...rest.slice(rest[0] && !hasMatchingSub ? 1 : 0)];
 
-  return { name: section, params };
+  return { name: section, params, search };
 }
 
 export function syncDocumentTitle(page: any, params: string[]): void {
@@ -306,8 +308,8 @@ export function syncSidebarNavigation(routeName: string): void {
 }
 
 export async function executeRouteTransition(skipAnimation = false): Promise<void> {
-  // Read current URL from location.pathname first (standard HTML5 history router)
-  let raw = location.pathname;
+  // Read current URL from location.pathname + location.search first (standard HTML5 history router)
+  let raw = `${location.pathname}${location.search || ''}`;
   if (location.hash && location.hash.startsWith('#/')) {
     raw = location.hash.replace(/^#/, '');
     history.replaceState(null, '', raw);
@@ -328,10 +330,10 @@ export async function executeRouteTransition(skipAnimation = false): Promise<voi
     raw = '/dashboard/overview';
   }
 
-  const { name, params } = parseRoute(raw);
-  const canonicalPath = name === 'login' ? '/login' : `/${name}/${params.map(encodeURIComponent).join('/')}`;
+  const { name, params, search } = parseRoute(raw);
+  const canonicalPath = name === 'login' ? '/login' : `/${name}/${params.map(encodeURIComponent).join('/')}${search}`;
 
-  if (location.pathname !== canonicalPath || location.hash) {
+  if (`${location.pathname}${location.search || ''}` !== canonicalPath || location.hash) {
     history.replaceState(null, '', canonicalPath);
   }
 

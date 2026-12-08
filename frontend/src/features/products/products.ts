@@ -87,6 +87,34 @@ import {
 } from "../../main.ts";
 import { createLineChart } from "../../shared/widgets/charts.ts";
 import "../categories/categories.css";
+import {
+  listAdminProducts,
+  getAdminProductById,
+  createAdminProduct,
+  updateAdminProduct,
+  deleteAdminProduct,
+  adjustProductStock,
+  addProductImage,
+  deleteProductImage,
+  reorderProductImages,
+  resolveCategoryImageUrl,
+  validateCategoryImageFile,
+  ApiProductItem,
+} from "../../core/api/productService";
+import {
+  listAdminBrands,
+  listAdminCategories,
+  ApiBrandItem,
+  ApiCategoryItem,
+} from "../../core/api/categoryService";
+import { navigateTo } from "../../core/router";
+
+let liveProducts: ApiProductItem[] = [];
+let liveCatalogBrands: ApiBrandItem[] = [];
+let liveCatalogCategories: ApiCategoryItem[] = [];
+let isSyncingProducts = false;
+let liveSubFilter = 'all';
+let liveBrandFilter = 'all';
 let k;
 let A = `catalog`;
 const j = new Set();
@@ -284,69 +312,128 @@ const vt = (e) => {
 const AGRO_CATEGORIES = ['Tractors', 'Harvesters', 'Tillers', 'Sprayers', 'Spares', 'Implements'];
 
 const yt = [
+  [`order`, `Priority`, `Storefront priority`],
   [`name`, `Name`, `Name, A to Z`],
-  [`stock`, `Stock`, `Most on hand`],
-  [`cover`, `Cover`, `Fewest days of cover`],
-  [`price`, `Price`, `Highest price`],
-  [`hp`, `Horsepower`, `Highest HP (Tractors & Implements)`],
+  [`stock`, `Stock`, `Most stock first`],
+  [`price_desc`, `Price ↓`, `Highest price`],
+  [`price_asc`, `Price ↑`, `Lowest price`],
 ];
 let z = `all`;
 let B = `grid`;
-let V = `name`;
+let V = `order`;
 let bt = ``;
 let H = false;
 let xt = 0;
 let St = null;
 let U = null;
-function Ct(e, t = true) {
-  let n = bt.trim().toLowerCase();
-  let matchesCat = z === `all` ? AGRO_CATEGORIES.includes(e.category) : e.category === z;
-  return (
-    (!t || matchesCat) &&
-    (!H || isProductLowStock(e)) &&
-    (!n || `${e.name} ${e.size} ${e.sku} ${e.line || ''} ${e.brand || ''} ${e.modelCode || ''} ${e.category} ${e.barcode} ${e.compatibleModels?.join(' ') || ''}`.toLowerCase().includes(n))
-  );
+
+function getFilteredLiveProducts(applyCat = true): ApiProductItem[] {
+  const q = bt.trim().toLowerCase();
+  const filtered = liveProducts.filter((p) => {
+    if (liveBrandFilter !== 'all' && String(p.brandId || '') !== liveBrandFilter) return false;
+    if (applyCat && z !== 'all' && String(p.categoryId) !== z) return false;
+    if (applyCat && liveSubFilter !== 'all' && String(p.subcategoryId || '') !== liveSubFilter) return false;
+    if (H && p.stockStatus === 'in_stock') return false;
+    if (!q) return true;
+    const hay = [
+      p.name,
+      p.sku,
+      p.partNumber,
+      p.modelCode,
+      p.brandName,
+      p.categoryName,
+      p.subcategoryName,
+      p.compatibleModels,
+      p.hsnCode,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+
+  filtered.sort((a, b) => {
+    if (V === 'stock') return b.stockQty - a.stockQty;
+    if (V === 'price_desc') return b.sellingPrice - a.sellingPrice;
+    if (V === 'price_asc') return a.sellingPrice - b.sellingPrice;
+    if (V === 'name') return a.name.localeCompare(b.name, 'en', { numeric: true });
+    return (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.id - b.id;
+  });
+  return filtered;
 }
-const wt = (e) => {
-  let t = renderProgressBar(e);
-  if (isFinite(t)) {
-    return t;
+
+async function syncProductsCatalogFromApi(animate = false): Promise<void> {
+  if (isSyncingProducts) return;
+  isSyncingProducts = true;
+  try {
+    const [prods, brands, cats] = await Promise.all([
+      listAdminProducts(),
+      listAdminBrands().catch(() => []),
+      listAdminCategories().catch(() => []),
+    ]);
+    liveProducts = prods;
+    liveCatalogBrands = brands;
+    liveCatalogCategories = cats;
+    if (k && j.has('catalog')) {
+      Ot();
+      if (animate) Pt();
+    }
+    if (P('item') && G) {
+      const updated = liveProducts.find((item) => String(item.id) === String(G));
+      if (updated) {
+        renderLiveProductItemPage(updated);
+      }
+    }
+  } catch (err: any) {
+    showToast(err?.message || 'Failed to sync products catalog from server', { ico: 'alert' });
+  } finally {
+    isSyncingProducts = false;
   }
-  return 1000000000;
-};
-function Tt() {
-  let e = {
-    name: () => 0,
-    stock: (e, t) => getProductStock(t) - getProductStock(e),
-    cover: (e, t) => wt(e) - wt(t),
-    price: (e, t) => t.price - e.price,
-    hp: (e, t) => (t.hp || 0) - (e.hp || 0),
-  };
-  return store.products
-    .filter((e) => Ct(e))
-    .sort(
-      (t, n) =>
-        e[V](t, n) ||
-        formatProductFullName(t).localeCompare(formatProductFullName(n), `en`, {
-          numeric: true,
-        })
-    );
 }
+
+function formatSpecsText(specs: ApiProductItem['specifications']): string {
+  if (!specs) return '';
+  if (Array.isArray(specs)) {
+    return specs.map((s) => `${s.label}: ${s.value}`).join('\n');
+  }
+  return Object.entries(specs)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+}
+
+function parseSpecsText(raw: string): Array<{ label: string; value: string }> | null {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return null;
+  const items: Array<{ label: string; value: string }> = [];
+  for (const line of lines) {
+    const idx = line.indexOf(':');
+    if (idx > 0) {
+      const label = line.slice(0, idx).trim();
+      const value = line.slice(idx + 1).trim();
+      if (label && value) items.push({ label, value });
+    } else {
+      items.push({ label: 'Spec', value: line });
+    }
+  }
+  return items.length ? items : null;
+}
+
 function Et() {
-  let alertCount = getAlertItems().length;
-  let lowCount = getLowStockProducts().filter((e) => AGRO_CATEGORIES.includes(e.category)).length;
-  let activeCount = store.products.filter((e) => e.active && AGRO_CATEGORIES.includes(e.category)).length;
-  let agroProducts = store.products.filter((e) => AGRO_CATEGORIES.includes(e.category));
-  let totalUnits = agroProducts.reduce((sum, p) => sum + getProductStock(p), 0);
-  let totalValue = agroProducts.reduce((sum, p) => sum + (p.price || 0) * getProductStock(p), 0);
+  const activeCount = liveProducts.filter((p) => p.isActive).length;
+  const lowCount = liveProducts.filter((p) => p.stockStatus !== 'in_stock').length;
+  const totalUnits = liveProducts.reduce((sum, p) => sum + (p.stockQty || 0), 0);
+  const totalValue = liveProducts.reduce((sum, p) => sum + (p.sellingPrice || 0) * (p.stockQty || 0), 0);
 
   return [
     {
       key: `skus`,
       icon: `box`,
-      label: `Machinery SKUs`,
+      label: `Direct Products`,
       value: activeCount,
-      badge: `${AGRO_CATEGORIES.length} categories`,
+      badge: `${liveCatalogCategories.length} categories · ${liveCatalogBrands.length || 1} brand`,
       tone: `plain`,
       ico: `pine`,
     },
@@ -356,13 +443,13 @@ function Et() {
       label: `Units on hand`,
       value: totalUnits,
       ico: `teal`,
-      badge: `Central DC & Yards`,
+      badge: `Single-SKU Inventory (No Variants)`,
       tone: `plain`,
     },
     {
       key: `retail`,
       icon: `tag`,
-      label: `Fleet inventory value`,
+      label: `Catalog stock value`,
       value: totalValue,
       fmt: `money`,
       ico: `ochre`,
@@ -370,186 +457,215 @@ function Et() {
     {
       key: `low`,
       icon: `alert`,
-      label: `Low stock alerts`,
+      label: `Low / out of stock`,
       value: lowCount,
-      badge: alertCount ? `${alertCount} critical at Central DC` : `Stock healthy`,
-      tone: alertCount ? `bad` : `good`,
+      badge: lowCount ? `${lowCount} product(s) need restock` : `All products stocked`,
+      tone: lowCount ? `bad` : `good`,
       ico: `rose`,
     },
   ];
 }
 // -------------------------------------------------------------
-// ADD / EDIT AGRO PRODUCT MODAL
+// ADD / EDIT DIRECT PRODUCT MODAL (Brand -> Category -> Subcategory -> Product)
 // -------------------------------------------------------------
-function showAddEditAgroProductModal(prodToEdit?: any): void {
+function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
   const isEdit = !!prodToEdit;
-  let activeImage = prodToEdit?.image || prodToEdit?.photo || '/brand/cat_tractor.jpg';
-  let activeCategory = prodToEdit?.category || 'Tractors';
+
+  const defaultBrandId = prodToEdit?.brandId
+    ? String(prodToEdit.brandId)
+    : liveCatalogBrands[0]
+      ? String(liveCatalogBrands[0].id)
+      : '';
+  const matchingCats = defaultBrandId
+    ? liveCatalogCategories.filter((c) => !c.brandId || String(c.brandId) === defaultBrandId)
+    : liveCatalogCategories;
+  const catsForSelect = matchingCats.length ? matchingCats : liveCatalogCategories;
+  const defaultCatId = prodToEdit?.categoryId
+    ? String(prodToEdit.categoryId)
+    : catsForSelect[0]
+      ? String(catsForSelect[0].id)
+      : '';
+  const selectedCatObj = liveCatalogCategories.find((c) => String(c.id) === defaultCatId);
+  const subsForSelect = selectedCatObj?.subcategories || [];
+  const defaultSubId = prodToEdit?.subcategoryId ? String(prodToEdit.subcategoryId) : '';
+
+  const previewUrl = prodToEdit?.imageUrl ? resolveCategoryImageUrl(prodToEdit.imageUrl) : '';
+  let uploadedImageDataUrl: string | undefined;
 
   modalEl.innerHTML = `
     <div class="cat-dialog agro-prod-dialog">
       <header class="cat-dialog__header">
         <div class="cat-dialog__header-left">
-          <h3 class="cat-dialog__title">${isEdit ? 'Edit Agricultural Machinery & Specs' : 'Add New Agricultural Machinery / Part'}</h3>
-          <p class="cat-dialog__sub">Configure machinery specifications, horsepower, hitch category, PTO speed, pricing and model compatibility</p>
+          <h3 class="cat-dialog__title">${isEdit ? 'Edit Vels Product' : 'Add New Product'}</h3>
+          <p class="cat-dialog__sub">Cascade Brand → Category → Sub-category → Product (No Variants, 1:1 DB Images)</p>
         </div>
         <button type="button" class="btn btn--icon btn--ghost btn-close-modal" aria-label="Close modal">${renderIcon('close')}</button>
       </header>
       <div class="cat-dialog__body">
-        <!-- 1. Basic Product Info -->
+        <!-- 1. Cascading Hierarchy: Brand -> Category -> Sub-category -->
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+          <div class="cat-form-group">
+            <label for="prod-in-brand">1. Brand</label>
+            <select id="prod-in-brand">
+              ${
+                liveCatalogBrands.length
+                  ? liveCatalogBrands
+                      .map(
+                        (b) =>
+                          `<option value="${b.id}" ${String(b.id) === defaultBrandId ? 'selected' : ''}>${escapeHtml(b.name)} (${b.tier})</option>`
+                      )
+                      .join('')
+                  : '<option value="">Vels (Default)</option>'
+              }
+            </select>
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-cat">2. Category *</label>
+            <select id="prod-in-cat" required>
+              ${
+                catsForSelect.length
+                  ? catsForSelect
+                      .map(
+                        (c) =>
+                          `<option value="${c.id}" ${String(c.id) === defaultCatId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                      )
+                      .join('')
+                  : '<option value="">Create a category first</option>'
+              }
+            </select>
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-subcat">3. Sub-category</label>
+            <select id="prod-in-subcat">
+              <option value="">None / General</option>
+              ${subsForSelect
+                .map(
+                  (s) =>
+                    `<option value="${s.id}" ${String(s.id) === defaultSubId ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+        </div>
+
+        <!-- 2. Identity -->
         <div class="cat-form-group">
           <label for="prod-in-name">Product Name *</label>
-          <input type="text" id="prod-in-name" value="${prodToEdit ? escapeHtml(prodToEdit.name) : ''}" placeholder="e.g. Vels Shakti 55 HP 4WD Utility Tractor" required />
+          <input type="text" id="prod-in-name" value="${prodToEdit ? escapeHtml(prodToEdit.name) : ''}" placeholder="e.g. Vels Titanium RH Planting Claw Assembly" required />
         </div>
 
         <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
           <div class="cat-form-group">
-            <label for="prod-in-cat">Category *</label>
-            <select id="prod-in-cat">
-              ${AGRO_CATEGORIES.map(c => `<option value="${c}" ${activeCategory === c ? 'selected' : ''}>${c}</option>`).join('')}
-            </select>
+            <label for="prod-in-sku">SKU *</label>
+            <input type="text" id="prod-in-sku" value="${prodToEdit ? escapeHtml(prodToEdit.sku) : `VA-${Date.now().toString().slice(-6)}`}" placeholder="e.g. VA-CLW-001" required />
           </div>
           <div class="cat-form-group">
-            <label for="prod-in-brand">Brand</label>
-            <select id="prod-in-brand">
-              ${['Vels Agro', 'Captain', 'Shaktiman', 'Lemken', 'Maschio', 'Mahindra'].map(b => `<option value="${b}" ${prodToEdit?.brand === b ? 'selected' : ''}>${b}</option>`).join('')}
-            </select>
+            <label for="prod-in-part">OEM Part Number</label>
+            <input type="text" id="prod-in-part" value="${prodToEdit?.partNumber ? escapeHtml(prodToEdit.partNumber) : ''}" placeholder="e.g. 5T051-53110" />
           </div>
           <div class="cat-form-group">
-            <label for="prod-in-sku">SKU / Part Number *</label>
-            <input type="text" id="prod-in-sku" value="${prodToEdit ? escapeHtml(prodToEdit.sku) : 'VELS-' + Date.now().toString().slice(-6)}" placeholder="e.g. VELS-TRAC-55X" required />
+            <label for="prod-in-model">Model Code</label>
+            <input type="text" id="prod-in-model" value="${prodToEdit?.modelCode ? escapeHtml(prodToEdit.modelCode) : ''}" placeholder="e.g. SPV-6MD / NSPU-68C" />
           </div>
         </div>
 
-        <!-- 2. Agricultural Technical Specifications -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px;">
+        <!-- 3. Pricing, Tax & HSN -->
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 10px;">
           <div class="cat-form-group">
-            <label for="prod-in-hp">Horsepower (HP)</label>
-            <input type="number" id="prod-in-hp" value="${prodToEdit?.hp || 0}" min="0" max="250" placeholder="e.g. 55" />
+            <label for="prod-in-mrp">MRP (₹) *</label>
+            <input type="number" id="prod-in-mrp" value="${prodToEdit?.mrp ?? 1450}" min="1" step="0.01" required />
           </div>
           <div class="cat-form-group">
-            <label for="prod-in-drive">Drive System</label>
-            <select id="prod-in-drive">
-              <option value="4WD" ${prodToEdit?.driveType === '4WD' ? 'selected' : ''}>4WD (Four Wheel)</option>
-              <option value="2WD" ${prodToEdit?.driveType === '2WD' ? 'selected' : ''}>2WD (Rear Wheel)</option>
-              <option value="Track" ${prodToEdit?.driveType === 'Track' ? 'selected' : ''}>Rubber Track</option>
-              <option value="N/A" ${!prodToEdit?.driveType || prodToEdit?.driveType === 'N/A' ? 'selected' : ''}>N/A (Implement / Part)</option>
+            <label for="prod-in-price">Selling Price (₹) *</label>
+            <input type="number" id="prod-in-price" value="${prodToEdit?.sellingPrice ?? 1180}" min="1" step="0.01" required />
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-wholesale">Dealer Price (₹)</label>
+            <input type="number" id="prod-in-wholesale" value="${prodToEdit?.wholesalePrice ?? ''}" min="0" step="0.01" />
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-gst">GST Slab (%)</label>
+            <select id="prod-in-gst">
+              <option value="12" ${prodToEdit?.gstRate === 12 ? 'selected' : ''}>12% GST</option>
+              <option value="18" ${!prodToEdit || prodToEdit.gstRate === 18 ? 'selected' : ''}>18% GST</option>
+              <option value="5" ${prodToEdit?.gstRate === 5 ? 'selected' : ''}>5% GST</option>
+              <option value="28" ${prodToEdit?.gstRate === 28 ? 'selected' : ''}>28% GST</option>
+              <option value="0" ${prodToEdit?.gstRate === 0 ? 'selected' : ''}>0% GST</option>
             </select>
           </div>
           <div class="cat-form-group">
-            <label for="prod-in-hitch">3-Point Hitch</label>
-            <select id="prod-in-hitch">
-              <option value="Cat-2" ${prodToEdit?.hitch === 'Cat-2' ? 'selected' : ''}>Cat-2 (Medium/Heavy)</option>
-              <option value="Cat-1" ${prodToEdit?.hitch === 'Cat-1' ? 'selected' : ''}>Cat-1 (Compact &lt;45HP)</option>
-              <option value="Cat-3" ${prodToEdit?.hitch === 'Cat-3' ? 'selected' : ''}>Cat-3 (Heavy &gt;90HP)</option>
-              <option value="N/A" ${!prodToEdit?.hitch || prodToEdit?.hitch === 'N/A' ? 'selected' : ''}>N/A / Trailed</option>
-            </select>
+            <label for="prod-in-hsn">HSN Code</label>
+            <input type="text" id="prod-in-hsn" value="${prodToEdit?.hsnCode ? escapeHtml(prodToEdit.hsnCode) : '84329090'}" placeholder="84329090" />
+          </div>
+        </div>
+
+        <!-- 4. Stock & Dimensions -->
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px;">
+          <div class="cat-form-group">
+            <label for="prod-in-stock">${isEdit ? 'Stock Qty (Use Adjust)' : 'Opening Stock *'}</label>
+            <input type="number" id="prod-in-stock" value="${prodToEdit?.stockQty ?? 50}" min="0" ${isEdit ? 'disabled title="Use Stock Adjust action to track stock movement history"' : ''} />
           </div>
           <div class="cat-form-group">
-            <label for="prod-in-pto">PTO RPM</label>
-            <select id="prod-in-pto">
-              <option value="540" ${prodToEdit?.ptoRPM === 540 ? 'selected' : ''}>540 RPM Standard</option>
-              <option value="1000" ${prodToEdit?.ptoRPM === 1000 ? 'selected' : ''}>1000 RPM High Speed</option>
-              <option value="0" ${!prodToEdit?.ptoRPM ? 'selected' : ''}>None / Unpowered</option>
-            </select>
+            <label for="prod-in-threshold">Low Stock Alert</label>
+            <input type="number" id="prod-in-threshold" value="${prodToEdit?.lowStockThreshold ?? 10}" min="0" />
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-weight">Weight (kg)</label>
+            <input type="number" id="prod-in-weight" value="${prodToEdit?.weightKg ?? 0.5}" min="0.01" step="0.01" />
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-sort">Sort Order</label>
+            <input type="number" id="prod-in-sort" value="${prodToEdit?.sortOrder ?? liveProducts.length + 1}" min="0" />
+          </div>
+        </div>
+
+        <!-- 5. 1:1 Primary Product Photo Upload -->
+        <div class="cat-form-group">
+          <label for="prod-in-file">Primary Product Photo (1:1 Square · 200×200–2048×2048 · Max 2MB)</label>
+          <input type="file" id="prod-in-file" accept="image/jpeg,image/png,image/webp" />
+          <div id="prod-img-preview-wrap" style="margin-top:8px; display:flex; align-items:center; gap:12px;">
+            ${
+              previewUrl
+                ? `<img src="${escapeHtml(previewUrl)}" alt="Product preview" style="width:64px; height:64px; border-radius:10px; object-fit:cover; border:1px solid var(--border);" /><span class="text-xs">Current primary 1:1 photo (${prodToEdit?.images?.length || 1} total in gallery)</span>`
+                : `<span class="text-xs" style="color:var(--muted);">No photo selected yet — optional on create, stored as 1:1 binary in DB</span>`
+            }
+          </div>
+        </div>
+
+        <!-- 6. Compatibility, Specs & Description -->
+        <div class="cat-form-group">
+          <label for="prod-in-compat">Compatible Machinery Models (Comma separated)</label>
+          <input type="text" id="prod-in-compat" value="${prodToEdit?.compatibleModels ? escapeHtml(prodToEdit.compatibleModels) : ''}" placeholder="e.g. Vels 6R, Kubota SPV-6MD, NSPU-68C" />
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div class="cat-form-group">
+            <label for="prod-in-specs">Specifications (one Label: Value per line)</label>
+            <textarea id="prod-in-specs" rows="3" placeholder="Material: Boron Alloy&#10;Fitment: 6-Row Transplanter">${escapeHtml(formatSpecsText(prodToEdit?.specifications ?? null))}</textarea>
+          </div>
+          <div class="cat-form-group">
+            <label for="prod-in-blurb">Technical Description</label>
+            <textarea id="prod-in-blurb" rows="3" placeholder="Engineering notes & application overview...">${prodToEdit?.description ? escapeHtml(prodToEdit.description) : ''}</textarea>
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
           <div class="cat-form-group">
-            <label for="prod-in-size">Working Size / Spec Summary</label>
-            <input type="text" id="prod-in-size" value="${prodToEdit ? escapeHtml(prodToEdit.size) : '55 HP · 4WD'}" placeholder="e.g. 55 HP · 4WD or 7 Ft · 48 Blades" />
-          </div>
-          <div class="cat-form-group">
-            <label for="prod-in-hsn">HSN Code</label>
-            <input type="text" id="prod-in-hsn" value="${prodToEdit?.hsnCode || '870192'}" placeholder="e.g. 870192 (Tractor) or 8432 (Implements)" />
-          </div>
-        </div>
-
-        <!-- 3. Machine & Model Compatibility -->
-        <div class="cat-form-group">
-          <label for="prod-in-compat">Compatible Machinery Models (Comma separated)</label>
-          <input type="text" id="prod-in-compat" value="${prodToEdit?.compatibleModels ? escapeHtml(prodToEdit.compatibleModels.join(', ')) : 'Vels 55HP 4WD, Vels 45HP 2WD, Captain 28HP'}" placeholder="e.g. Vels 55HP 4WD, Captain 28HP, Universal Cat-2" />
-        </div>
-
-        <!-- 4. Pricing, MRP & GST Rate -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px;">
-          <div class="cat-form-group">
-            <label for="prod-in-mrp">MRP (₹) *</label>
-            <input type="number" id="prod-in-mrp" value="${prodToEdit?.mrp || 785000}" min="0" step="500" required />
-          </div>
-          <div class="cat-form-group">
-            <label for="prod-in-price">Selling Price (₹) *</label>
-            <input type="number" id="prod-in-price" value="${prodToEdit?.price || 720000}" min="0" step="500" required />
-          </div>
-          <div class="cat-form-group">
-            <label for="prod-in-wholesale">Dealer Price (₹)</label>
-            <input type="number" id="prod-in-wholesale" value="${prodToEdit?.wholesale || 660000}" min="0" step="500" />
-          </div>
-          <div class="cat-form-group">
-            <label for="prod-in-gst">GST Slab *</label>
-            <select id="prod-in-gst">
-              <option value="12" ${prodToEdit?.gstPct === 12 || (!prodToEdit?.gstPct && activeCategory !== 'Spares') ? 'selected' : ''}>12% (Machinery & Tractors)</option>
-              <option value="18" ${prodToEdit?.gstPct === 18 || (!prodToEdit?.gstPct && activeCategory === 'Spares') ? 'selected' : ''}>18% (Spares & Parts)</option>
-              <option value="5" ${prodToEdit?.gstPct === 5 ? 'selected' : ''}>5% (Special Concession)</option>
+            <label for="prod-in-active">Storefront Status</label>
+            <select id="prod-in-active">
+              <option value="true" ${!prodToEdit || prodToEdit.isActive ? 'selected' : ''}>Active (Sellable)</option>
+              <option value="false" ${prodToEdit && !prodToEdit.isActive ? 'selected' : ''}>Inactive (Hidden)</option>
             </select>
           </div>
-        </div>
-
-        <!-- 5. Machinery Photo Selector -->
-        <div class="cat-form-group cat-img-picker">
-          <label>Machinery Photo / Banner</label>
-          <div class="cat-img-presets" id="prod-img-presets">
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_tractor') ? 'is-selected' : ''}" data-url="/brand/cat_tractor.jpg">
-              <img src="/brand/cat_tractor.jpg" alt="Tractor" />
-              <span>Tractor</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('tractor_bg') ? 'is-selected' : ''}" data-url="/brand/tractor_bg.jpg">
-              <img src="/brand/tractor_bg.jpg" alt="Field" />
-              <span>Field 2WD</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_harvester') ? 'is-selected' : ''}" data-url="/brand/cat_harvester.jpg">
-              <img src="/brand/cat_harvester.jpg" alt="Harvester" />
-              <span>Harvester</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_tiller') ? 'is-selected' : ''}" data-url="/brand/cat_tiller.jpg">
-              <img src="/brand/cat_tiller.jpg" alt="Tiller" />
-              <span>Rotavator</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_sprayer') ? 'is-selected' : ''}" data-url="/brand/cat_sprayer.jpg">
-              <img src="/brand/cat_sprayer.jpg" alt="Sprayer" />
-              <span>Sprayer</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_spares') ? 'is-selected' : ''}" data-url="/brand/cat_spares.jpg">
-              <img src="/brand/cat_spares.jpg" alt="Spares" />
-              <span>Spares</span>
-            </button>
-          </div>
-          <input type="text" id="prod-in-image" value="${activeImage}" placeholder="Photo URL (e.g. /brand/cat_tractor.jpg)" />
-        </div>
-
-        <!-- 6. Initial Warehouse Stock -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
           <div class="cat-form-group">
-            <label for="prod-in-stock-dc">Riverside Central DC</label>
-            <input type="number" id="prod-in-stock-dc" value="${prodToEdit?.stock?.dc ?? 12}" min="0" />
+            <label for="prod-in-featured">Featured on App Home</label>
+            <select id="prod-in-featured">
+              <option value="false" ${!prodToEdit?.isFeatured ? 'selected' : ''}>Standard Listing</option>
+              <option value="true" ${prodToEdit?.isFeatured ? 'selected' : ''}>Featured Product</option>
+            </select>
           </div>
-          <div class="cat-form-group">
-            <label for="prod-in-stock-lab">Salem Regional Depot</label>
-            <input type="number" id="prod-in-stock-lab" value="${prodToEdit?.stock?.lab ?? 6}" min="0" />
-          </div>
-          <div class="cat-form-group">
-            <label for="prod-in-stock-shop">Coimbatore Hub</label>
-            <input type="number" id="prod-in-stock-shop" value="${prodToEdit?.stock?.shop ?? 4}" min="0" />
-          </div>
-        </div>
-
-        <!-- 7. Technical Description -->
-        <div class="cat-form-group">
-          <label for="prod-in-blurb">Technical Description & Engineering Notes</label>
-          <textarea id="prod-in-blurb" rows="2" placeholder="Summary for catalog, dealer sheets and storefront...">${prodToEdit ? escapeHtml(prodToEdit.blurb || '') : ''}</textarea>
         </div>
       </div>
       <footer class="cat-dialog__footer">
@@ -583,210 +699,457 @@ function showAddEditAgroProductModal(prodToEdit?: any): void {
     if (e.target === modalEl) closeModal();
   });
 
-  // Handle Preset Image click
-  const presetsWrap = queryOne('#prod-img-presets', modalEl);
-  const imgInput = queryOne('#prod-in-image', modalEl) as HTMLInputElement;
-  presetsWrap?.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest('.cat-img-preset-btn') as HTMLElement;
-    if (!btn) return;
-    domQueryAll('.cat-img-preset-btn', presetsWrap).forEach(b => b.classList.remove('is-selected'));
-    btn.classList.add('is-selected');
-    if (btn.dataset.url && imgInput) {
-      imgInput.value = btn.dataset.url;
+  // Live Cascade: Brand -> Category -> Subcategory
+  const brandSel = queryOne<HTMLSelectElement>('#prod-in-brand', modalEl);
+  const catSel = queryOne<HTMLSelectElement>('#prod-in-cat', modalEl);
+  const subSel = queryOne<HTMLSelectElement>('#prod-in-subcat', modalEl);
+
+  const refreshSubOptions = () => {
+    if (!catSel || !subSel) return;
+    const cat = liveCatalogCategories.find((c) => String(c.id) === catSel.value);
+    const subs = cat?.subcategories || [];
+    subSel.innerHTML = `<option value="">None / General</option>${subs
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+      .join('')}`;
+  };
+
+  brandSel?.addEventListener('change', () => {
+    if (!catSel) return;
+    const bId = brandSel.value;
+    const list = bId
+      ? liveCatalogCategories.filter((c) => !c.brandId || String(c.brandId) === bId)
+      : liveCatalogCategories;
+    const finalCats = list.length ? list : liveCatalogCategories;
+    catSel.innerHTML = finalCats.length
+      ? finalCats.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')
+      : '<option value="">Create a category first</option>';
+    refreshSubOptions();
+  });
+
+  catSel?.addEventListener('change', refreshSubOptions);
+
+  // 1:1 Image validation preview
+  const fileInput = queryOne<HTMLInputElement>('#prod-in-file', modalEl);
+  fileInput?.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    const check = await validateCategoryImageFile(file);
+    if (!check.valid || !check.dataUrl) {
+      showToast(check.error || 'Product image must be 1:1 square', { ico: 'alert' });
+      fileInput.value = '';
+      return;
+    }
+    uploadedImageDataUrl = check.dataUrl;
+    const previewWrap = queryOne('#prod-img-preview-wrap', modalEl);
+    if (previewWrap) {
+      previewWrap.innerHTML = `<img src="${check.dataUrl}" alt="Product preview" style="width:64px; height:64px; border-radius:10px; object-fit:cover; border:1px solid var(--border);" /><span class="text-xs" style="color:#15803d;">✅ ${check.width}×${check.height} (1:1 · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)</span>`;
     }
   });
 
-  // Handle Save
-  queryOne('#btn-save-prod-modal', modalEl)?.addEventListener('click', () => {
+  // Save Product -> POST / PATCH /api/v1/admin/products
+  queryOne('#btn-save-prod-modal', modalEl)?.addEventListener('click', async () => {
+    const saveBtn = queryOne<HTMLButtonElement>('#btn-save-prod-modal', modalEl);
     const name = (queryOne('#prod-in-name', modalEl) as HTMLInputElement)?.value?.trim();
     const sku = (queryOne('#prod-in-sku', modalEl) as HTMLInputElement)?.value?.trim();
+    const categoryId = Number(catSel?.value || 0);
+    const brandId = brandSel?.value ? Number(brandSel.value) : null;
+    const subcategoryId = subSel?.value ? Number(subSel.value) : null;
+    const mrp = Number((queryOne('#prod-in-mrp', modalEl) as HTMLInputElement)?.value || 0);
+    const sellingPrice = Number((queryOne('#prod-in-price', modalEl) as HTMLInputElement)?.value || 0);
+
+    if (!categoryId) {
+      showToast('Please select a parent Category', { ico: 'alert' });
+      return;
+    }
     if (!name || !sku) {
       showToast('Product Name and SKU are required', { ico: 'alert' });
       return;
     }
-
-    const category = (queryOne('#prod-in-cat', modalEl) as HTMLSelectElement)?.value || 'Tractors';
-    const brand = (queryOne('#prod-in-brand', modalEl) as HTMLSelectElement)?.value || 'Vels Agro';
-    const hp = Number((queryOne('#prod-in-hp', modalEl) as HTMLInputElement)?.value) || 0;
-    const driveType = (queryOne('#prod-in-drive', modalEl) as HTMLSelectElement)?.value || '4WD';
-    const hitch = (queryOne('#prod-in-hitch', modalEl) as HTMLSelectElement)?.value || 'Cat-2';
-    const ptoRPM = Number((queryOne('#prod-in-pto', modalEl) as HTMLSelectElement)?.value) || 0;
-    const size = (queryOne('#prod-in-size', modalEl) as HTMLInputElement)?.value || `${hp ? hp + ' HP · ' + driveType : 'Standard'}`;
-    const hsnCode = (queryOne('#prod-in-hsn', modalEl) as HTMLInputElement)?.value || '870192';
-    const compatRaw = (queryOne('#prod-in-compat', modalEl) as HTMLInputElement)?.value || '';
-    const compatibleModels = compatRaw.split(',').map(s => s.trim()).filter(Boolean);
-
-    const mrp = Number((queryOne('#prod-in-mrp', modalEl) as HTMLInputElement)?.value) || 0;
-    const price = Number((queryOne('#prod-in-price', modalEl) as HTMLInputElement)?.value) || mrp;
-    const wholesale = Number((queryOne('#prod-in-wholesale', modalEl) as HTMLInputElement)?.value) || Math.round(price * 0.9);
-    const gstPct = Number((queryOne('#prod-in-gst', modalEl) as HTMLSelectElement)?.value) || 12;
-    const image = (queryOne('#prod-in-image', modalEl) as HTMLInputElement)?.value || '/brand/cat_tractor.jpg';
-    const stockDc = Number((queryOne('#prod-in-stock-dc', modalEl) as HTMLInputElement)?.value) || 0;
-    const stockLab = Number((queryOne('#prod-in-stock-lab', modalEl) as HTMLInputElement)?.value) || 0;
-    const stockShop = Number((queryOne('#prod-in-stock-shop', modalEl) as HTMLInputElement)?.value) || 0;
-    const blurb = (queryOne('#prod-in-blurb', modalEl) as HTMLTextAreaElement)?.value || '';
-    const discountPct = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
-
-    if (isEdit && prodToEdit) {
-      prodToEdit.name = name;
-      prodToEdit.sku = sku;
-      prodToEdit.category = category;
-      prodToEdit.brand = brand;
-      prodToEdit.hp = hp;
-      prodToEdit.driveType = driveType;
-      prodToEdit.hitch = hitch;
-      prodToEdit.ptoRPM = ptoRPM;
-      prodToEdit.size = size;
-      prodToEdit.hsnCode = hsnCode;
-      prodToEdit.compatibleModels = compatibleModels;
-      prodToEdit.mrp = mrp;
-      prodToEdit.price = price;
-      prodToEdit.wholesale = wholesale;
-      prodToEdit.gstPct = gstPct;
-      prodToEdit.image = image;
-      prodToEdit.photo = image;
-      prodToEdit.stock = { dc: stockDc, lab: stockLab, shop: stockShop };
-      prodToEdit.blurb = blurb;
-      prodToEdit.discountPct = discountPct;
-      showToast(`${name} updated successfully!`, { ico: 'check' });
-    } else {
-      const newProd: any = {
-        id: 'agro-' + Date.now().toString(36),
-        sku,
-        name,
-        category,
-        brand,
-        hp,
-        driveType,
-        hitch,
-        ptoRPM,
-        size,
-        hsnCode,
-        compatibleModels,
-        mrp,
-        price,
-        wholesale,
-        cost: Math.round(price * 0.75),
-        gstPct,
-        image,
-        photo: image,
-        active: true,
-        reorderAt: 10,
-        reorderQty: 25,
-        bin: 'YARD-NEW',
-        shelfMonths: 48,
-        barcode: '890' + Date.now().toString().slice(-10),
-        blurb,
-        discountPct,
-        stock: { dc: stockDc, lab: stockLab, shop: stockShop },
-      };
-      store.products.unshift(newProd);
-      showToast(`${name} added to machinery catalog!`, { ico: 'check' });
+    if (mrp <= 0 || sellingPrice <= 0) {
+      showToast('MRP and Selling Price must be greater than 0', { ico: 'alert' });
+      return;
+    }
+    if (sellingPrice > mrp) {
+      showToast('Selling price cannot exceed MRP', { ico: 'alert' });
+      return;
     }
 
-    try {
-      localStorage.setItem('Vels:data:v2', JSON.stringify(store));
-    } catch {}
+    const wholesaleRaw = (queryOne('#prod-in-wholesale', modalEl) as HTMLInputElement)?.value?.trim();
+    const partNumber = (queryOne('#prod-in-part', modalEl) as HTMLInputElement)?.value?.trim() || null;
+    const modelCode = (queryOne('#prod-in-model', modalEl) as HTMLInputElement)?.value?.trim() || null;
+    const hsnCode = (queryOne('#prod-in-hsn', modalEl) as HTMLInputElement)?.value?.trim() || null;
+    const gstRate = Number((queryOne('#prod-in-gst', modalEl) as HTMLSelectElement)?.value ?? 18);
+    const stockQty = Number((queryOne('#prod-in-stock', modalEl) as HTMLInputElement)?.value ?? 0);
+    const lowStockThreshold = Number((queryOne('#prod-in-threshold', modalEl) as HTMLInputElement)?.value ?? 5);
+    const weightKg = Number((queryOne('#prod-in-weight', modalEl) as HTMLInputElement)?.value ?? 1);
+    const sortOrder = Number((queryOne('#prod-in-sort', modalEl) as HTMLInputElement)?.value ?? 0);
+    const compatibleModels = (queryOne('#prod-in-compat', modalEl) as HTMLInputElement)?.value?.trim() || null;
+    const specsRaw = (queryOne('#prod-in-specs', modalEl) as HTMLTextAreaElement)?.value || '';
+    const description = (queryOne('#prod-in-blurb', modalEl) as HTMLTextAreaElement)?.value?.trim() || null;
+    const isActive = (queryOne('#prod-in-active', modalEl) as HTMLSelectElement)?.value === 'true';
+    const isFeatured = (queryOne('#prod-in-featured', modalEl) as HTMLSelectElement)?.value === 'true';
 
-    closeModal();
-    At();
-    if (P('item') && prodToEdit) {
-      $t(prodToEdit.id, true);
+    const commonPayload = {
+      brandId,
+      categoryId,
+      subcategoryId,
+      sku,
+      partNumber,
+      modelCode,
+      name,
+      description,
+      specifications: parseSpecsText(specsRaw),
+      compatibleModels,
+      hsnCode,
+      mrp,
+      sellingPrice,
+      wholesalePrice: wholesaleRaw ? Number(wholesaleRaw) : null,
+      gstRate,
+      lowStockThreshold,
+      weightKg,
+      sortOrder,
+      isActive,
+      isFeatured,
+      ...(uploadedImageDataUrl ? { imageDataUrl: uploadedImageDataUrl } : {}),
+    };
+
+    try {
+      if (saveBtn) saveBtn.disabled = true;
+      if (isEdit && prodToEdit) {
+        await updateAdminProduct(prodToEdit.id, commonPayload);
+        showToast(`Updated "${name}"!`, { ico: 'check' });
+      } else {
+        await createAdminProduct({ ...commonPayload, stockQty });
+        showToast(`Created "${name}"!`, { ico: 'check' });
+      }
+      closeModal();
+      await syncProductsCatalogFromApi(true);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save product', { ico: 'alert' });
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
     }
   });
 }
 
-function Dt(t) {
-  let n = renderProgressBar(t);
-  let i = Math.max(1, getProductStock(t));
-  let a = formatProductFullName(t);
-  let o = bt.trim();
-  let discPct = t.discountPct || (t.mrp && t.mrp > t.price ? Math.round(((t.mrp - t.price) / t.mrp) * 100) : 0);
-  let gst = t.gstPct || (t.category === 'Spares' ? 18 : 12);
-  let fitsList = t.compatibleModels || [];
+function showLiveStockAdjustModal(prod: ApiProductItem): void {
+  const modalEl = queryOne('#modal') as HTMLDialogElement;
+  if (!modalEl) return;
 
-  return `<article class="pcard pcard--agro" data-key="${t.id}" data-id="${t.id}">
-    <a class="pcard__photo" href="/products/item/${t.id}" tabindex="-1" aria-hidden="true">
-      ${renderProductThumb(t, `xl`)}
-      <span class="pcard-gst-badge">${gst}% GST</span>
-      <span class="pcard__flag" data-f="flag" data-s="${F(t)}">${t.active ? ft(t) : 'Archived'}</span>
+  modalEl.innerHTML = `
+    <div class="cat-dialog" style="max-width:460px;">
+      <header class="cat-dialog__header">
+        <div class="cat-dialog__header-left">
+          <h3 class="cat-dialog__title">Adjust Product Stock</h3>
+          <p class="cat-dialog__sub">${escapeHtml(prod.name)} · Current: <b>${prod.stockQty}</b> units</p>
+        </div>
+        <button type="button" class="btn btn--icon btn--ghost btn-close-modal" aria-label="Close modal">${renderIcon('close')}</button>
+      </header>
+      <div class="cat-dialog__body">
+        <div class="cat-form-group">
+          <label for="stk-delta">Quantity Change (+ add / - remove) *</label>
+          <input type="number" id="stk-delta" value="10" step="1" required />
+        </div>
+        <div class="cat-form-group">
+          <label for="stk-reason">Reason * (min 3 chars)</label>
+          <input type="text" id="stk-reason" value="Warehouse stock inward" placeholder="e.g. Received from Coimbatore factory" required />
+        </div>
+        <div class="cat-form-group">
+          <label for="stk-ref">Reference / Challan (Optional)</label>
+          <input type="text" id="stk-ref" placeholder="e.g. PO-2026-041" />
+        </div>
+      </div>
+      <footer class="cat-dialog__footer">
+        <button type="button" class="btn btn--ghost btn-close-modal">Cancel</button>
+        <button type="button" class="btn btn--primary" id="btn-confirm-stk-adj">Apply Stock Change</button>
+      </footer>
+    </div>
+  `;
+
+  if (!modalEl.open) modalEl.showModal();
+  const closeModal = () => {
+    modalEl.close();
+    modalEl.innerHTML = '';
+  };
+  domQueryAll('.btn-close-modal', modalEl).forEach((b) => b.addEventListener('click', closeModal));
+  modalEl.addEventListener('click', (e) => {
+    if (e.target === modalEl) closeModal();
+  });
+
+  queryOne('#btn-confirm-stk-adj', modalEl)?.addEventListener('click', async () => {
+    const btn = queryOne<HTMLButtonElement>('#btn-confirm-stk-adj', modalEl);
+    const delta = Number((queryOne('#stk-delta', modalEl) as HTMLInputElement)?.value || 0);
+    const reason = (queryOne('#stk-reason', modalEl) as HTMLInputElement)?.value?.trim() || '';
+    const reference = (queryOne('#stk-ref', modalEl) as HTMLInputElement)?.value?.trim() || null;
+
+    if (!Number.isInteger(delta) || delta === 0) {
+      showToast('Enter a non-zero whole number change', { ico: 'alert' });
+      return;
+    }
+    if (reason.length < 3) {
+      showToast('Reason must be at least 3 characters', { ico: 'alert' });
+      return;
+    }
+
+    try {
+      if (btn) btn.disabled = true;
+      await adjustProductStock(prod.id, { delta, reason, reference });
+      showToast(`Stock updated (${delta > 0 ? `+${delta}` : delta})`, { ico: 'check' });
+      closeModal();
+      await syncProductsCatalogFromApi(false);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to adjust stock', { ico: 'alert' });
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
+
+function showProductGalleryModal(prod: ApiProductItem): void {
+  const modalEl = queryOne('#modal') as HTMLDialogElement;
+  if (!modalEl) return;
+
+  const renderGalleryBody = (current: ApiProductItem) => {
+    const imgs = current.images || [];
+    modalEl.innerHTML = `
+      <div class="cat-dialog" style="max-width:580px;">
+        <header class="cat-dialog__header">
+          <div class="cat-dialog__header-left">
+            <h3 class="cat-dialog__title">Product 1:1 Gallery (${imgs.length}/8)</h3>
+            <p class="cat-dialog__sub">${escapeHtml(current.name)} (${escapeHtml(current.sku)})</p>
+          </div>
+          <button type="button" class="btn btn--icon btn--ghost btn-close-modal" aria-label="Close modal">${renderIcon('close')}</button>
+        </header>
+        <div class="cat-dialog__body">
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(115px, 1fr)); gap:10px;">
+            ${
+              imgs.length
+                ? imgs
+                    .map(
+                      (img) => `
+                  <div style="border:1px solid ${img.isPrimary ? '#009140' : 'var(--border, #e2e8f0)'}; border-radius:10px; padding:6px; display:flex; flex-direction:column; gap:6px; background:var(--surface, #fff);">
+                    <img src="${escapeHtml(resolveCategoryImageUrl(img.imageUrl))}" alt="Product photo" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px;" />
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+                      ${
+                        img.isPrimary
+                          ? '<span class="tag" style="--c:#009140; font-size:10px;">Primary</span>'
+                          : `<button type="button" class="btn btn--ghost btn--xs" data-gal-primary="${img.id}">Make #1</button>`
+                      }
+                      <button type="button" class="ibtn ibtn--sm" data-gal-del="${img.id}" title="Remove photo">${renderIcon('trash')}</button>
+                    </div>
+                  </div>
+                `
+                    )
+                    .join('')
+                : '<p style="color:var(--muted); font-size:13px; grid-column:1/-1;">No gallery images yet. Upload a 1:1 photo below.</p>'
+            }
+          </div>
+          ${
+            imgs.length < 8
+              ? `<div class="cat-form-group" style="margin-top:12px;">
+                   <label for="gal-add-file">Upload New 1:1 Photo (200×200–2048×2048, Max 2MB)</label>
+                   <input type="file" id="gal-add-file" accept="image/jpeg,image/png,image/webp" />
+                 </div>`
+              : ''
+          }
+        </div>
+        <footer class="cat-dialog__footer">
+          <button type="button" class="btn btn--primary btn-close-modal">Done</button>
+        </footer>
+      </div>
+    `;
+
+    domQueryAll('.btn-close-modal', modalEl).forEach((b) =>
+      b.addEventListener('click', () => {
+        modalEl.close();
+        modalEl.innerHTML = '';
+      })
+    );
+
+    queryOne<HTMLInputElement>('#gal-add-file', modalEl)?.addEventListener('change', async (ev) => {
+      const file = (ev.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      const check = await validateCategoryImageFile(file);
+      if (!check.valid || !check.dataUrl) {
+        showToast(check.error || 'Invalid 1:1 image', { ico: 'alert' });
+        return;
+      }
+      try {
+        await addProductImage(current.id, { imageDataUrl: check.dataUrl, isPrimary: imgs.length === 0 });
+        showToast('Photo uploaded to gallery!', { ico: 'check' });
+        const refreshed = await getAdminProductById(current.id);
+        renderGalleryBody(refreshed);
+        void syncProductsCatalogFromApi(false);
+      } catch (err: any) {
+        showToast(err?.message || 'Failed to upload image', { ico: 'alert' });
+      }
+    });
+
+    domQueryAll<HTMLButtonElement>('[data-gal-primary]', modalEl).forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const targetId = Number(btn.dataset.galPrimary);
+        const reordered = [targetId, ...imgs.map((i) => i.id).filter((id) => id !== targetId)];
+        try {
+          await reorderProductImages(current.id, reordered);
+          const refreshed = await getAdminProductById(current.id);
+          renderGalleryBody(refreshed);
+          void syncProductsCatalogFromApi(false);
+        } catch (err: any) {
+          showToast(err?.message || 'Failed to reorder images', { ico: 'alert' });
+        }
+      });
+    });
+
+    domQueryAll<HTMLButtonElement>('[data-gal-del]', modalEl).forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const imgId = Number(btn.dataset.galDel);
+        try {
+          await deleteProductImage(current.id, imgId);
+          const refreshed = await getAdminProductById(current.id);
+          renderGalleryBody(refreshed);
+          void syncProductsCatalogFromApi(false);
+        } catch (err: any) {
+          showToast(err?.message || 'Failed to delete image', { ico: 'alert' });
+        }
+      });
+    });
+  };
+
+  renderGalleryBody(prod);
+  if (!modalEl.open) modalEl.showModal();
+}
+
+function Dt(p: ApiProductItem) {
+  const o = bt.trim();
+  const imgSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+  const stockTone = p.stockStatus === 'out_of_stock' ? 'rose' : p.stockStatus === 'low_stock' ? 'ochre' : 'pine';
+  const stockLabel =
+    p.stockStatus === 'out_of_stock' ? 'Out of stock' : p.stockStatus === 'low_stock' ? 'Low stock' : 'In stock';
+  const compatList = (p.compatibleModels || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const stockRatio = Math.min(1, p.stockQty / Math.max(1, p.lowStockThreshold * 4));
+
+  return `<article class="pcard pcard--agro" data-key="${p.id}" data-id="${p.id}">
+    <a class="pcard__photo" href="/products/item/${p.id}" tabindex="-1" aria-hidden="true">
+      <span class="thumb thumb--xl">
+        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" onerror="this.src='/brand/cat_tractor.jpg'" />
+      </span>
+      <span class="pcard-gst-badge">${p.gstRate}% GST</span>
+      <span class="pcard__flag" data-f="flag">${p.isActive ? renderPill(stockLabel, stockTone) : renderPill('Inactive', 'faint')}</span>
     </a>
     <div class="pcard__name">
       <div class="pcard-brand-row">
-        <span class="pcard-brand">${escapeHtml(t.brand || 'Vels Agro')}</span>
-        <span class="mono pcard-sku">${highlightSearchMatch(t.sku, o)}</span>
+        <span class="pcard-brand">${escapeHtml(p.brandName || 'Vels')}</span>
+        <span class="mono pcard-sku">${highlightSearchMatch(p.sku, o)}</span>
       </div>
-      <a href="/products/item/${t.id}" class="pcard-title-link"><b>${highlightSearchMatch(t.name, o)}</b></a>
+      <a href="/products/item/${p.id}" class="pcard-title-link"><b>${highlightSearchMatch(p.name, o)}</b></a>
       <div class="pcard-tags-row">
-        <span class="tag pcard__cat" style="--c:var(--${CATEGORY_TONES[t.category] || 'pine'})">${escapeHtml(t.category)}</span>
-        <span class="tag pcard__size">${escapeHtml(t.size || (t.hp ? `${t.hp} HP` : 'Standard'))}</span>
+        <span class="tag pcard__cat" style="--c:var(--pine)">${escapeHtml(p.categoryName || 'Category')}</span>
+        ${p.subcategoryName ? `<span class="tag pcard__size">${escapeHtml(p.subcategoryName)}</span>` : ''}
       </div>
 
-      <!-- Agricultural Specs Chips -->
       <div class="pcard-specs-row">
-        ${t.hp ? `<span class="pcard-spec-chip hp-chip">${renderIcon('truck')}<b>${t.hp} HP</b></span>` : ''}
-        ${t.driveType && t.driveType !== 'N/A' ? `<span class="pcard-spec-chip drive-chip">${t.driveType}</span>` : ''}
-        ${t.hitch && t.hitch !== 'N/A' ? `<span class="pcard-spec-chip hitch-chip">${t.hitch}</span>` : ''}
-        ${t.ptoRPM ? `<span class="pcard-spec-chip pto-chip">${t.ptoRPM} RPM</span>` : ''}
+        ${p.partNumber ? `<span class="pcard-spec-chip">Part: <b>${escapeHtml(p.partNumber)}</b></span>` : ''}
+        ${p.modelCode ? `<span class="pcard-spec-chip">${escapeHtml(p.modelCode)}</span>` : ''}
+        ${p.images?.length ? `<span class="pcard-spec-chip">${p.images.length} photo${p.images.length > 1 ? 's' : ''}</span>` : ''}
       </div>
 
-      <!-- Compatible Models Preview -->
-      ${fitsList.length ? `
-        <div class="pcard-compat">
-          <span class="pcard-compat-label">Fits:</span>
-          <span class="pcard-compat-tags">
-            ${fitsList.slice(0, 2).map((m: any) => `<span class="compat-pill">${escapeHtml(m)}</span>`).join('')}
-            ${fitsList.length > 2 ? `<span class="compat-more">+${fitsList.length - 2}</span>` : ''}
-          </span>
-        </div>
-      ` : ''}
+      ${
+        compatList.length
+          ? `<div class="pcard-compat">
+              <span class="pcard-compat-label">Fits:</span>
+              <span class="pcard-compat-tags">
+                ${compatList.slice(0, 2).map((m) => `<span class="compat-pill">${escapeHtml(m)}</span>`).join('')}
+                ${compatList.length > 2 ? `<span class="compat-more">+${compatList.length - 2}</span>` : ''}
+              </span>
+            </div>`
+          : ''
+      }
 
-      <!-- Commercial Pricing Row -->
       <div class="pcard-price-row">
         <div class="pcard-price-main">
-          <span class="pcard-price-curr">${formatMoney(t.price)}</span>
-          ${t.mrp && t.mrp > t.price ? `<span class="pcard-price-mrp">${formatMoney(t.mrp)}</span>` : ''}
-          ${discPct ? `<span class="pcard-price-disc">${discPct}% OFF</span>` : ''}
+          <span class="pcard-price-curr">${formatMoney(p.sellingPrice)}</span>
+          ${p.mrp > p.sellingPrice ? `<span class="pcard-price-mrp">${formatMoney(p.mrp)}</span>` : ''}
+          ${p.discountPct > 0 ? `<span class="pcard-price-disc">${p.discountPct}% OFF</span>` : ''}
         </div>
-        <div class="pcard-dealer-price"><small>Dealer:</small> <b>${formatMoney(t.wholesale || Math.round(t.price * 0.9))}</b></div>
+        ${
+          p.wholesalePrice != null
+            ? `<div class="pcard-dealer-price"><small>Dealer:</small> <b>${formatMoney(p.wholesalePrice)}</b></div>`
+            : ''
+        }
       </div>
     </div>
 
-    <!-- Stock By Location -->
-    <div class="pcard__locs" role="list" aria-label="Stock by location">
-      ${store.locations.map((e) => `<div class="pcard__loc" role="listitem"><span>${ot(e)}</span><span class="meter">${I(getProductStock(t, e.id) / i, rt[e.kind], `data-m="${e.id}"`)}</span><b class="num" data-f="loc-${e.id}">${formatInt(getProductStock(t, e.id))}</b></div>`).join(``)}
+    <div class="pcard__locs" role="list" aria-label="Product Inventory & HSN">
+      <div class="pcard__loc" role="listitem">
+        <span>Stock</span>
+        <span class="meter"><span class="meter__fill" style="--c:var(--${stockTone});transform:scaleX(${stockRatio})"></span></span>
+        <b class="num">${formatInt(p.stockQty)}</b>
+      </div>
+      <div class="pcard__loc" role="listitem">
+        <span>Alert At</span>
+        <span>Min ${formatInt(p.lowStockThreshold)}</span>
+        <span class="mono">${escapeHtml(p.hsnCode || '-')}</span>
+      </div>
     </div>
 
     <div class="pcard__avail">
-      <span><b class="num" data-f="avail">${formatInt(getMaterialStock(t))}</b> available</span>
-      <span><b class="num" data-f="res">${formatInt(getActiveOrdersForLocation(t.id))}</b> reserved</span>
+      <span><b class="num">${formatInt(p.stockQty)}</b> units ready</span>
+      <span>${p.weightKg} kg</span>
     </div>
 
     <div class="pcard__acts">
-      <span class="pcard__adj" role="group" aria-label="Count fix at Central DC">
-        ${renderIconButton(`minus`, `One less at Central DC`, `data-adj="-1"`, `ibtn--sm`)}
-        <span class="pcard__dc"><b class="num" data-f="adj-dc">${formatInt(getProductStock(t, `dc`))}</b><small>at DC</small></span>
-        ${renderIconButton(`plus`, `One more at Central DC`, `data-adj="1"`, `ibtn--sm`)}
+      <span class="pcard__adj" role="group" aria-label="Quick stock adjust">
+        ${renderIconButton(`minus`, `Decrease stock by 1`, `data-adj="-1"`, `ibtn--sm`)}
+        <span class="pcard__dc"><b class="num">${formatInt(p.stockQty)}</b><small>stock</small></span>
+        ${renderIconButton(`plus`, `Increase stock by 1`, `data-adj="1"`, `ibtn--sm`)}
       </span>
-      <button type="button" class="ibtn ibtn--sm btn-edit-prod" data-edit-id="${t.id}" title="Edit product information" aria-label="Edit product">${renderIcon('edit')}</button>
-      ${renderIconButton(`swap`, `Move stock between depots`, `data-do="move"`, `ibtn--sm`)}
+      <button type="button" class="ibtn ibtn--sm" data-gallery-id="${p.id}" title="Manage 1:1 product photos" aria-label="Manage gallery">${renderIcon('layers')}</button>
+      <button type="button" class="ibtn ibtn--sm" data-stk-id="${p.id}" title="Adjust stock with reason" aria-label="Adjust stock">${renderIcon('swap')}</button>
+      <button type="button" class="ibtn ibtn--sm btn-edit-prod" data-edit-id="${p.id}" title="Edit product" aria-label="Edit product">${renderIcon('edit')}</button>
+      <button type="button" class="ibtn ibtn--sm btn-del-prod" data-del-id="${p.id}" title="Delete product" aria-label="Delete product">${renderIcon('trash')}</button>
     </div>
   </article>`;
 }
+
 function Ot() {
-  let t = M(`catalog`);
+  const t = M(`catalog`);
+  const catChips: Array<[string, string]> = [
+    ['all', 'All'],
+    ...liveCatalogCategories.map((c): [string, string] => [String(c.id), c.name]),
+  ];
+  const selectedCatObj = liveCatalogCategories.find((c) => String(c.id) === z);
+  const subOpts = selectedCatObj?.subcategories || [];
+
   t.innerHTML = `${renderPageHeader({
-    eyebrow: `Agricultural tractors, combine harvesters, tillers and OEM spares across Central DC and dealers`,
+    eyebrow: `Vels Direct Catalog: Brand → Category → Sub-category → Product (No Variants)`,
     title: `Machinery & Spares Catalog`,
     stats: Et(),
-    actions: `<button type="button" class="btn btn--primary" id="btn-add-agro-prod">${renderIcon('plus')}<span>Add Product</span></button><button type="button" class="btn btn--ghost pc-export" data-do="export">${renderIcon(`download`)}<span>Export CSV</span></button><button type="button" class="btn btn--ghost" data-do="move">${renderIcon(`swap`)}<span>Move stock</span></button>`,
+    actions: `<button type="button" class="btn btn--primary" id="btn-add-agro-prod">${renderIcon('plus')}<span>Add Product</span></button><button type="button" class="btn btn--ghost pc-export" data-do="export">${renderIcon(`download`)}<span>Export CSV</span></button>`,
   })}
   <div class="pc-bar">
-    <div class="chips pc-cats" role="group" aria-label="Category">${[[`all`, `All`], ...AGRO_CATEGORIES.map((e) => [e, e])].map(([t, n]) => `<button type="button" class="chip" data-cat="${t}" aria-pressed="${z === t}">${t === `all` ? `` : `<i class="dot" style="--c:var(--${CATEGORY_TONES[t] || 'pine'})"></i>`}${escapeHtml(n)} <b data-cn="${t}">0</b></button>`).join(``)}</div>
+    <div class="chips pc-cats" role="group" aria-label="Category">
+      ${catChips
+        .map(
+          ([val, label]) =>
+            `<button type="button" class="chip" data-cat="${escapeHtml(val)}" aria-pressed="${z === val}">${val === 'all' ? '' : '<i class="dot" style="--c:var(--pine)"></i>'}${escapeHtml(label)} <b data-cn="${escapeHtml(val)}">0</b></button>`
+        )
+        .join('')}
+    </div>
     <div class="pc-tools">
-      <button type="button" class="chip pc-low" data-low aria-pressed="${H}">${renderIcon(`alert`)}Low only <b data-k="low-n">0</b></button>
-      <label class="search pc-search">${renderIcon(`search`)}<input type="search" placeholder="Name, SKU or barcode…" aria-label="Search products" data-k="q" /></label>
-      <button type="button" class="btn btn--ghost btn--sm pc-sort" data-k="sort" aria-haspopup="menu" aria-expanded="false">${renderIcon(`filter`)}<span>Sort: ${yt.find((e) => e[0] === V)[1]}</span>${renderIcon(`down`)}</button>
+      ${
+        subOpts.length
+          ? `<select id="prod-filter-sub" class="btn btn--ghost btn--sm" aria-label="Filter by sub-category">
+               <option value="all">All Sub-categories</option>
+               ${subOpts.map((s) => `<option value="${s.id}" ${liveSubFilter === String(s.id) ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+             </select>`
+          : ''
+      }
+      <button type="button" class="chip pc-low" data-low aria-pressed="${H}">${renderIcon(`alert`)}Low / Out <b data-k="low-n">0</b></button>
+      <label class="search pc-search">${renderIcon(`search`)}<input type="search" placeholder="Name, SKU, part # or model…" aria-label="Search products" data-k="q" value="${escapeHtml(bt)}" /></label>
+      <button type="button" class="btn btn--ghost btn--sm pc-sort" data-k="sort" aria-haspopup="menu" aria-expanded="false">${renderIcon(`filter`)}<span>Sort: ${yt.find((e) => e[0] === V)?.[1] || 'Priority'}</span>${renderIcon(`down`)}</button>
       ${renderSegmentedControl(
         `View`,
         [
@@ -799,110 +1162,172 @@ function Ot() {
     </div>
   </div>
   <div class="pc-wrap" data-k="wrap" data-view="${B}">
-    <div class="pc-lhead" aria-hidden="true"><span></span><span>Product</span><span>Stock by location</span><span>Free to sell</span><span>Cover</span><span>Count fix at the DC</span></div>
+    <div class="pc-lhead" aria-hidden="true"><span></span><span>Product</span><span>Inventory</span><span>Qty / Weight</span><span>Actions</span></div>
     <div class="pc-grid" data-k="grid"></div>
   </div>
   <p class="pc-foot" data-k="foot"></p>`;
-  openMoveStockModal(t);
   St = initSegmentedControl(domQuery(`.pc-view`, t), (e) => Nt(e));
   W(false);
-  N(`q`).addEventListener(`input`, (e) => {
-    bt = e.target.value;
+  N(`q`)?.addEventListener(`input`, (e) => {
+    bt = (e.target as HTMLInputElement).value;
     W(true);
   });
-  N(`sort`).addEventListener(`click`, (e) => {
-    let e_currentTarget = e.currentTarget;
+  queryOne<HTMLSelectElement>('#prod-filter-sub', t)?.addEventListener('change', (ev) => {
+    liveSubFilter = (ev.target as HTMLSelectElement).value || 'all';
+    W(true);
+  });
+  N(`sort`)?.addEventListener(`click`, (e) => {
+    const e_currentTarget = e.currentTarget;
     openNewTransferModal(e_currentTarget);
     createCustomElement(
       e_currentTarget,
-      yt.map(([e, n, label]) => ({
+      yt.map(([key, shortLabel, label]) => ({
         label,
-        checked: e === V,
+        checked: key === V,
         onSelect: () => {
-          if (e !== V) {
-            V = e;
-            domQuery(`span`, e_currentTarget).textContent = `Sort: ${n}`;
+          if (key !== V) {
+            V = key;
+            const span = domQuery(`span`, e_currentTarget);
+            if (span) span.textContent = `Sort: ${shortLabel}`;
             W(true);
           }
         },
       })),
-      {
-        align: `end`,
-      }
+      { align: `end` }
     );
   });
+  if (t.dataset.liveBound === '1') return;
+  t.dataset.liveBound = '1';
   t.addEventListener(`click`, (e) => {
-    let e_target = e.target as HTMLElement;
+    const e_target = e.target as HTMLElement;
 
-    // Add Product Modal trigger
-    let addBtn = e_target.closest('#btn-add-agro-prod');
-    if (addBtn) {
+    if (e_target.closest('#btn-add-agro-prod')) {
       showAddEditAgroProductModal();
       return;
     }
 
-    // Edit Product Modal trigger
-    let editBtn = e_target.closest('.btn-edit-prod') as HTMLElement;
+    const galBtn = e_target.closest('[data-gallery-id]') as HTMLElement;
+    if (galBtn) {
+      e.stopPropagation();
+      const prod = liveProducts.find((p) => String(p.id) === galBtn.dataset.galleryId);
+      if (prod) showProductGalleryModal(prod);
+      return;
+    }
+
+    const stkBtn = e_target.closest('[data-stk-id]') as HTMLElement;
+    if (stkBtn) {
+      e.stopPropagation();
+      const prod = liveProducts.find((p) => String(p.id) === stkBtn.dataset.stkId);
+      if (prod) showLiveStockAdjustModal(prod);
+      return;
+    }
+
+    const editBtn = e_target.closest('.btn-edit-prod') as HTMLElement;
     if (editBtn) {
       e.stopPropagation();
-      let prodId = editBtn.dataset.editId;
-      let prod = store.products.find((p) => p.id === prodId);
+      const prod = liveProducts.find((p) => String(p.id) === editBtn.dataset.editId);
       if (prod) showAddEditAgroProductModal(prod);
       return;
     }
 
-    let r = e_target.closest(`[data-adj]`);
-    if (r) {
-      Mt(r);
+    const delBtn = e_target.closest('.btn-del-prod') as HTMLElement;
+    if (delBtn) {
+      e.stopPropagation();
+      const prod = liveProducts.find((p) => String(p.id) === delBtn.dataset.delId);
+      if (!prod) return;
+      if (!window.confirm(`Delete product "${prod.name}" (${prod.sku})?`)) return;
+      void deleteAdminProduct(prod.id)
+        .then(() => {
+          showToast(`Deleted "${prod.name}"`, { ico: 'trash' });
+          return syncProductsCatalogFromApi(true);
+        })
+        .catch((err: any) => showToast(err?.message || 'Failed to delete product', { ico: 'alert' }));
       return;
     }
-    let i = e_target.closest(`[data-cat]`);
-    if (i) {
-      openNewTransferModal(i);
-      if (z !== i.dataset.cat) {
-        z = i.dataset.cat;
-        W(true);
+
+    const adjBtn = e_target.closest(`[data-adj]`) as HTMLElement;
+    if (adjBtn) {
+      const card = adjBtn.closest(`.pcard`) as HTMLElement;
+      const prod = liveProducts.find((p) => String(p.id) === card?.dataset.id);
+      if (!prod) return;
+      const delta = Number(adjBtn.dataset.adj || 0);
+      if (delta < 0 && prod.stockQty <= 0) {
+        showToast(`${prod.name} is already out of stock`, { ico: 'info' });
+        return;
+      }
+      void adjustProductStock(prod.id, {
+        delta,
+        reason: delta > 0 ? 'Quick UI increment (+1)' : 'Quick UI decrement (-1)',
+      })
+        .then(() => syncProductsCatalogFromApi(false))
+        .catch((err: any) => showToast(err?.message || 'Stock adjustment failed', { ico: 'alert' }));
+      return;
+    }
+
+    const catChip = e_target.closest(`[data-cat]`) as HTMLElement;
+    if (catChip) {
+      const nextCat = catChip.dataset.cat || 'all';
+      if (z !== nextCat) {
+        z = nextCat;
+        liveSubFilter = 'all';
+        Ot();
       }
       return;
     }
-    let a = e_target.closest(`[data-low]`);
-    if (a) {
-      openNewTransferModal(a);
+
+    const lowChip = e_target.closest(`[data-low]`) as HTMLElement;
+    if (lowChip) {
       H = !H;
-      a.setAttribute(`aria-pressed`, String(H));
+      lowChip.setAttribute(`aria-pressed`, String(H));
       W(true);
       return;
     }
-    let o = e_target.closest(`[data-do]`);
-    if (o) {
-      openNewTransferModal(o);
-      let e = o.closest(`.pcard`)?.dataset.id;
-      if (o.dataset.do === `batch`) {
-        openMakeBatchModal(e, o);
-      } else if (o.dataset.do === `move`) {
-        openNewBatchModal(
-          {
-            from: `dc`,
-            to: `shop`,
-            productId: e,
-          },
-          o
-        );
-      } else if (o.dataset.do === `export`) {
-        exportStockCsv();
-      } else if (o.dataset.do === `clear`) {
+
+    const doBtn = e_target.closest(`[data-do]`) as HTMLElement;
+    if (doBtn) {
+      if (doBtn.dataset.do === `export`) {
+        const rows = [
+          'ID,SKU,Name,Brand,Category,Subcategory,MRP,SellingPrice,WholesalePrice,GST%,HSN,StockQty,Status',
+          ...liveProducts.map((p) =>
+            [
+              p.id,
+              `"${p.sku}"`,
+              `"${(p.name || '').replace(/"/g, '""')}"`,
+              `"${(p.brandName || 'Vels').replace(/"/g, '""')}"`,
+              `"${(p.categoryName || '').replace(/"/g, '""')}"`,
+              `"${(p.subcategoryName || '').replace(/"/g, '""')}"`,
+              p.mrp,
+              p.sellingPrice,
+              p.wholesalePrice ?? '',
+              p.gstRate,
+              `"${p.hsnCode || ''}"`,
+              p.stockQty,
+              p.stockStatus,
+            ].join(',')
+          ),
+        ];
+        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `vels_products_${Date.now()}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+        showToast('Products CSV exported!', { ico: 'check' });
+      } else if (doBtn.dataset.do === `clear`) {
         z = `all`;
+        liveSubFilter = `all`;
+        liveBrandFilter = `all`;
         bt = ``;
         H = false;
-        domQuery(`[data-k="q"]`, t).value = ``;
-        domQuery(`[data-low]`, t).setAttribute(`aria-pressed`, `false`);
-        W(true);
+        Ot();
       }
       return;
     }
-    let s = e_target.closest(`.pcard`);
-    if (s && !e_target.closest(`a, button, input, label`)) {
-      (window as any).navigateTo(`/products/item/${s.dataset.id}`)
+
+    const cardEl = e_target.closest(`.pcard`) as HTMLElement;
+    if (cardEl && !e_target.closest(`a, button, input, label, select`)) {
+      navigateTo(`/products/item/${cardEl.dataset.id}`);
     }
   });
   let n = N(`grid`);
@@ -941,23 +1366,38 @@ function Ot() {
   });
 }
 function kt() {
-  domQueryAll(`[data-cn]`, k).forEach((e) => {
-    let t = e.dataset.cn;
-    e.textContent = String(
-      store.products.filter((e) => Ct(e, false) && (t === `all` || e.category === t)).length
+  domQueryAll(`[data-cn]`, k).forEach((el) => {
+    const val = el.dataset.cn || 'all';
+    const base = getFilteredLiveProducts(false);
+    el.textContent = String(
+      val === 'all' ? base.length : base.filter((p) => String(p.categoryId) === val).length
     );
   });
-  domQueryAll(`[data-cat]`, k).forEach((e) =>
-    e.setAttribute(`aria-pressed`, String(e.dataset.cat === z))
+  domQueryAll(`[data-cat]`, k).forEach((el) =>
+    el.setAttribute(`aria-pressed`, String(el.dataset.cat === z))
   );
-  L(queryOne(`[data-k="low-n"]`, k), String(getLowStockProducts().length));
+  L(queryOne(`[data-k="low-n"]`, k), String(liveProducts.filter((p) => p.stockStatus !== 'in_stock').length));
 }
 function W(e) {
-  let t = N(`grid`);
-  let n = Tt();
-  let i = n.length
+  const t = N(`grid`);
+  if (!t) return;
+  const n = getFilteredLiveProducts(true);
+  const i = n.length
     ? n.map(Dt).join(``)
-    : `<div class="card pc-empty">${store.products.length ? renderEmptyState(`No products match`, `Try another category, clear the search or turn off Low only.`, `search`, `<button type="button" class="btn btn--ghost btn--sm" data-do="clear">${renderIcon(`refresh`)}Clear filters</button>`) : renderEmptyState(`No products yet`, `Add a product and its stock shows up here.`, `box`)}</div>`;
+    : `<div class="card pc-empty">${
+        liveProducts.length
+          ? renderEmptyState(
+              `No products match`,
+              `Try another category, clear the search or turn off Low / Out.`,
+              `search`,
+              `<button type="button" class="btn btn--ghost btn--sm" data-do="clear">${renderIcon(`refresh`)}Clear filters</button>`
+            )
+          : renderEmptyState(
+              isSyncingProducts ? `Loading Vels catalog…` : `No products yet`,
+              `Click "Add Product" to create your first item under Brand → Category → Sub-category.`,
+              `box`
+            )
+      }</div>`;
   U = null;
   if (e) {
     bindModalDismiss(t, () => {
@@ -967,34 +1407,18 @@ function W(e) {
     t.innerHTML = i;
   }
   if (!n.length && e) {
-    animatePop(queryOne(`.pc-empty`, t), {
-      from: 0.92,
-    });
+    animatePop(queryOne(`.pc-empty`, t), { from: 0.92 });
   }
   kt();
-  let a = N(`foot`);
-  a.hidden = !n.length;
-  a.textContent = `Showing ${n.length} of ${pluralize(store.products.length, `product`)} · ${yt.find((e) => e[0] === V)[2].toLowerCase()}`;
+  const a = N(`foot`);
+  if (a) {
+    a.hidden = !n.length;
+    const sortDesc = yt.find((opt) => opt[0] === V)?.[2]?.toLowerCase() || 'priority';
+    a.textContent = `Showing ${n.length} of ${pluralize(liveProducts.length, `product`)} · ${sortDesc}`;
+  }
 }
 function At() {
-  let e = N(`grid`);
-  let t = Tt();
-  if (
-    t.map((e) => e.id).join() ===
-    domQueryAll(`.pcard`, e)
-      .map((e) => e.dataset.key)
-      .join()
-  ) {
-    t.forEach((t) => {
-      let n = queryOne(`.pcard[data-key="${t.id}"]`, e);
-      if (n) {
-        jt(n, t);
-      }
-    });
-  } else {
-    W(true);
-  }
-  kt();
+  W(true);
   ht(M(`catalog`), Et(), true);
 }
 function jt(e, t) {
@@ -1551,8 +1975,165 @@ function q(e, t = false) {
     o(`bom`, Yt(n));
   }
 }
+function renderLiveProductItemPage(p: ApiProductItem) {
+  const t = M(`item`);
+  if (!t) return;
+  const idx = liveProducts.findIndex((item) => item.id === p.id);
+  const total = liveProducts.length || 1;
+  const prevProd = liveProducts[(idx - 1 + total) % total];
+  const nextProd = liveProducts[(idx + 1) % total];
+  const imgSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+  const stockTone = p.stockStatus === 'out_of_stock' ? 'rose' : p.stockStatus === 'low_stock' ? 'ochre' : 'pine';
+  const specs = Array.isArray(p.specifications)
+    ? p.specifications
+    : p.specifications
+      ? Object.entries(p.specifications).map(([label, value]) => ({ label, value: String(value) }))
+      : [];
+  const compatList = (p.compatibleModels || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  t.innerHTML = `${renderPageHeader({
+    back: `/products/catalog`,
+    title: escapeHtml(p.name),
+    eyebrow: `${escapeHtml(p.brandName || 'Vels')} → ${escapeHtml(p.categoryName || 'Category')}${p.subcategoryName ? ` → ${escapeHtml(p.subcategoryName)}` : ''}`,
+    actions: `${
+      prevProd && nextProd && total > 1
+        ? `<span class="pi-nav" role="group" aria-label="Browse products">
+             <a class="ibtn ibtn--sm" href="/products/item/${prevProd.id}" data-dir="-1" title="${escapeHtml(prevProd.name)}">${renderIcon(`chevL`)}</a>
+             <span class="pi-pos">${idx + 1} of ${total}</span>
+             <a class="ibtn ibtn--sm" href="/products/item/${nextProd.id}" data-dir="1" title="${escapeHtml(nextProd.name)}">${renderIcon(`chevR`)}</a>
+           </span>`
+        : ''
+    }
+      <button type="button" class="btn btn--ghost" data-do="gallery-prod">${renderIcon('layers')}<span>1:1 Gallery (${p.images?.length || 0})</span></button>
+      <button type="button" class="btn btn--ghost" data-do="stk-prod">${renderIcon('swap')}<span>Adjust Stock</span></button>
+      <button type="button" class="btn btn--primary" data-do="edit-prod">${renderIcon('edit')}<span>Edit Product</span></button>`,
+  })}
+  <div class="pi-grid">
+    <aside class="card pi-hero" aria-label="Product facts">
+      <div class="pi-photo">
+        <span class="thumb thumb--xl">
+          <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" onerror="this.src='/brand/cat_tractor.jpg'" />
+        </span>
+        <span class="pcard__flag" data-i="flag">
+          ${renderPill(p.stockStatus === 'out_of_stock' ? 'Out of stock' : p.stockStatus === 'low_stock' ? 'Low stock' : 'In stock', stockTone)}
+        </span>
+      </div>
+      <div class="pi-about">
+        <div class="pi-tags">
+          <span class="tag" style="--c:var(--pine)">${escapeHtml(p.brandName || 'Vels')}</span>
+          <span class="tag">${escapeHtml(p.categoryName || 'Category')}</span>
+          ${p.subcategoryName ? `<span class="tag">${escapeHtml(p.subcategoryName)}</span>` : ''}
+          <span class="tag" style="--c:var(--teal)">${p.gstRate}% GST</span>
+          ${p.isActive ? renderPill(`Active`, `sage`) : renderPill(`Inactive`, `faint`)}
+        </div>
+        ${p.description ? `<p class="pi-blurb">${escapeHtml(p.description)}</p>` : ''}
+        <dl class="pi-ids">
+          <div><dt>SKU</dt><dd class="mono">${escapeHtml(p.sku)}</dd></div>
+          <div><dt>Part Number</dt><dd class="mono">${escapeHtml(p.partNumber || '-')}</dd></div>
+          <div><dt>Model Code</dt><dd>${escapeHtml(p.modelCode || '-')}</dd></div>
+          <div><dt>HSN Code</dt><dd class="mono">${escapeHtml(p.hsnCode || '-')}</dd></div>
+          <div><dt>Weight / Dims</dt><dd>${p.weightKg} kg · ${p.lengthCm}×${p.widthCm}×${p.heightCm} cm</dd></div>
+        </dl>
+        <div class="d-facts pi-money">
+          <div><small>MRP</small><b>${formatMoney(p.mrp)}</b><span>${p.discountPct}% discount</span></div>
+          <div><small>Selling Price</small><b>${formatMoney(p.sellingPrice)}</b><span>GST ${p.gstRate}%</span></div>
+          <div><small>Dealer Price</small><b>${p.wholesalePrice != null ? formatMoney(p.wholesalePrice) : '-'}</b><span>Wholesale tier</span></div>
+          <div><small>Stock On Hand</small><b>${formatInt(p.stockQty)} units</b><span>Alert at ${p.lowStockThreshold}</span></div>
+        </div>
+      </div>
+    </aside>
+    <div class="pi-main">
+      <section class="card" style="padding:18px;">
+        <header class="card__head">
+          <div>
+            <h2 class="card__title">Technical Specifications & Compatibility</h2>
+            <p class="card__sub">Direct single-SKU product attributes (No Variants)</p>
+          </div>
+          <div class="card__tools">
+            <button type="button" class="btn btn--ghost btn--sm" data-do="stk-prod">${renderIcon('swap')}<span>Adjust Stock (${p.stockQty})</span></button>
+          </div>
+        </header>
+        ${
+          specs.length
+            ? `<div class="pi-specs-grid" style="margin-bottom:14px;">
+                 ${specs.map((s) => `<div class="pi-spec-item"><dt>${escapeHtml(s.label)}</dt><dd>${escapeHtml(s.value)}</dd></div>`).join('')}
+               </div>`
+            : '<p style="font-size:13px; color:var(--muted);">No technical specifications added yet.</p>'
+        }
+        ${
+          compatList.length
+            ? `<div style="margin-top:10px; padding-top:10px; border-top:1px dashed var(--line);">
+                 <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted); margin-bottom:6px;">Compatible Machinery Models</div>
+                 <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                   ${compatList.map((m) => `<span class="tag">${escapeHtml(m)}</span>`).join('')}
+                 </div>
+               </div>`
+            : ''
+        }
+      </section>
+      <section class="card" style="padding:18px;">
+        <header class="card__head">
+          <div>
+            <h2 class="card__title">Product 1:1 Gallery (${p.images?.length || 0} / 8)</h2>
+            <p class="card__sub">Persisted square images stored in database binary storage</p>
+          </div>
+          <div class="card__tools">
+            <button type="button" class="btn btn--ghost btn--sm" data-do="gallery-prod">${renderIcon('layers')}<span>Manage Gallery</span></button>
+          </div>
+        </header>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:12px;">
+          ${
+            p.images?.length
+              ? p.images
+                  .map(
+                    (img) => `
+                  <div style="border:1px solid ${img.isPrimary ? '#009140' : 'var(--border, #e2e8f0)'}; border-radius:10px; padding:6px; text-align:center;">
+                    <img src="${escapeHtml(resolveCategoryImageUrl(img.imageUrl))}" alt="${escapeHtml(p.name)}" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px;" />
+                    <small style="display:block; margin-top:4px; color:var(--muted);">${img.isPrimary ? 'Primary' : `#${img.sortOrder + 1}`}</small>
+                  </div>
+                `
+                  )
+                  .join('')
+              : '<p style="font-size:13px; color:var(--muted);">No gallery images uploaded yet.</p>'
+          }
+        </div>
+      </section>
+    </div>
+  </div>`;
+}
+
 function Xt(e) {
   let t = M(`item`);
+  const liveMatch = liveProducts.find((p) => String(p.id) === String(e));
+  if (liveMatch) {
+    G = String(liveMatch.id);
+    Lt = null;
+    renderLiveProductItemPage(liveMatch);
+    return;
+  }
+  if (/^\d+$/.test(String(e))) {
+    G = String(e);
+    t.innerHTML = `${renderPageHeader({ back: `/products/catalog`, eyebrow: `Products`, title: `Loading product…` })}`;
+    void getAdminProductById(Number(e))
+      .then((fetched) => {
+        if (!liveProducts.some((p) => p.id === fetched.id)) {
+          liveProducts.push(fetched);
+        }
+        renderLiveProductItemPage(fetched);
+      })
+      .catch(() => {
+        t.innerHTML = `${renderPageHeader({
+          back: `/products/catalog`,
+          eyebrow: `Products`,
+          title: `Product not found`,
+        })}<section class="card">${renderEmptyState(`That product isn’t in the catalog`, `It may have been removed. Pick another from the catalog.`, `box`, `<a class="btn btn--ghost btn--sm" href="/products/catalog">${renderIcon(`back`)}Back to the catalog</a>`)}</section>`;
+      });
+    return;
+  }
+
   let n = findProductById(e);
   G = n ? e : ``;
   Lt = null;
@@ -1613,12 +2194,20 @@ function Zt() {
     }
     let o = e_target.closest(`[data-do]`);
     if (!(!o || !G)) {
-      openNewTransferModal(o);
+      const liveProd = liveProducts.find((p) => String(p.id) === String(G));
       if (o.dataset.do === `edit-prod`) {
-        let prod = findProductById(G);
-        if (prod) showAddEditAgroProductModal(prod);
+        if (liveProd) showAddEditAgroProductModal(liveProd);
         return;
       }
+      if (o.dataset.do === `stk-prod`) {
+        if (liveProd) showLiveStockAdjustModal(liveProd);
+        return;
+      }
+      if (o.dataset.do === `gallery-prod`) {
+        if (liveProd) showProductGalleryModal(liveProd);
+        return;
+      }
+      openNewTransferModal(o);
       if (o.dataset.do === `order`) {
         openNewOrderModal(
           {
@@ -2341,6 +2930,8 @@ function Tn(e, t) {
 export const page = {
   title: (e) => {
     if (e[0] === `item`) {
+      const liveProd = liveProducts.find((p) => String(p.id) === String(e[1] ?? ''));
+      if (liveProd) return liveProd.name;
       let t = findProductById(e[1] ?? ``);
       if (t) {
         return formatProductFullName(t);
@@ -2359,6 +2950,7 @@ export const page = {
   mount(e) {
     k = e;
     k.innerHTML = `<div data-sub="catalog" hidden></div><div data-sub="item" hidden></div><div data-sub="batches" hidden></div>`;
+    void syncProductsCatalogFromApi(false);
     findLocationById(`products`, () => {
       if (P(`catalog`)) {
         At();
@@ -2432,6 +3024,9 @@ export const page = {
       return;
     }
     Tn(n, !same || A !== n || !j.has(n));
+    if (n === `catalog`) {
+      void syncProductsCatalogFromApi(!same);
+    }
     if (n === `batches` && params[1] && params[1] !== $) {
       bn(params[1]);
     }
