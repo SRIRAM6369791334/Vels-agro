@@ -51,23 +51,40 @@ const allowedOrigins = new Set([
   ...(!env.isProduction ? devOrigins : [])
 ]);
 
+const corsBaseOptions = {
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key', 'X-Request-Id'],
+  exposedHeaders: ['X-Request-Id', 'Retry-After']
+};
+
+function isSameOrigin(req, normalizedOrigin) {
+  const host = req.get('host');
+  if (host) {
+    const reqOrigin = `${req.protocol || 'http'}://${host}`;
+    if (normalizedOrigin === reqOrigin || normalizedOrigin === `https://${host}`) {
+      return true;
+    }
+  }
+  const renderExternalUrl = (process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  return Boolean(renderExternalUrl && normalizedOrigin === renderExternalUrl);
+}
+
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      const normalizedOrigin = origin.replace(/\/+$/, '');
-      if (
-        allowedOrigins.has(normalizedOrigin) ||
-        (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin))
-      ) {
-        return callback(null, true);
-      }
-      return callback(new Error(`CORS policy blocked access from origin: ${origin}`));
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Idempotency-Key', 'X-Request-Id'],
-    exposedHeaders: ['X-Request-Id', 'Retry-After']
+  cors((req, callback) => {
+    const origin = req.get('origin');
+    if (!origin) return callback(null, { ...corsBaseOptions, origin: true });
+    const normalizedOrigin = origin.replace(/\/+$/, '');
+    if (
+      isSameOrigin(req, normalizedOrigin) ||
+      allowedOrigins.has(normalizedOrigin) ||
+      (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin))
+    ) {
+      return callback(null, { ...corsBaseOptions, origin: true });
+    }
+    const corsErr = new Error(`CORS policy blocked access from origin: ${origin}`);
+    corsErr.statusCode = 403;
+    return callback(corsErr);
   })
 );
 

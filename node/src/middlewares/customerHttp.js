@@ -85,6 +85,14 @@ export function customerErrorMiddleware(err, req, res, next) {
   if (err?.code === 'P2002') {
     return fail(res, new ApiError('ALREADY_EXISTS'));
   }
+  if (err?.statusCode === 403 && err?.message?.includes('CORS')) {
+    return res.status(403).json({
+      success: false,
+      statusCode: 403,
+      code: 'CORS_BLOCKED',
+      message: err.message,
+    });
+  }
   // Request data is not logged: authentication bodies carry OTPs and tokens.
   console.error(`Customer API error request=${req.requestId} ${req.method} ${req.path}:`, err.message);
   return fail(res, new ApiError('INTERNAL_ERROR'));

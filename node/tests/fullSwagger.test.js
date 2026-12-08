@@ -72,4 +72,34 @@ describe('E-Commerce App Swagger', () => {
     assert.ok(json.paths['/api/v1/banners']);
     assert.equal(json.paths['/api/v1/admin/banners'], undefined);
   });
+
+  it('allows same-origin Swagger requests and rejects disallowed CORS origins with 403', async () => {
+    const sameOriginRes = await fetch(`${root}/api/v1/customer/me`, {
+      headers: { Origin: root },
+    });
+    assert.equal(sameOriginRes.status, 401);
+    assert.equal((await sameOriginRes.json()).code, 'UNAUTHENTICATED');
+
+    const prevRenderUrl = process.env.RENDER_EXTERNAL_URL;
+    process.env.RENDER_EXTERNAL_URL = 'https://vels-agro.onrender.com';
+    try {
+      const renderSwaggerRes = await fetch(`${root}/api/v1/customer/me`, {
+        headers: { Origin: 'https://vels-agro.onrender.com' },
+      });
+      assert.equal(renderSwaggerRes.status, 401);
+      assert.equal((await renderSwaggerRes.json()).code, 'UNAUTHENTICATED');
+    } finally {
+      if (prevRenderUrl === undefined) {
+        delete process.env.RENDER_EXTERNAL_URL;
+      } else {
+        process.env.RENDER_EXTERNAL_URL = prevRenderUrl;
+      }
+    }
+
+    const blockedRes = await fetch(`${root}/api/v1/customer/me`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(blockedRes.status, 403);
+    assert.equal((await blockedRes.json()).code, 'CORS_BLOCKED');
+  });
 });
