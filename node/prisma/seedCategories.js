@@ -1,102 +1,47 @@
-import zlib from 'node:zlib';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { getPrisma, disconnectPrisma } from '../src/config/prismaClient.js';
 import { validateCategoryDataUrl } from '../src/utils/categoryImage.js';
 
 dotenv.config();
 
-/** Build a valid 512x512 (1:1) PNG icon badge with soft tinted background + centered ring emblem. */
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i += 1) {
-    c ^= buf[i];
-    for (let k = 0; k < 8; k += 1) {
-      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-    }
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CAT_ASSETS_DIR = path.join(__dirname, 'seed-assets', 'categories');
+const SUB_ASSETS_DIR = path.join(__dirname, 'seed-assets', 'subcategories');
+
+function loadValidatedAsset(dir, filename, label) {
+  const filePath = path.join(dir, filename);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing ${label} seed image: ${filePath}`);
   }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const typeBuf = Buffer.from(type, 'ascii');
-  const crcBuf = Buffer.alloc(4);
-  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-  return Buffer.concat([len, typeBuf, data, crcBuf]);
-}
-
-function hexToRgb(hex) {
-  const clean = hex.replace('#', '');
-  return [
-    parseInt(clean.slice(0, 2), 16),
-    parseInt(clean.slice(2, 4), 16),
-    parseInt(clean.slice(4, 6), 16),
-  ];
-}
-
-function generateSquarePng(size, bgHex, fgHex) {
-  const [bgR, bgG, bgB] = hexToRgb(bgHex);
-  const [fgR, fgG, fgB] = hexToRgb(fgHex);
-  const raw = Buffer.alloc((size * 3 + 1) * size);
-  const cx = size / 2;
-  const cy = size / 2;
-  const outerR = size * 0.34;
-  const innerR = size * 0.22;
-  const coreR = size * 0.1;
-
-  for (let y = 0; y < size; y += 1) {
-    const rowStart = y * (size * 3 + 1);
-    raw[rowStart] = 0; // filter type None
-    for (let x = 0; x < size; x += 1) {
-      const dx = x - cx;
-      const dy = y - cy;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const isEmblem = (dist <= outerR && dist >= innerR) || dist <= coreR;
-      const px = rowStart + 1 + x * 3;
-      if (isEmblem) {
-        raw[px] = fgR;
-        raw[px + 1] = fgG;
-        raw[px + 2] = fgB;
-      } else {
-        raw[px] = bgR;
-        raw[px + 1] = bgG;
-        raw[px + 2] = bgB;
-      }
-    }
+  const rawBytes = fs.readFileSync(filePath);
+  const ext = path.extname(filename).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  const dataUrl = `data:${mime};base64,${rawBytes.toString('base64')}`;
+  const check = validateCategoryDataUrl(dataUrl);
+  if (!check.ok) {
+    throw new Error(`Invalid ${label} 1:1 image (${filename}): ${check.error}`);
   }
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // RGB
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  const compressed = zlib.deflateSync(raw, { level: 6 });
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', compressed),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ]);
+  return check;
 }
 
 const SEED_CATEGORIES = [
   {
+    file: 'cat-1-planting-claws.jpg',
     name: 'Planting Claws',
     slug: 'planting-claws',
     code: 'CAT-CLAW',
     description: 'Genuine RH & LH paddy transplanter planting claws, tips, springs and mounting bolts.',
     icon: 'gear',
     accentColor: '#009140',
-    bgTint: '#e8f5ee',
     sortOrder: 1,
     isFeatured: true,
     subcategories: [
       {
+        file: 'sub-01-rh-assy-claws.jpg',
         name: 'RH Assy Claws',
         slug: 'rh-assy-claws',
         code: 'SUB-CLAW-RH',
@@ -106,6 +51,7 @@ const SEED_CATEGORIES = [
         sortOrder: 1,
       },
       {
+        file: 'sub-02-lh-assy-claws.jpg',
         name: 'LH Assy Claws',
         slug: 'lh-assy-claws',
         code: 'SUB-CLAW-LH',
@@ -115,6 +61,7 @@ const SEED_CATEGORIES = [
         sortOrder: 2,
       },
       {
+        file: 'sub-03-claw-tips-springs.jpg',
         name: 'Claw Tips & Springs',
         slug: 'claw-tips-springs',
         code: 'SUB-CLAW-TIP',
@@ -126,17 +73,18 @@ const SEED_CATEGORIES = [
     ],
   },
   {
+    file: 'cat-2-planting-arms.jpg',
     name: 'Planting Arms',
     slug: 'planting-arms',
     code: 'CAT-ARM',
     description: 'Rotary planting arms, oil-tight housings, eccentric bushings and pivot pins.',
     icon: 'layers',
     accentColor: '#8f1f78',
-    bgTint: '#f7ebf4',
     sortOrder: 2,
     isFeatured: true,
     subcategories: [
       {
+        file: 'sub-04-rotary-planting-arms.jpg',
         name: 'Rotary Planting Arms',
         slug: 'rotary-planting-arms',
         code: 'SUB-ARM-ROT',
@@ -146,6 +94,7 @@ const SEED_CATEGORIES = [
         sortOrder: 1,
       },
       {
+        file: 'sub-05-arm-bushings-pins.jpg',
         name: 'Arm Bushings & Pins',
         slug: 'arm-bushings-pins',
         code: 'SUB-ARM-BUSH',
@@ -155,6 +104,7 @@ const SEED_CATEGORIES = [
         sortOrder: 2,
       },
       {
+        file: 'sub-06-arm-housing-kits.jpg',
         name: 'Arm Housing Kits',
         slug: 'arm-housing-kits',
         code: 'SUB-ARM-HSG',
@@ -166,17 +116,18 @@ const SEED_CATEGORIES = [
     ],
   },
   {
+    file: 'cat-3-shafts-joints.jpg',
     name: 'Shafts & Joints',
     slug: 'shafts-joints',
     code: 'CAT-SHFT',
     description: 'PTO drive shafts, bevel gears, universal joints, couplers and waterproof oil seals.',
     icon: 'truck',
     accentColor: '#0284c7',
-    bgTint: '#e6f3fb',
     sortOrder: 3,
     isFeatured: true,
     subcategories: [
       {
+        file: 'sub-07-drive-shafts.jpg',
         name: 'Drive Shafts',
         slug: 'drive-shafts',
         code: 'SUB-SHFT-DRV',
@@ -186,6 +137,7 @@ const SEED_CATEGORIES = [
         sortOrder: 1,
       },
       {
+        file: 'sub-08-universal-joints.jpg',
         name: 'Universal Joints & Couplers',
         slug: 'universal-joints-couplers',
         code: 'SUB-SHFT-UJ',
@@ -195,6 +147,7 @@ const SEED_CATEGORIES = [
         sortOrder: 2,
       },
       {
+        file: 'sub-09-oil-seals-bearings.jpg',
         name: 'Oil Seals & Bearings',
         slug: 'oil-seals-bearings',
         code: 'SUB-SHFT-SEAL',
@@ -206,17 +159,18 @@ const SEED_CATEGORIES = [
     ],
   },
   {
+    file: 'cat-4-push-mechanism.jpg',
     name: 'Push Mechanism',
     slug: 'push-mechanism',
     code: 'CAT-PUSH',
     description: 'Seedling push rods, forks, cam levers and return springs for accurate mat feeding.',
     icon: 'box',
     accentColor: '#d97706',
-    bgTint: '#fef4e6',
     sortOrder: 4,
     isFeatured: true,
     subcategories: [
       {
+        file: 'sub-10-push-rods-forks.jpg',
         name: 'Push Rods & Forks',
         slug: 'push-rods-forks',
         code: 'SUB-PUSH-ROD',
@@ -226,6 +180,7 @@ const SEED_CATEGORIES = [
         sortOrder: 1,
       },
       {
+        file: 'sub-11-cam-levers.jpg',
         name: 'Cam & Lever Assemblies',
         slug: 'cam-lever-assemblies',
         code: 'SUB-PUSH-CAM',
@@ -235,6 +190,7 @@ const SEED_CATEGORIES = [
         sortOrder: 2,
       },
       {
+        file: 'sub-12-return-springs.jpg',
         name: 'Return Springs',
         slug: 'return-springs',
         code: 'SUB-PUSH-SPR',
@@ -253,17 +209,20 @@ async function main() {
 
   const existingCount = await prisma.category.count({ where: { deletedAt: null } });
   if (existingCount > 0 && !force) {
-    console.log(`ℹ️  Categories already seeded (${existingCount} category record(s)). Skipping. Pass --force to add missing items.`);
+    console.log(`ℹ️  Categories already seeded (${existingCount} category record(s)). Skipping. Pass --force to refresh seeded items.`);
     return;
   }
 
   for (const cat of SEED_CATEGORIES) {
-    const pngBuffer = generateSquarePng(512, cat.bgTint, cat.accentColor);
-    const dataUrl = `data:image/png;base64,${pngBuffer.toString('base64')}`;
-    const imgCheck = validateCategoryDataUrl(dataUrl);
-    if (!imgCheck.ok) {
-      throw new Error(`Invalid generated 1:1 image for ${cat.name}: ${imgCheck.error}`);
-    }
+    const catImg = loadValidatedAsset(CAT_ASSETS_DIR, cat.file, `category "${cat.name}"`);
+    const catImageFields = {
+      imageUrl: null,
+      imageData: catImg.buffer,
+      imageMime: catImg.mime,
+      imageWidth: catImg.width,
+      imageHeight: catImg.height,
+      imageSizeBytes: catImg.sizeBytes,
+    };
 
     const savedCat = await prisma.category.upsert({
       where: { slug: cat.slug },
@@ -274,30 +233,40 @@ async function main() {
         description: cat.description,
         icon: cat.icon,
         accentColor: cat.accentColor,
-        imageData: imgCheck.buffer,
-        imageMime: imgCheck.mime,
-        imageWidth: imgCheck.width,
-        imageHeight: imgCheck.height,
-        imageSizeBytes: imgCheck.sizeBytes,
         sortOrder: cat.sortOrder,
         isFeatured: cat.isFeatured,
         isActive: true,
+        ...catImageFields,
       },
       update: {
         name: cat.name,
         description: cat.description,
+        icon: cat.icon,
         accentColor: cat.accentColor,
         sortOrder: cat.sortOrder,
         isFeatured: cat.isFeatured,
         isActive: true,
         deletedAt: null,
+        ...catImageFields,
       },
-      select: { id: true, name: true, slug: true, imageWidth: true, imageHeight: true },
+      select: { id: true, name: true, slug: true, imageWidth: true, imageHeight: true, imageSizeBytes: true },
     });
 
-    console.log(`✅ Seeded category #${savedCat.id}: "${savedCat.name}" (${savedCat.imageWidth}×${savedCat.imageHeight} 1:1)`);
+    console.log(
+      `✅ Seeded category #${savedCat.id}: "${savedCat.name}" (${savedCat.imageWidth}×${savedCat.imageHeight} 1:1, ${(savedCat.imageSizeBytes / 1024).toFixed(1)} KB)`
+    );
 
     for (const sub of cat.subcategories) {
+      const subImg = loadValidatedAsset(SUB_ASSETS_DIR, sub.file, `subcategory "${sub.name}"`);
+      const subImageFields = {
+        imageUrl: null,
+        imageData: subImg.buffer,
+        imageMime: subImg.mime,
+        imageWidth: subImg.width,
+        imageHeight: subImg.height,
+        imageSizeBytes: subImg.sizeBytes,
+      };
+
       const savedSub = await prisma.subcategory.upsert({
         where: { slug: sub.slug },
         create: {
@@ -310,6 +279,7 @@ async function main() {
           minHPRange: sub.minHPRange,
           sortOrder: sub.sortOrder,
           isActive: true,
+          ...subImageFields,
         },
         update: {
           categoryId: savedCat.id,
@@ -320,10 +290,13 @@ async function main() {
           sortOrder: sub.sortOrder,
           isActive: true,
           deletedAt: null,
+          ...subImageFields,
         },
-        select: { id: true, name: true },
+        select: { id: true, name: true, imageWidth: true, imageHeight: true, imageSizeBytes: true },
       });
-      console.log(`   ↳ subcategory #${savedSub.id}: "${savedSub.name}"`);
+      console.log(
+        `   ↳ subcategory #${savedSub.id}: "${savedSub.name}" (${savedSub.imageWidth}×${savedSub.imageHeight} 1:1, ${(savedSub.imageSizeBytes / 1024).toFixed(1)} KB)`
+      );
     }
   }
 }
