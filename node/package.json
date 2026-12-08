@@ -5,7 +5,8 @@
   "main": "server.js",
   "type": "module",
   "scripts": {
-    "build": "prisma generate",
+    "build": "prisma generate && node src/scripts/autoMigrate.js",
+    "deploy:db": "node src/scripts/autoMigrate.js",
     "start": "node server.js",
     "dev": "nodemon server.js",
     "migrate": "node src/scripts/migrate.js",
