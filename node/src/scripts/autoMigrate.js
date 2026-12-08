@@ -31,6 +31,36 @@ if (!process.env.DATABASE_URL || !process.env.DB_HOST) {
 
 const prismaCli = path.join(nodeRoot, 'node_modules', 'prisma', 'build', 'index.js');
 
+// Auto-recover if the earlier multi-ALTER migration failed on TiDB Cloud Serverless
+async function resolveFailedTiDbEmailOtpMigration() {
+  const { pool, closePool } = await import('../config/db.js');
+  try {
+    const [rows] = await pool.query(
+      "SELECT `migration_name` FROM `_prisma_migrations` WHERE `migration_name` = '20261208000300_customer_email_otp' AND `finished_at` IS NULL AND `rolled_back_at` IS NULL LIMIT 1"
+    );
+    if (rows.length > 0) {
+      console.log('\n🩹 Recovering failed migration 20261208000300_customer_email_otp on target DB...');
+      const res = spawnSync(
+        process.execPath,
+        [prismaCli, 'migrate', 'resolve', '--rolled-back', '20261208000300_customer_email_otp'],
+        { cwd: nodeRoot, stdio: 'inherit', env: process.env }
+      );
+      if (res.status !== 0) {
+        process.exit(res.status ?? 1);
+      }
+    }
+  } catch (err) {
+    // Table _prisma_migrations may not exist on a fresh DB yet; safe to proceed.
+    if (err?.code !== 'ER_NO_SUCH_TABLE') {
+      console.warn('⚠️  Skipped failed-migration precheck:', err.message);
+    }
+  } finally {
+    await closePool();
+  }
+}
+
+await resolveFailedTiDbEmailOtpMigration();
+
 const steps = [
   { label: 'SQL RBAC migrations', args: [path.join(nodeRoot, 'src/scripts/migrate.js')] },
   { label: 'Prisma schema migrations', args: [prismaCli, 'migrate', 'deploy'] },
