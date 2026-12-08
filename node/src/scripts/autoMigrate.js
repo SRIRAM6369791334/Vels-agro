@@ -115,6 +115,7 @@ const steps = [
   { label: 'Initial banners seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedBanners.js')] },
   { label: 'Initial brands seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedBrands.js')] },
   { label: 'Initial categories seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedCategories.js')] },
+  { label: 'Initial products seed (if empty)', args: [path.join(nodeRoot, 'prisma/seedProducts.js')] },
 ];
 
 console.log('\n🔄 Running automated idempotent DB migrations & safe seeds...');

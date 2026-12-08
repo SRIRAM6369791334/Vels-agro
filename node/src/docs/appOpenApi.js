@@ -52,6 +52,10 @@ export const appOpenApi = {
       name: 'Categories',
       description: 'Active storefront & mobile app categories, nested subcategories, and 1:1 category images',
     },
+    {
+      name: 'Products',
+      description: 'Direct agricultural machinery & spare-part products under Brand -> Category -> Subcategory (No Variants)',
+    },
   ],
   components: {
     securitySchemes: {
@@ -346,10 +350,79 @@ export const appOpenApi = {
       },
     },
 
+    // =====================================================================
+    // PUBLIC / MOBILE APP PRODUCTS (API-C020 to C021)
+    // =====================================================================
+    '/api/v1/products': {
+      get: {
+        tags: ['Products'],
+        summary: 'Search and list active products (API-C020)',
+        security: PUBLIC,
+        parameters: [
+          { name: 'q', in: 'query', required: false, schema: { type: 'string', maxLength: 100 }, description: 'Search by name, SKU, part number, or machine model' },
+          { name: 'brandId', in: 'query', required: false, schema: { type: 'integer', minimum: 1 }, description: 'Filter by Brand ID' },
+          { name: 'categoryId', in: 'query', required: false, schema: { type: 'integer', minimum: 1 }, description: 'Filter by Category ID' },
+          { name: 'subcategoryId', in: 'query', required: false, schema: { type: 'integer', minimum: 1 }, description: 'Filter by Subcategory ID' },
+          { name: 'minPrice', in: 'query', required: false, schema: { type: 'number', minimum: 0 } },
+          { name: 'maxPrice', in: 'query', required: false, schema: { type: 'number', minimum: 0 } },
+          { name: 'inStock', in: 'query', required: false, schema: { type: 'boolean' } },
+          { name: 'featured', in: 'query', required: false, schema: { type: 'boolean' } },
+          { name: 'sort', in: 'query', required: false, schema: { type: 'string', enum: ['relevance', 'price_asc', 'price_desc', 'newest'], default: 'relevance' } },
+          { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+        ],
+        responses: {
+          200: { description: 'Active products fetched with pagination metadata' },
+          500: { description: 'INTERNAL_ERROR' },
+        },
+      },
+    },
+    '/api/v1/products/{slugOrId}': {
+      get: {
+        tags: ['Products'],
+        summary: 'Get full product detail, gallery images, and related products (API-C021)',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'slugOrId',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            example: 'vels-titanium-planting-claw-kit-va-clw-001',
+            description: 'Product numeric ID or slug',
+          },
+        ],
+        responses: {
+          200: { description: 'Product detail fetched successfully' },
+          404: { description: 'Product not found' },
+        },
+      },
+    },
+    '/api/v1/products/images/{imageId}': {
+      get: {
+        tags: ['Products'],
+        summary: 'Get product gallery image (1:1 square)',
+        security: PUBLIC,
+        parameters: [
+          {
+            name: 'imageId',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer', minimum: 1 },
+            description: 'ProductImage ID',
+          },
+        ],
+        responses: {
+          200: { description: 'Binary 1:1 image stream (image/jpeg, image/png, image/webp)' },
+          404: { description: 'Product image not found' },
+        },
+      },
+    },
+
     // --- Upcoming E-Commerce Modules (plug in paths as implemented) ---
-    // Products (/api/v1/products)
+    // Cart & Wishlist (/api/v1/cart, /api/v1/wishlist)
     // Offers & Coupons (/api/v1/offers, /api/v1/coupons)
-    // Cart & Orders (/api/v1/cart, /api/v1/orders)
+    // Checkout & Orders (/api/v1/orders)
   },
 };
 

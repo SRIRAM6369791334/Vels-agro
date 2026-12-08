@@ -56,6 +56,9 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/categories/{slugOrId}/subcategories',
       '/api/v1/categories/{id}/image',
       '/api/v1/categories/subcategories/{id}/image',
+      '/api/v1/products',
+      '/api/v1/products/{slugOrId}',
+      '/api/v1/products/images/{imageId}',
     ]) {
       assert.ok(paths.includes(expected), `Missing e-commerce app path: ${expected}`);
     }
@@ -89,9 +92,11 @@ describe('E-Commerce App Swagger', () => {
     assert.ok(json.paths['/api/v1/banners']);
     assert.ok(json.paths['/api/v1/brands']);
     assert.ok(json.paths['/api/v1/categories']);
+    assert.ok(json.paths['/api/v1/products']);
     assert.equal(json.paths['/api/v1/admin/banners'], undefined);
     assert.equal(json.paths['/api/v1/admin/brands'], undefined);
     assert.equal(json.paths['/api/v1/admin/categories'], undefined);
+    assert.equal(json.paths['/api/v1/admin/products'], undefined);
   });
 
   it('allows same-origin Swagger requests and rejects disallowed CORS origins with 403', async () => {

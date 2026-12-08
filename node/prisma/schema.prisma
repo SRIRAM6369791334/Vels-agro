@@ -331,6 +331,7 @@ model Brand {
   updatedAt      DateTime   @default(now()) @updatedAt @map("updated_at")
 
   categories Category[]
+  products   Product[]
 
   @@index([isActive, sortOrder])
   @@index([deletedAt])
@@ -361,6 +362,7 @@ model Category {
   updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at")
 
   subcategories Subcategory[]
+  products      Product[]
 
   @@index([brandId, isActive, sortOrder])
   @@index([isActive, sortOrder])
@@ -391,8 +393,97 @@ model Subcategory {
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
 
+  products Product[]
+
   @@unique([categoryId, name])
   @@index([categoryId, isActive, sortOrder])
   @@index([deletedAt])
   @@map("subcategories")
+}
+
+model Product {
+  id                BigInt       @id @default(autoincrement()) @db.UnsignedBigInt
+  brandId           BigInt?      @map("brand_id") @db.UnsignedBigInt
+  brand             Brand?       @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  categoryId        BigInt       @map("category_id") @db.UnsignedBigInt
+  category          Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategoryId     BigInt?      @map("subcategory_id") @db.UnsignedBigInt
+  subcategory       Subcategory? @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  sku               String       @unique @db.VarChar(60)
+  partNumber        String?      @map("part_number") @db.VarChar(80)
+  modelCode         String?      @map("model_code") @db.VarChar(80)
+  name              String       @db.VarChar(200)
+  slug              String       @unique @db.VarChar(220)
+  description       String?      @db.Text
+  specifications    Json?
+  compatibleModels  String?      @map("compatible_models") @db.Text
+  searchText        String       @map("search_text") @db.Text
+  hsnCode           String?      @map("hsn_code") @db.VarChar(16)
+  mrp               Decimal      @db.Decimal(12, 2)
+  sellingPrice      Decimal      @map("selling_price") @db.Decimal(12, 2)
+  wholesalePrice    Decimal?     @map("wholesale_price") @db.Decimal(12, 2)
+  costPrice         Decimal?     @map("cost_price") @db.Decimal(12, 2)
+  gstRate           Decimal      @default(18.00) @map("gst_rate") @db.Decimal(5, 2)
+  stockQty          Int          @default(0) @map("stock_qty")
+  lowStockThreshold Int          @default(5) @map("low_stock_threshold")
+  weightKg          Decimal      @default(1.000) @map("weight_kg") @db.Decimal(8, 3)
+  lengthCm          Decimal      @default(10.00) @map("length_cm") @db.Decimal(8, 2)
+  widthCm           Decimal      @default(10.00) @map("width_cm") @db.Decimal(8, 2)
+  heightCm          Decimal      @default(10.00) @map("height_cm") @db.Decimal(8, 2)
+  isReturnable      Boolean      @default(true) @map("is_returnable")
+  returnWindowDays  Int?         @default(7) @map("return_window_days")
+  sortOrder         Int          @default(0) @map("sort_order")
+  isFeatured        Boolean      @default(false) @map("is_featured")
+  isActive          Boolean      @default(true) @map("is_active")
+  deletedAt         DateTime?    @map("deleted_at")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  images         ProductImage[]
+  stockMovements StockMovement[]
+
+  @@index([brandId, isActive, sortOrder])
+  @@index([categoryId, subcategoryId, isActive])
+  @@index([isActive, sellingPrice])
+  @@index([isFeatured, isActive])
+  @@index([partNumber])
+  @@index([deletedAt])
+  @@map("products")
+}
+
+model ProductImage {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  productId      BigInt   @map("product_id") @db.UnsignedBigInt
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  imageUrl       String?  @map("image_url") @db.VarChar(500)
+  imageData      Bytes?   @map("image_data") @db.MediumBlob
+  imageMime      String?  @map("image_mime") @db.VarChar(50)
+  imageWidth     Int?     @map("image_width")
+  imageHeight    Int?     @map("image_height")
+  imageSizeBytes Int?     @map("image_size_bytes")
+  sortOrder      Int      @default(0) @map("sort_order")
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([productId, sortOrder])
+  @@map("product_images")
+}
+
+model StockMovement {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  productId      BigInt   @map("product_id") @db.UnsignedBigInt
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  movementType   String   @map("movement_type") @db.VarChar(30)
+  quantityChange Int      @map("quantity_change")
+  balanceBefore  Int      @map("balance_before")
+  balanceAfter   Int      @map("balance_after")
+  reason         String   @db.VarChar(255)
+  reference      String?  @db.VarChar(120)
+  createdByType  String?  @map("created_by_type") @db.VarChar(20)
+  createdById    BigInt?  @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([productId, createdAt])
+  @@map("stock_movements")
 }
