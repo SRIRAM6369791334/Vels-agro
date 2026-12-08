@@ -73,6 +73,8 @@ import {
   ApiCategoryItem,
   ApiSubcategoryItem,
   BrandTier,
+  CreateBrandInput,
+  UpdateBrandInput,
 } from '../../core/api/categoryService';
 
 // Live API State (synced from /api/v1/admin/brands, categories & subcategories)
@@ -1933,7 +1935,7 @@ function bindBrandMatrixEvents(): void {
   queryOne('#btn-add-brand', view)?.addEventListener('click', openCreateBrand);
   queryOne('#btn-empty-add-brand', view)?.addEventListener('click', openCreateBrand);
 
-  queryAll<HTMLButtonElement>('[data-act="edit-brand"]', view).forEach((btn) => {
+  domQueryAll<HTMLButtonElement>('[data-act="edit-brand"]', view).forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = Number(btn.dataset.id);
       const target = liveBrands.find((b) => Number(b.id) === id);
@@ -1941,7 +1943,7 @@ function bindBrandMatrixEvents(): void {
     });
   });
 
-  queryAll<HTMLButtonElement>('[data-act="view-brand-cats"]', view).forEach((btn) => {
+  domQueryAll<HTMLButtonElement>('[data-act="view-brand-cats"]', view).forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.id || 'all';
       catBrandFilter = id;
@@ -1949,7 +1951,7 @@ function bindBrandMatrixEvents(): void {
     });
   });
 
-  queryAll<HTMLButtonElement>('[data-act="del-brand"]', view).forEach((btn) => {
+  domQueryAll<HTMLButtonElement>('[data-act="del-brand"]', view).forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = Number(btn.dataset.id);
       const target = liveBrands.find((b) => Number(b.id) === id);

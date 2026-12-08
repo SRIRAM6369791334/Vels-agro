@@ -443,7 +443,7 @@ function Et() {
       label: `Units on hand`,
       value: totalUnits,
       ico: `teal`,
-      badge: `Single-SKU Inventory (No Variants)`,
+      badge: `Direct Stock · No Variants`,
       tone: `plain`,
     },
     {

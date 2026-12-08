@@ -279,7 +279,8 @@ async function main() {
   const force = process.argv.includes('--force');
 
   const existingCount = await prisma.product.count({ where: { deletedAt: null } });
-  if (existingCount > 0 && !force) {
+  const refreshImages = force || (existingCount > 0 && existingCount < SEED_PRODUCTS.length);
+  if (existingCount >= SEED_PRODUCTS.length && !force) {
     console.log(`ℹ️  Products already seeded (${existingCount} product(s)). Skipping. Pass --force to refresh.`);
     return;
   }
@@ -406,7 +407,7 @@ async function main() {
       select: { id: true, stockQty: true },
     });
 
-    if (force) {
+    if (refreshImages) {
       await prisma.productImage.deleteMany({ where: { productId: created.id } });
       await prisma.productImage.createMany({
         data: imageCreates.map((img) => ({ productId: created.id, ...img })),
