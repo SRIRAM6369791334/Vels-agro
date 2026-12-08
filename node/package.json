@@ -18,6 +18,7 @@
     "prisma:validate": "prisma validate",
     "migrate:prisma": "prisma migrate deploy",
     "db:seed": "node prisma/seed.js",
+    "seed:banners": "node prisma/seedBanners.js",
     "test:auth": "node --test tests/portalAuth.test.js",
     "test:customer": "node --test tests/customerAccount.test.js tests/customerSecurityPush.test.js tests/customerSwagger.test.js",
     "push:test": "node src/scripts/send_test_push.js",
