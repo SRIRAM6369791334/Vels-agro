@@ -67,6 +67,7 @@ describe('E-Commerce App Swagger', () => {
   it('serves Swagger UI and app-only OpenAPI JSON', async () => {
     const uiRes = await fetch(`${root}/api/docs/`);
     assert.equal(uiRes.status, 200);
+    assert.match(uiRes.headers.get('content-security-policy') || '', /img-src[^;]*blob:/);
     assert.match(await uiRes.text(), /swagger-ui/);
 
     const jsonRes = await fetch(`${root}/api/docs.json`);

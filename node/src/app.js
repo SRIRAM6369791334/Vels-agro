@@ -39,8 +39,16 @@ if (Number.isInteger(proxyHops) && proxyHops > 0) {
 // 1. Gzip/Brotli Payload Compression
 app.use(compression());
 
-// 2. Security Headers via Helmet
-app.use(helmet());
+// 2. Security Headers via Helmet (allow blob: images so Swagger UI renders binary image previews)
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        imgSrc: ["'self'", 'data:', 'blob:'],
+      },
+    },
+  })
+);
 
 // 3. Production CORS Configuration strictly from env (FRONTEND_URL + optional CLIENT_URL)
 const devOrigins = [
