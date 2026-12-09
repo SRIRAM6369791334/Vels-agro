@@ -58,6 +58,13 @@ const customerEnv = {
   get fcmServiceAccountFile() {
     return process.env.FCM_SERVICE_ACCOUNT_FILE?.trim() || null;
   },
+  /** Inline Firebase service account JSON (raw or base64-encoded), ideal for PaaS env vars like Render. */
+  get fcmServiceAccountJson() {
+    return process.env.FCM_SERVICE_ACCOUNT_JSON?.trim() || null;
+  },
+  get hasFcmConfig() {
+    return Boolean(this.fcmServiceAccountJson || this.fcmServiceAccountFile);
+  },
   /** All OTP messages of the last 24 hours, to cap the cost of SMS flooding. */
   get otpDailyCeiling() {
     return positive('OTP_DAILY_CEILING', 2000);
@@ -143,8 +150,8 @@ export function productionWarnings() {
   if (customerEnv.devDefaultOtp) {
     warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');
   }
-  if (!customerEnv.fcmServiceAccountFile) {
-    warnings.push('FCM_SERVICE_ACCOUNT_FILE is not set: push notifications are off');
+  if (!customerEnv.hasFcmConfig) {
+    warnings.push('FCM_SERVICE_ACCOUNT_JSON / FCM_SERVICE_ACCOUNT_FILE is not set: push notifications are off');
   }
   if (!process.env.TRUST_PROXY) {
     warnings.push('TRUST_PROXY is not set: behind a proxy all users share one IP for rate limits');

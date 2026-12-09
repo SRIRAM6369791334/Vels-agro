@@ -117,6 +117,7 @@ describe('push notifications', () => {
   const fcmError = (status, errorCode) => reply(status, { error: { status: 'X', details: [{ errorCode }] } });
 
   beforeEach(() => {
+    delete process.env.FCM_SERVICE_ACCOUNT_JSON;
     process.env.FCM_SERVICE_ACCOUNT_FILE = path.join(folder, 'account.json');
     devices = [{ id: 1n, customerId: 7n, pushToken: 'device-one', isActive: true }];
     calls = [];
@@ -187,5 +188,25 @@ describe('push notifications', () => {
     process.env.FCM_SERVICE_ACCOUNT_FILE = path.join(folder, 'missing.json');
     assert.equal((await sendToCustomer(7, message)).failed, 1);
     assert.equal(calls.length, 0);
+  });
+
+  it('supports inline FCM_SERVICE_ACCOUNT_JSON (raw JSON and base64-encoded) for Render env vars', async () => {
+    delete process.env.FCM_SERVICE_ACCOUNT_FILE;
+    const inlinePayload = JSON.stringify({
+      project_id: 'demo-project-json',
+      client_email: 'json-sender@demo.test',
+      private_key: keys.privateKey,
+    });
+    try {
+      process.env.FCM_SERVICE_ACCOUNT_JSON = inlinePayload;
+      assert.deepEqual(await sendToCustomer(7, message), { configured: true, sent: 1, failed: 0, removed: 0 });
+      assert.equal(sends()[0].url, 'https://fcm.googleapis.com/v1/projects/demo-project-json/messages:send');
+
+      process.env.FCM_SERVICE_ACCOUNT_JSON = Buffer.from(inlinePayload, 'utf8').toString('base64');
+      assert.deepEqual(await sendToCustomer(7, message), { configured: true, sent: 1, failed: 0, removed: 0 });
+      assert.equal(sends().length, 2);
+    } finally {
+      delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    }
   });
 });

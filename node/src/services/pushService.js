@@ -23,19 +23,35 @@ export function setPushTransport({ fetchImpl, sleepImpl } = {}) {
 }
 
 async function serviceAccount() {
+  const inlineJson = customerEnv.fcmServiceAccountJson;
   const file = customerEnv.fcmServiceAccountFile;
-  if (!cache.account || cache.file !== file) {
+  const sourceKey = inlineJson ? `json:${inlineJson}` : `file:${file}`;
+
+  if (!cache.account || cache.source !== sourceKey) {
     let account;
-    try {
-      account = JSON.parse(await readFile(file, 'utf8'));
-    } catch {
-      // The parser message can quote file content, which holds a private key.
-      throw new Error('The Firebase service account file cannot be read as JSON');
+    if (inlineJson) {
+      try {
+        const text = inlineJson.trimStart().startsWith('{')
+          ? inlineJson
+          : Buffer.from(inlineJson, 'base64').toString('utf8');
+        account = JSON.parse(text);
+      } catch {
+        throw new Error('FCM_SERVICE_ACCOUNT_JSON cannot be parsed as valid JSON');
+      }
+    } else {
+      try {
+        account = JSON.parse(await readFile(file, 'utf8'));
+      } catch {
+        // The parser message can quote file content, which holds a private key.
+        throw new Error('The Firebase service account file cannot be read as JSON');
+      }
     }
-    if (!account.project_id || !account.client_email || !account.private_key) {
-      throw new Error('The Firebase service account file lacks project_id, client_email or private_key');
+
+    if (!account?.project_id || !account?.client_email || !account?.private_key) {
+      throw new Error('The Firebase service account lacks project_id, client_email or private_key');
     }
-    cache = { file, account };
+    account.private_key = String(account.private_key).replace(/\\n/g, '\n');
+    cache = { source: sourceKey, account };
   }
   return cache.account;
 }
@@ -126,7 +142,7 @@ async function sendToToken(deviceToken, { title, body, data }) {
  * @returns {Promise<{configured: boolean, sent: number, failed: number, removed: number}>}
  */
 export async function sendToCustomer(customerId, notification) {
-  const result = { configured: Boolean(customerEnv.fcmServiceAccountFile), sent: 0, failed: 0, removed: 0 };
+  const result = { configured: customerEnv.hasFcmConfig, sent: 0, failed: 0, removed: 0 };
   if (!result.configured) {
     return result;
   }
