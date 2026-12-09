@@ -447,4 +447,67 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       });
     }
   });
+
+  it('sends OTP email via Official Gmail REST API (OAuth2 HTTPS) when MAIL_MAILER=gmail_api', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevMailer = process.env.MAIL_MAILER;
+    const prevCid = process.env.GMAIL_CLIENT_ID;
+    const prevCsec = process.env.GMAIL_CLIENT_SECRET;
+    const prevRef = process.env.GMAIL_REFRESH_TOKEN;
+    const prevFrom = process.env.MAIL_FROM_ADDRESS;
+    const calls = [];
+
+    setMailSender(null);
+    process.env.MAIL_MAILER = 'gmail_api';
+    process.env.GMAIL_CLIENT_ID = 'cid-test.apps.googleusercontent.com';
+    process.env.GMAIL_CLIENT_SECRET = 'csec-test';
+    process.env.GMAIL_REFRESH_TOKEN = '1//refresh-test';
+    process.env.MAIL_FROM_ADDRESS = 'harimaranh@gmail.com';
+
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, method: init.method, headers: init.headers, body: init.body });
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ access_token: 'ya29.test_access', expires_in: 3600 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'gmail-msg-991' }),
+      };
+    };
+
+    try {
+      const result = await sendOtpEmail('buyer@example.com', '8420', 'LOGIN');
+      assert.equal(result.messageId, 'gmail-msg-991');
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0].url, 'https://oauth2.googleapis.com/token');
+      assert.match(calls[0].body, /grant_type=refresh_token/);
+      assert.equal(calls[1].url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+      assert.equal(calls[1].headers.Authorization, 'Bearer ya29.test_access');
+      const sentJson = JSON.parse(calls[1].body);
+      const decodedMime = Buffer.from(sentJson.raw, 'base64url').toString('utf8');
+      assert.match(decodedMime, /To: buyer@example\.com/);
+      assert.match(decodedMime, /8420/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevMailer === undefined) delete process.env.MAIL_MAILER;
+      else process.env.MAIL_MAILER = prevMailer;
+      if (prevCid === undefined) delete process.env.GMAIL_CLIENT_ID;
+      else process.env.GMAIL_CLIENT_ID = prevCid;
+      if (prevCsec === undefined) delete process.env.GMAIL_CLIENT_SECRET;
+      else process.env.GMAIL_CLIENT_SECRET = prevCsec;
+      if (prevRef === undefined) delete process.env.GMAIL_REFRESH_TOKEN;
+      else process.env.GMAIL_REFRESH_TOKEN = prevRef;
+      if (prevFrom === undefined) delete process.env.MAIL_FROM_ADDRESS;
+      else process.env.MAIL_FROM_ADDRESS = prevFrom;
+      setMailSender(async (email, otp, purpose) => {
+        sentEmails.push({ email, otp, purpose });
+        return { messageId: `msg-${sentEmails.length}` };
+      });
+    }
+  });
 });

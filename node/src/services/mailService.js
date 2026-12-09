@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import customerEnv from '../config/customerEnv.js';
 
 let override = null;
 let cachedTransporter = null;
 let cachedKey = '';
+let gmailTokenCache = { cacheKey: '', accessToken: '', expiresAt: 0 };
 
 /** Tests replace the mail sender to capture outgoing OTP emails without network access. */
 export function setMailSender(sender) {
@@ -30,6 +32,66 @@ function getTransporter() {
   });
   cachedKey = key;
   return cachedTransporter;
+}
+
+async function getGmailAccessToken(mail, forceRefresh = false) {
+  const cacheKey = `${mail.gmailClientId}:${mail.gmailRefreshToken.slice(-8)}`;
+  if (!forceRefresh && gmailTokenCache.accessToken && gmailTokenCache.cacheKey === cacheKey && gmailTokenCache.expiresAt > Date.now()) {
+    return gmailTokenCache.accessToken;
+  }
+
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: mail.gmailClientId,
+      client_secret: mail.gmailClientSecret,
+      refresh_token: mail.gmailRefreshToken,
+      grant_type: 'refresh_token',
+    }).toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.access_token) {
+    console.error(`Gmail OAuth token failed (${response.status}): ${data?.error_description || data?.error || response.statusText}`);
+    throw new Error(`Gmail OAuth error: ${response.status}`);
+  }
+
+  const ttlSec = Math.max(60, Number(data.expires_in || 3600) - 60);
+  gmailTokenCache = {
+    cacheKey,
+    accessToken: data.access_token,
+    expiresAt: Date.now() + ttlSec * 1000,
+  };
+  return gmailTokenCache.accessToken;
+}
+
+function buildGmailRawMime({ from, to, subject, text, html }) {
+  const boundary = `vels_${crypto.randomBytes(10).toString('hex')}`;
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`;
+  const lines = [
+    ...(from ? [`From: ${from}`] : []),
+    `To: ${to}`,
+    `Subject: ${encodedSubject}`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    text,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    html,
+    '',
+    `--${boundary}--`,
+  ];
+  return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }
 
 export async function sendOtpEmail(email, otp, purpose = 'LOGIN') {
@@ -62,6 +124,41 @@ export async function sendOtpEmail(email, otp, purpose = 'LOGIN') {
         <p style="margin:0;color:#64748b;font-size:12px;">This code is valid for ${ttlMinutes} minutes. Never share it with anyone.</p>
       </div>
     `;
+
+  if (mail.mailer === 'gmail_api') {
+    const raw = buildGmailRawMime({
+      from: mail.fromAddress ? from : '',
+      to: email,
+      subject,
+      text,
+      html,
+    });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const accessToken = await getGmailAccessToken(mail, attempt > 0);
+      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ raw }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (response.status === 401 && attempt === 0) {
+        gmailTokenCache.accessToken = '';
+        continue;
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        console.error(`Gmail API failed (${response.status}): ${data?.error?.message || response.statusText}`);
+        throw new Error(`Gmail API error: ${response.status}`);
+      }
+      return { messageId: data?.id || null };
+    }
+  }
 
   if (mail.mailer === 'gas' || mail.mailer === 'webhook') {
     const response = await fetch(mail.webhookUrl, {
