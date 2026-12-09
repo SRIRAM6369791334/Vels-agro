@@ -63,6 +63,35 @@ export async function sendOtpEmail(email, otp, purpose = 'LOGIN') {
       </div>
     `;
 
+  if (mail.mailer === 'brevo') {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': mail.brevoApiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: {
+          name: (mail.fromName || 'Vels Agro').replace(/"/g, ''),
+          email: mail.fromAddress,
+        },
+        to: [{ email }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error(`Brevo email failed (${response.status}): ${data?.message || response.statusText}`);
+      throw new Error(`Brevo API error: ${response.status}`);
+    }
+    return { messageId: data?.messageId || null };
+  }
+
   if (mail.mailer === 'resend') {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',

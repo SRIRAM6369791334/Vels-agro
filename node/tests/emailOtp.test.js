@@ -342,4 +342,56 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       });
     }
   });
+
+  it('sends OTP email over HTTPS via Brevo API v3 when MAIL_MAILER=brevo', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevMailer = process.env.MAIL_MAILER;
+    const prevKey = process.env.BREVO_API_KEY;
+    const prevFrom = process.env.MAIL_FROM_ADDRESS;
+    let capturedCall = null;
+
+    setMailSender(null);
+    process.env.MAIL_MAILER = 'brevo';
+    process.env.BREVO_API_KEY = 'xkeysib-test-brevo-key';
+    process.env.MAIL_FROM_ADDRESS = 'verified-sender@gmail.com';
+
+    globalThis.fetch = async (url, init) => {
+      capturedCall = {
+        url,
+        method: init.method,
+        headers: init.headers,
+        body: JSON.parse(init.body),
+      };
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ messageId: '<brevo-msg-001@smtp-relay.mailin.fr>' }),
+      };
+    };
+
+    try {
+      const result = await sendOtpEmail('any-customer@gmail.com', '7391', 'LOGIN');
+      assert.equal(result.messageId, '<brevo-msg-001@smtp-relay.mailin.fr>');
+      assert.equal(capturedCall.url, 'https://api.brevo.com/v3/smtp/email');
+      assert.equal(capturedCall.method, 'POST');
+      assert.equal(capturedCall.headers['api-key'], 'xkeysib-test-brevo-key');
+      assert.deepEqual(capturedCall.body.sender, { name: 'Vels Agro', email: 'verified-sender@gmail.com' });
+      assert.deepEqual(capturedCall.body.to, [{ email: 'any-customer@gmail.com' }]);
+      assert.match(capturedCall.body.subject, /7391/);
+      assert.match(capturedCall.body.textContent, /7391/);
+      assert.match(capturedCall.body.htmlContent, /7391/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevMailer === undefined) delete process.env.MAIL_MAILER;
+      else process.env.MAIL_MAILER = prevMailer;
+      if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevKey;
+      if (prevFrom === undefined) delete process.env.MAIL_FROM_ADDRESS;
+      else process.env.MAIL_FROM_ADDRESS = prevFrom;
+      setMailSender(async (email, otp, purpose) => {
+        sentEmails.push({ email, otp, purpose });
+        return { messageId: `msg-${sentEmails.length}` };
+      });
+    }
+  });
 });
