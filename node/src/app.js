@@ -186,22 +186,38 @@ app.get('/health', (req, res) => {
 
 app.get('/api/health', async (req, res) => {
   let dbStatus = 'disconnected';
+  let healthy = false;
+  let conn = null;
   try {
-    const conn = await pool.getConnection();
-    conn.release();
+    conn = await pool.getConnection();
+    await conn.query('SELECT 1');
     dbStatus = 'connected';
+    healthy = true;
   } catch (err) {
     dbStatus = env.isProduction ? 'error' : `error: ${err.message}`;
+  } finally {
+    conn?.release();
   }
 
-  return sendSuccess(res, 200, 'Health check passed', {
-    status: 'healthy',
+  const payload = {
+    status: healthy ? 'healthy' : 'degraded',
     database: {
       ...(!env.isProduction && { name: env.DB.NAME }),
       status: dbStatus
     },
     uptime: process.uptime()
-  });
+  };
+
+  if (!healthy) {
+    return res.status(503).json({
+      success: false,
+      statusCode: 503,
+      message: 'Service degraded: database unreachable',
+      data: payload
+    });
+  }
+
+  return sendSuccess(res, 200, 'Health check passed', payload);
 });
 
 // Interactive Swagger UI strictly for E-Commerce App / Storefront APIs. Off in production unless SWAGGER_ENABLED=true.

@@ -54,6 +54,7 @@ model UserSession {
   createdAt        DateTime  @default(now()) @map("created_at")
 
   @@index([userId])
+  @@index([userId, revokedAt])
   @@index([refreshTokenHash])
   @@map("user_sessions")
 }
@@ -166,7 +167,7 @@ model Customer {
   id                BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
   fullName          String          @map("full_name") @db.VarChar(150)
   mobile            String?         @unique @db.VarChar(15)
-  email             String?         @db.VarChar(191)
+  email             String?         @unique @db.VarChar(191)
   referrerPartnerId BigInt?         @map("referrer_partner_id") @db.UnsignedBigInt
   referrer          PartnerProfile? @relation(fields: [referrerPartnerId], references: [id], onDelete: Restrict)
   status            String          @default("ACTIVE") @db.VarChar(20)
@@ -185,7 +186,7 @@ model Customer {
   couponRedemptions CouponRedemption[]
   orders            Order[]
 
-  @@index([email])
+  @@index([deletedAt, status])
   @@index([referrerPartnerId])
   @@index([status, createdAt])
   @@map("customers")
@@ -341,6 +342,7 @@ model Brand {
   products   Product[]
 
   @@index([isActive, sortOrder])
+  @@index([deletedAt, isActive, sortOrder])
   @@index([deletedAt])
   @@map("brands")
 }
@@ -375,6 +377,7 @@ model Category {
   @@index([brandId, isActive, sortOrder])
   @@index([isActive, sortOrder])
   @@index([isFeatured, isActive])
+  @@index([deletedAt, isActive, sortOrder])
   @@index([deletedAt])
   @@map("categories")
 }
@@ -459,6 +462,7 @@ model Product {
   @@index([isActive, sellingPrice])
   @@index([isFeatured, isActive])
   @@index([partNumber])
+  @@index([deletedAt, isActive, sortOrder])
   @@index([deletedAt])
   @@map("products")
 }
@@ -658,6 +662,8 @@ model Order {
   couponRedemptions CouponRedemption[]
 
   @@index([customerId, placedAt])
+  @@index([referrerPartnerId, placedAt])
+  @@index([paymentMethod, status])
   @@index([status, placedAt])
   @@index([shipState, placedAt])
   @@map("orders")

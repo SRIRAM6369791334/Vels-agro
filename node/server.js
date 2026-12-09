@@ -10,35 +10,59 @@ import { productionWarnings } from './src/config/customerEnv.js';
 const PORT = env.PORT;
 
 async function startServer() {
-  const server = app.listen(PORT, '0.0.0.0', async () => {
+  const dbConnected = await initDB();
+  if (!dbConnected && env.isProduction) {
+    console.error('❌ Fatal: Database connection failed on startup in production. Exiting.');
+    process.exit(1);
+  }
+  if (dbConnected) {
+    await seedSuperadmin();
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Server running on http://0.0.0.0:${PORT} [${env.NODE_ENV}]`);
     if (env.isProduction) {
       productionWarnings().forEach((warning) => console.warn(`⚠️ Customer API: ${warning}`));
     }
-    const dbConnected = await initDB();
-    if (dbConnected) {
-      await seedSuperadmin();
-    }
   });
 
-  const handleShutdown = async (signal) => {
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
+  let shuttingDown = false;
+  const handleShutdown = async (signal, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error('❌ Forcefully shutting down due to timeout.');
+      process.exit(1);
+    }, 10000);
+    forceTimer.unref();
+
     server.close(async () => {
+      clearTimeout(forceTimer);
       console.log('HTTP Server closed.');
       await closePool();
       await disconnectPrisma();
       console.log('✅ Graceful shutdown completed. Exiting process.');
-      process.exit(0);
+      process.exit(exitCode);
     });
-
-    setTimeout(() => {
-      console.error('❌ Forcefully shutting down due to timeout.');
-      process.exit(1);
-    }, 10000);
   };
 
-  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
-  process.on('SIGINT', () => handleShutdown('SIGINT'));
+  process.on('SIGTERM', () => handleShutdown('SIGTERM', 0));
+  process.on('SIGINT', () => handleShutdown('SIGINT', 0));
+  process.on('unhandledRejection', (reason) => {
+    console.error('❌ Unhandled Promise Rejection:', reason);
+    if (env.isProduction) {
+      handleShutdown('unhandledRejection', 1);
+    }
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('❌ Uncaught Exception:', err);
+    handleShutdown('uncaughtException', 1);
+  });
 
   return server;
 }

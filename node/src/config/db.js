@@ -28,12 +28,14 @@ export const pool = mysql.createPool({
 export const initDB = async () => {
   try {
     if (!env.isProduction && env.DB.AUTO_CREATE) {
+      let rootConn = null;
       try {
-        const rootConn = await mysql.createConnection(dbConfig);
+        rootConn = await mysql.createConnection(dbConfig);
         await rootConn.query(`CREATE DATABASE IF NOT EXISTS \`${env.DB.NAME}\`;`);
-        await rootConn.end();
       } catch (createErr) {
         console.warn(`⚠️ Note: Auto-create DB skipped/restricted (${createErr.code || createErr.message}). Attempting pool connection...`);
+      } finally {
+        await rootConn?.end().catch(() => {});
       }
     }
 
