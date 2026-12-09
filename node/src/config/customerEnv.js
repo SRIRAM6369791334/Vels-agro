@@ -74,7 +74,10 @@ const customerEnv = {
     const password = process.env.MAIL_PASSWORD?.trim() || '';
     const encryption = (clean(process.env.MAIL_ENCRYPTION) || 'tls').toLowerCase();
     const scheme = clean(process.env.MAIL_SCHEME).toLowerCase();
-    const fromAddress = clean(process.env.MAIL_FROM_ADDRESS) || username;
+    const resendApiKey = clean(process.env.RESEND_API_KEY);
+    const fromAddress =
+      clean(process.env.MAIL_FROM_ADDRESS) ||
+      (mailer === 'resend' ? 'onboarding@resend.dev' : username);
     const fromName = clean(process.env.MAIL_FROM_NAME) || 'Vels Agro';
     return {
       mailer,
@@ -84,9 +87,12 @@ const customerEnv = {
       password,
       encryption,
       scheme,
+      resendApiKey,
       fromAddress,
       fromName,
-      isConfigured: mailer === 'smtp' && Boolean(host && username && password),
+      isConfigured:
+        (mailer === 'resend' && Boolean(resendApiKey)) ||
+        (mailer === 'smtp' && Boolean(host && username && password)),
     };
   },
   tokenIssuer: 'vels-api',
@@ -132,7 +138,7 @@ export function productionWarnings() {
     warnings.push('No real SMS provider: SMS OTP login will use console/dev OTP');
   }
   if (!customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'console') {
-    warnings.push('MAIL_MAILER=smtp is not fully configured: email OTP delivery will fail');
+    warnings.push('Email mail provider (MAIL_MAILER=resend or smtp) is not fully configured: email OTP delivery will fail');
   }
   if (customerEnv.devDefaultOtp) {
     warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');

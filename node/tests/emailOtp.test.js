@@ -33,7 +33,7 @@ Object.assign(process.env, {
 });
 
 const { setPrismaClient } = await import('../src/config/prismaClient.js');
-const { setMailSender } = await import('../src/services/mailService.js');
+const { setMailSender, sendOtpEmail } = await import('../src/services/mailService.js');
 const { setSmsSender } = await import('../src/services/smsService.js');
 const { default: app } = await import('../src/app.js');
 
@@ -291,5 +291,55 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     assert.equal(verify.status, 200);
     assert.deepEqual(verify.data, { isNewCustomer: true, registrationRequired: true });
     assert.equal(customers.length, 0);
+  });
+
+  it('sends OTP email over HTTPS via Resend API when MAIL_MAILER=resend', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevMailer = process.env.MAIL_MAILER;
+    const prevKey = process.env.RESEND_API_KEY;
+    const prevFrom = process.env.MAIL_FROM_ADDRESS;
+    let capturedCall = null;
+
+    setMailSender(null);
+    process.env.MAIL_MAILER = 'resend';
+    process.env.RESEND_API_KEY = 're_test_key_12345';
+    process.env.MAIL_FROM_ADDRESS = 'onboarding@resend.dev';
+
+    globalThis.fetch = async (url, init) => {
+      capturedCall = {
+        url,
+        method: init.method,
+        headers: init.headers,
+        body: JSON.parse(init.body),
+      };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'resend_msg_001' }),
+      };
+    };
+
+    try {
+      const result = await sendOtpEmail('buyer@example.com', '4829', 'REGISTER');
+      assert.equal(result.messageId, 'resend_msg_001');
+      assert.equal(capturedCall.url, 'https://api.resend.com/emails');
+      assert.equal(capturedCall.method, 'POST');
+      assert.equal(capturedCall.headers.Authorization, 'Bearer re_test_key_12345');
+      assert.deepEqual(capturedCall.body.to, ['buyer@example.com']);
+      assert.match(capturedCall.body.from, /onboarding@resend\.dev/);
+      assert.match(capturedCall.body.subject, /4829/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevMailer === undefined) delete process.env.MAIL_MAILER;
+      else process.env.MAIL_MAILER = prevMailer;
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevKey;
+      if (prevFrom === undefined) delete process.env.MAIL_FROM_ADDRESS;
+      else process.env.MAIL_FROM_ADDRESS = prevFrom;
+      setMailSender(async (email, otp, purpose) => {
+        sentEmails.push({ email, otp, purpose });
+        return { messageId: `msg-${sentEmails.length}` };
+      });
+    }
   });
 });
