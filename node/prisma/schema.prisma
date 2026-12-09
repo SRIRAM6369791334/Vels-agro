@@ -155,6 +155,7 @@ model PartnerProfile {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   customers Customer[]
+  coupons   Coupon[]
 
   @@index([status, partnerType])
   @@map("partner_profiles")
@@ -174,9 +175,13 @@ model Customer {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
-  sessions  CustomerSession[]
-  devices   CustomerDevice[]
-  addresses CustomerAddress[]
+  sessions          CustomerSession[]
+  devices           CustomerDevice[]
+  addresses         CustomerAddress[]
+  cartItems         CartItem[]
+  wishlistItems     WishlistItem[]
+  coupons           Coupon[]
+  couponRedemptions CouponRedemption[]
 
   @@index([email])
   @@index([referrerPartnerId])
@@ -363,6 +368,7 @@ model Category {
 
   subcategories Subcategory[]
   products      Product[]
+  coupons       Coupon[]
 
   @@index([brandId, isActive, sortOrder])
   @@index([isActive, sortOrder])
@@ -441,6 +447,9 @@ model Product {
 
   images         ProductImage[]
   stockMovements StockMovement[]
+  cartItems      CartItem[]
+  wishlistItems  WishlistItem[]
+  coupons        Coupon[]
 
   @@index([brandId, isActive, sortOrder])
   @@index([categoryId, subcategoryId, isActive])
@@ -486,4 +495,111 @@ model StockMovement {
 
   @@index([productId, createdAt])
   @@map("stock_movements")
+}
+
+// ---- Storefront Guest Sessions, Cart, Wishlist & Coupons (No Variants) ----
+
+model GuestSession {
+  id                   String    @id @db.VarChar(64)
+  userAgent            String?   @map("user_agent") @db.VarChar(255)
+  ipAddress            String?   @map("ip_address") @db.VarChar(64)
+  mergedIntoCustomerId BigInt?   @map("merged_into_customer_id") @db.UnsignedBigInt
+  mergedAt             DateTime? @map("merged_at")
+  expiresAt            DateTime  @map("expires_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  cartItems     CartItem[]
+  wishlistItems WishlistItem[]
+
+  @@index([expiresAt])
+  @@map("guest_sessions")
+}
+
+model CartItem {
+  id                BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId        BigInt?  @map("customer_id") @db.UnsignedBigInt
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  guestSessionId    String?  @map("guest_session_id") @db.VarChar(64)
+  guestSession      GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Cascade)
+  productId         BigInt   @map("product_id") @db.UnsignedBigInt
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity          Int
+  unitPriceSnapshot Decimal  @map("unit_price_snapshot") @db.Decimal(12, 2)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([customerId, productId])
+  @@unique([guestSessionId, productId])
+  @@index([customerId, createdAt])
+  @@index([guestSessionId, createdAt])
+  @@map("cart_items")
+}
+
+model WishlistItem {
+  id             BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId     BigInt?       @map("customer_id") @db.UnsignedBigInt
+  customer       Customer?     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  guestSessionId String?       @map("guest_session_id") @db.VarChar(64)
+  guestSession   GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Cascade)
+  productId      BigInt        @map("product_id") @db.UnsignedBigInt
+  product        Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  @@unique([customerId, productId])
+  @@unique([guestSessionId, productId])
+  @@index([customerId, createdAt])
+  @@index([guestSessionId, createdAt])
+  @@map("wishlist_items")
+}
+
+model Coupon {
+  id                    BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  code                  String          @unique @db.VarChar(40)
+  title                 String          @db.VarChar(150)
+  description           String?         @db.VarChar(255)
+  discountType          String          @map("discount_type") @db.VarChar(20)
+  discountValue         Decimal         @map("discount_value") @db.Decimal(12, 2)
+  minOrderAmount        Decimal         @default(0) @map("min_order_amount") @db.Decimal(12, 2)
+  maxDiscountAmount     Decimal?        @map("max_discount_amount") @db.Decimal(12, 2)
+  audience              String          @default("ALL") @db.VarChar(30)
+  customerId            BigInt?         @map("customer_id") @db.UnsignedBigInt
+  customer              Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  partnerId             BigInt?         @map("partner_id") @db.UnsignedBigInt
+  partner               PartnerProfile? @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  categoryId            BigInt?         @map("category_id") @db.UnsignedBigInt
+  category              Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  productId             BigInt?         @map("product_id") @db.UnsignedBigInt
+  product               Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  usageLimitTotal       Int?            @map("usage_limit_total")
+  usageLimitPerCustomer Int             @default(1) @map("usage_limit_per_customer")
+  startsAt              DateTime        @map("starts_at")
+  endsAt                DateTime        @map("ends_at")
+  isActive              Boolean         @default(true) @map("is_active")
+  deletedAt             DateTime?       @map("deleted_at")
+  createdAt             DateTime        @default(now()) @map("created_at")
+  updatedAt             DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  redemptions CouponRedemption[]
+
+  @@index([isActive, startsAt, endsAt])
+  @@index([audience, isActive])
+  @@index([deletedAt])
+  @@map("coupons")
+}
+
+model CouponRedemption {
+  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  couponId       BigInt    @map("coupon_id") @db.UnsignedBigInt
+  coupon         Coupon    @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  customerId     BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId        BigInt?   @map("order_id") @db.UnsignedBigInt
+  discountAmount Decimal   @map("discount_amount") @db.Decimal(12, 2)
+  releasedAt     DateTime? @map("released_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([couponId, customerId, releasedAt])
+  @@index([customerId, createdAt])
+  @@map("coupon_redemptions")
 }

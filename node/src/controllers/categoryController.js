@@ -64,7 +64,49 @@ export function getActorMeta(req) {
   };
 }
 
-export function serializeSubcategory(row, parentName = null) {
+export async function loadCatalogProductCounts(prisma, { activeOnly = false } = {}) {
+  const counts = {
+    byBrand: new Map(),
+    byCategory: new Map(),
+    bySubcategory: new Map(),
+  };
+  if (typeof prisma?.product?.groupBy !== 'function') {
+    return counts;
+  }
+  const baseWhere = {
+    deletedAt: null,
+    ...(activeOnly ? { isActive: true } : {}),
+  };
+  const [brandGroups, categoryGroups, subcategoryGroups] = await Promise.all([
+    prisma.product.groupBy({
+      by: ['brandId'],
+      where: { ...baseWhere, brandId: { not: null } },
+      _count: { _all: true },
+    }),
+    prisma.product.groupBy({
+      by: ['categoryId'],
+      where: baseWhere,
+      _count: { _all: true },
+    }),
+    prisma.product.groupBy({
+      by: ['subcategoryId'],
+      where: { ...baseWhere, subcategoryId: { not: null } },
+      _count: { _all: true },
+    }),
+  ]);
+  for (const row of brandGroups || []) {
+    if (row.brandId != null) counts.byBrand.set(Number(row.brandId), Number(row._count?._all ?? 0));
+  }
+  for (const row of categoryGroups || []) {
+    if (row.categoryId != null) counts.byCategory.set(Number(row.categoryId), Number(row._count?._all ?? 0));
+  }
+  for (const row of subcategoryGroups || []) {
+    if (row.subcategoryId != null) counts.bySubcategory.set(Number(row.subcategoryId), Number(row._count?._all ?? 0));
+  }
+  return counts;
+}
+
+export function serializeSubcategory(row, parentName = null, productCounts = null) {
   const numericId = Number(row.id);
   const hasUploadedImage = Boolean(row.imageMime);
   const version = row.updatedAt ? new Date(row.updatedAt).getTime() : Date.now();
@@ -89,13 +131,13 @@ export function serializeSubcategory(row, parentName = null) {
     imageSizeBytes: row.imageSizeBytes ?? null,
     sortOrder: row.sortOrder,
     isActive: Boolean(row.isActive),
-    productCount: 0,
+    productCount: productCounts?.bySubcategory?.get(numericId) ?? row._count?.products ?? 0,
     createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
     updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
   };
 }
 
-export function serializeCategory(row, { includeSubcategories = false } = {}) {
+export function serializeCategory(row, { includeSubcategories = false, productCounts = null } = {}) {
   const numericId = Number(row.id);
   const hasUploadedImage = Boolean(row.imageMime);
   const version = row.updatedAt ? new Date(row.updatedAt).getTime() : Date.now();
@@ -121,9 +163,9 @@ export function serializeCategory(row, { includeSubcategories = false } = {}) {
     isFeatured: Boolean(row.isFeatured),
     isActive: Boolean(row.isActive),
     subCategoryCount: subs ? subs.length : row._count?.subcategories ?? 0,
-    productCount: 0,
+    productCount: productCounts?.byCategory?.get(numericId) ?? row._count?.products ?? 0,
     ...(includeSubcategories && {
-      subcategories: (subs || []).map((s) => serializeSubcategory(s, row.name)),
+      subcategories: (subs || []).map((s) => serializeSubcategory(s, row.name, productCounts)),
     }),
     createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
     updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
@@ -200,24 +242,27 @@ export async function listAdminCategories(req, res) {
       ];
     }
 
-    const rows = await prisma.category.findMany({
-      where,
-      select: {
-        ...categoryMetadataSelect,
-        subcategories: {
-          where: { deletedAt: null },
-          select: subcategoryMetadataSelect,
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [rows, productCounts] = await Promise.all([
+      prisma.category.findMany({
+        where,
+        select: {
+          ...categoryMetadataSelect,
+          subcategories: {
+            where: { deletedAt: null },
+            select: subcategoryMetadataSelect,
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          },
         },
-      },
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-    });
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
 
     return sendSuccess(
       res,
       200,
       'Categories fetched successfully.',
-      rows.map((r) => serializeCategory(r, { includeSubcategories: true }))
+      rows.map((r) => serializeCategory(r, { includeSubcategories: true, productCounts }))
     );
   } catch (err) {
     console.error('listAdminCategories error:', err);
@@ -230,20 +275,28 @@ export async function getAdminCategoryById(req, res) {
     const prisma = getPrisma();
     const id = BigInt(req.params.id);
 
-    const row = await prisma.category.findFirst({
-      where: { id, deletedAt: null },
-      select: {
-        ...categoryMetadataSelect,
-        subcategories: {
-          where: { deletedAt: null },
-          select: subcategoryMetadataSelect,
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [row, productCounts] = await Promise.all([
+      prisma.category.findFirst({
+        where: { id, deletedAt: null },
+        select: {
+          ...categoryMetadataSelect,
+          subcategories: {
+            where: { deletedAt: null },
+            select: subcategoryMetadataSelect,
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          },
         },
-      },
-    });
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
 
     if (!row) return sendError(res, 404, 'Category not found.');
-    return sendSuccess(res, 200, 'Category fetched successfully.', serializeCategory(row, { includeSubcategories: true }));
+    return sendSuccess(
+      res,
+      200,
+      'Category fetched successfully.',
+      serializeCategory(row, { includeSubcategories: true, productCounts })
+    );
   } catch (err) {
     console.error('getAdminCategoryById error:', err);
     return sendError(res, 500, 'Failed to fetch category.');
@@ -435,20 +488,23 @@ export async function listAdminSubcategories(req, res) {
       ];
     }
 
-    const rows = await prisma.subcategory.findMany({
-      where,
-      select: {
-        ...subcategoryMetadataSelect,
-        category: { select: { name: true } },
-      },
-      orderBy: [{ categoryId: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
-    });
+    const [rows, productCounts] = await Promise.all([
+      prisma.subcategory.findMany({
+        where,
+        select: {
+          ...subcategoryMetadataSelect,
+          category: { select: { name: true } },
+        },
+        orderBy: [{ categoryId: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
 
     return sendSuccess(
       res,
       200,
       'Subcategories fetched successfully.',
-      rows.map((r) => serializeSubcategory(r, r.category?.name ?? null))
+      rows.map((r) => serializeSubcategory(r, r.category?.name ?? null, productCounts))
     );
   } catch (err) {
     console.error('listAdminSubcategories error:', err);
@@ -461,15 +517,23 @@ export async function getAdminSubcategoryById(req, res) {
     const prisma = getPrisma();
     const id = BigInt(req.params.id);
 
-    const row = await prisma.subcategory.findFirst({
-      where: { id, deletedAt: null },
-      select: {
-        ...subcategoryMetadataSelect,
-        category: { select: { name: true } },
-      },
-    });
+    const [row, productCounts] = await Promise.all([
+      prisma.subcategory.findFirst({
+        where: { id, deletedAt: null },
+        select: {
+          ...subcategoryMetadataSelect,
+          category: { select: { name: true } },
+        },
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
     if (!row) return sendError(res, 404, 'Subcategory not found.');
-    return sendSuccess(res, 200, 'Subcategory fetched successfully.', serializeSubcategory(row, row.category?.name ?? null));
+    return sendSuccess(
+      res,
+      200,
+      'Subcategory fetched successfully.',
+      serializeSubcategory(row, row.category?.name ?? null, productCounts)
+    );
   } catch (err) {
     console.error('getAdminSubcategoryById error:', err);
     return sendError(res, 500, 'Failed to fetch subcategory.');
@@ -644,24 +708,27 @@ export async function listPublicCategories(req, res) {
       where.brandId = BigInt(req.query.brandId);
     }
 
-    const rows = await prisma.category.findMany({
-      where,
-      select: {
-        ...categoryMetadataSelect,
-        subcategories: {
-          where: { deletedAt: null, isActive: true },
-          select: subcategoryMetadataSelect,
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [rows, productCounts] = await Promise.all([
+      prisma.category.findMany({
+        where,
+        select: {
+          ...categoryMetadataSelect,
+          subcategories: {
+            where: { deletedAt: null, isActive: true },
+            select: subcategoryMetadataSelect,
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          },
         },
-      },
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-    });
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      loadCatalogProductCounts(prisma, { activeOnly: true }),
+    ]);
 
     return sendSuccess(
       res,
       200,
       'Active categories fetched successfully.',
-      rows.map((r) => serializeCategory(r, { includeSubcategories: true }))
+      rows.map((r) => serializeCategory(r, { includeSubcategories: true, productCounts }))
     );
   } catch (err) {
     console.error('listPublicCategories error:', err);
@@ -679,24 +746,27 @@ export async function getPublicCategorySubcategories(req, res) {
       ? { id: BigInt(raw), deletedAt: null, isActive: true }
       : { slug: raw.toLowerCase(), deletedAt: null, isActive: true };
 
-    const row = await prisma.category.findFirst({
-      where,
-      select: {
-        ...categoryMetadataSelect,
-        subcategories: {
-          where: { deletedAt: null, isActive: true },
-          select: subcategoryMetadataSelect,
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [row, productCounts] = await Promise.all([
+      prisma.category.findFirst({
+        where,
+        select: {
+          ...categoryMetadataSelect,
+          subcategories: {
+            where: { deletedAt: null, isActive: true },
+            select: subcategoryMetadataSelect,
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          },
         },
-      },
-    });
+      }),
+      loadCatalogProductCounts(prisma, { activeOnly: true }),
+    ]);
 
     if (!row) return sendError(res, 404, 'Category not found.');
     return sendSuccess(
       res,
       200,
       'Category subcategories fetched successfully.',
-      serializeCategory(row, { includeSubcategories: true })
+      serializeCategory(row, { includeSubcategories: true, productCounts })
     );
   } catch (err) {
     console.error('getPublicCategorySubcategories error:', err);

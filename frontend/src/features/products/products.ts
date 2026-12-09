@@ -1327,7 +1327,9 @@ function Ot() {
 
     const cardEl = e_target.closest(`.pcard`) as HTMLElement;
     if (cardEl && !e_target.closest(`a, button, input, label, select`)) {
-      navigateTo(`/products/item/${cardEl.dataset.id}`);
+      const nav = (window as any).navigateTo;
+      if (typeof nav === 'function') nav(`/products/item/${cardEl.dataset.id}`);
+      else navigateTo(`/products/item/${cardEl.dataset.id}`);
     }
   });
   let n = N(`grid`);

@@ -51,3 +51,37 @@ export async function customerAuthenticate(req, res, next) {
   };
   next();
 }
+
+const GUEST_SESSION_RE = /^[A-Za-z0-9._-]{8,64}$/;
+
+export function extractGuestSessionId(req) {
+  const raw = req.get?.('X-Guest-Session') ?? req.headers?.['x-guest-session'];
+  if (!raw) return null;
+  const cleaned = String(raw).trim();
+  return GUEST_SESSION_RE.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * Supports either authenticated Bearer customer token OR X-Guest-Session header.
+ * If neither is supplied (unless allowAnonymous=true), throws UNAUTHENTICATED (401).
+ */
+export function resolveCustomerOrGuest({ allowAnonymous = false } = {}) {
+  return async (req, res, next) => {
+    const authHeader = req.headers?.authorization;
+    if (authHeader) {
+      return customerAuthenticate(req, res, next);
+    }
+
+    const guestId = extractGuestSessionId(req);
+    if (guestId) {
+      req.guestSessionId = guestId;
+      return next();
+    }
+
+    if (allowAnonymous) {
+      return next();
+    }
+
+    return next(new ApiError('UNAUTHENTICATED'));
+  };
+}

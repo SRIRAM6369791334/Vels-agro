@@ -83,6 +83,11 @@ export const otpVerifySchema = z
     email: optionalEmail,
     otp,
     deviceLabel: text(1, 180).optional(),
+    guestSessionId: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9._-]{8,64}$/, 'Invalid guestSessionId format')
+      .optional(),
   })
   .superRefine(validateOtpTarget);
 

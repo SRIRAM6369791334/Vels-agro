@@ -4534,17 +4534,19 @@ var Lu = `modulepreload`,
     login: () => import(`./features/login/login.ts`),
   };
 function Gu(e) {
-  let [t, ...n] = e.replace(/^#?\/?/, ``).split(`/`).filter(Boolean).map(decodeURIComponent);
-  if (t === `login`) return { name: `login`, params: [] };
-  if (t === `payments`) return { name: `orders`, params: [`payments`, ...n] };
-  if (t === `shipments`) return { name: `orders`, params: [`shipments`, ...n] };
-  if (t === `offers`) return { name: `promotions`, params: [`coupons`, ...n] };
-  if (t === `farmers`) return { name: `customers`, params: [`farmers`, ...n] };
-  if (t === `ratings`) return { name: `reviews`, params: [`products`, ...n] };
-  if (!Hu.includes(t)) return { name: `dashboard`, params: [`overview`] };
+  let [rawPath, rawSearch = ''] = String(e || '').split('?');
+  let [t, ...n] = rawPath.replace(/^#?\/?/, ``).split(`/`).filter(Boolean).map(decodeURIComponent);
+  let search = rawSearch ? `?${rawSearch}` : ``;
+  if (t === `login`) return { name: `login`, params: [], search };
+  if (t === `payments`) return { name: `orders`, params: [`payments`, ...n], search };
+  if (t === `shipments`) return { name: `orders`, params: [`shipments`, ...n], search };
+  if (t === `offers`) return { name: `promotions`, params: [`coupons`, ...n], search };
+  if (t === `farmers`) return { name: `customers`, params: [`farmers`, ...n], search };
+  if (t === `ratings`) return { name: `reviews`, params: [`products`, ...n], search };
+  if (!Hu.includes(t)) return { name: `dashboard`, params: [`overview`], search };
   let r = Vu[t],
     i = r.subs.some(([e]) => e === n[0]) || (t === `products` && n[0] === `item`);
-  return { name: t, params: i ? n : [r.subs[0][0], ...n.slice(n[0] && !i ? 1 : 0)] };
+  return { name: t, params: i ? n : [r.subs[0][0], ...n.slice(n[0] && !i ? 1 : 0)], search };
 }
 var Ku = document.documentElement,
   qu = G(`.nav__track`),
@@ -4675,7 +4677,7 @@ var rd = new Map(),
   ad,
   od = 0;
 async function sd(e = !1) {
-  let raw = location.pathname;
+  let raw = `${location.pathname}${location.search || ''}`;
   if (location.hash && location.hash.startsWith('#/')) {
     raw = location.hash.replace(/^#/, '');
     history.replaceState(null, '', raw);
@@ -4693,9 +4695,9 @@ async function sd(e = !1) {
   } else if (isAuthenticated && (raw === `/login` || raw === `/login/`)) {
     raw = `/dashboard/overview`;
   }
-  let { name: n, params: r } = Gu(raw);
-  let canonicalPath = n === `login` ? `/login` : `/${n}/${r.map(encodeURIComponent).join(`/`)}`;
-  if (location.pathname !== canonicalPath || location.hash) {
+  let { name: n, params: r, search } = Gu(raw);
+  let canonicalPath = n === `login` ? `/login` : `/${n}/${r.map(encodeURIComponent).join(`/`)}${search}`;
+  if (`${location.pathname}${location.search || ''}` !== canonicalPath || location.hash) {
     history.replaceState(null, ``, canonicalPath);
   }
   let i = canonicalPath;
@@ -4798,7 +4800,7 @@ function cd(e, t) {
 function navigateTo(url) {
   let path = (url || '').replace(/^#/, '');
   if (!path.startsWith('/')) path = '/' + path;
-  if (location.pathname !== path) {
+  if (`${location.pathname}${location.search || ''}` !== path) {
     history.pushState(null, '', path);
     sd();
   } else {

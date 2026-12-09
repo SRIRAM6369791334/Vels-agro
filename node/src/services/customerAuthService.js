@@ -6,6 +6,7 @@ import { newRefreshToken, sha256, signAccessToken } from '../utils/customerToken
 import { logAudit } from './auditService.js';
 import { sendOtpSms } from './smsService.js';
 import { sendOtpEmail } from './mailService.js';
+import { mergeGuestDataToCustomer } from './cartWishlistService.js';
 
 const MINUTE = 60 * 1000;
 // Targets with an OTP request in progress, so parallel requests cannot pass the limits together.
@@ -206,7 +207,7 @@ async function signedIn(db, customer, deviceLabel, isNewCustomer) {
 /** Logs in an existing customer, or creates the account when the OTP was sent by register. */
 export async function verifyOtp(input) {
   const channel = resolveChannel(input);
-  const { mobile, email, otp, deviceLabel } = input;
+  const { mobile, email, otp, deviceLabel, guestSessionId } = input;
   const row = await consumeOtp({ channel, mobile, email }, otp);
   const prisma = getPrisma();
   const customer =
@@ -218,7 +219,12 @@ export async function verifyOtp(input) {
     if (customer.status !== 'ACTIVE') {
       throw new ApiError('ACCOUNT_BLOCKED');
     }
-    return signedIn(prisma, customer, deviceLabel, false);
+    const authRes = await signedIn(prisma, customer, deviceLabel, false);
+    if (guestSessionId) {
+      const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, customer.id);
+      return { ...authRes, guestMerge };
+    }
+    return authRes;
   }
   if (!row.pendingFullName) {
     return { isNewCustomer: true, registrationRequired: true };
@@ -253,6 +259,10 @@ export async function verifyOtp(input) {
       referrerPartnerId: row.pendingReferrerId ? Number(row.pendingReferrerId) : null,
     },
   });
+  if (guestSessionId) {
+    const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, result.customer.id);
+    return { ...result, guestMerge };
+  }
   return result;
 }
 

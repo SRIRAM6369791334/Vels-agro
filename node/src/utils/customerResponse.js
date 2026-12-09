@@ -17,12 +17,16 @@ const ERRORS = {
   OPEN_ORDERS: [409, 'Open orders, returns or refunds exist'],
   LIMIT_REACHED: [409, 'Limit reached'],
   DUPLICATE_REQUEST: [409, 'This idempotency key was used with a different request'],
+  PRODUCT_UNAVAILABLE: [422, 'Product is unavailable'],
+  OUT_OF_STOCK: [422, 'Product is out of stock'],
+  INSUFFICIENT_STOCK: [422, 'Requested quantity exceeds available stock'],
+  COUPON_INVALID: [422, 'Coupon cannot be applied'],
 };
 
 export class ApiError extends Error {
-  constructor(code, errors = null, retryAfterSeconds = null) {
-    const [statusCode, message] = ERRORS[code] ?? ERRORS.INTERNAL_ERROR;
-    super(message);
+  constructor(code, errors = null, retryAfterSeconds = null, messageOverride = null) {
+    const [statusCode, defaultMessage] = ERRORS[code] ?? ERRORS.INTERNAL_ERROR;
+    super(messageOverride || defaultMessage);
     this.name = 'ApiError';
     this.code = code;
     this.statusCode = statusCode;

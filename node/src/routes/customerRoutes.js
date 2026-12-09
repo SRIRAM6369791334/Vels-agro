@@ -1,22 +1,33 @@
 import express from 'express';
-import { customerAuthenticate } from '../middlewares/customerAuth.js';
+import { customerAuthenticate, extractGuestSessionId, resolveCustomerOrGuest } from '../middlewares/customerAuth.js';
 import { customerErrorMiddleware, customerLimit, limit, validate } from '../middlewares/customerHttp.js';
 import * as auth from '../services/customerAuthService.js';
 import * as account from '../services/customerAccountService.js';
+import * as cartWishlist from '../services/cartWishlistService.js';
+import { listPublicCoupons, validatePublicCoupon } from '../controllers/couponController.js';
 import { ApiError, fail, ok } from '../utils/customerResponse.js';
 import * as schema from '../validators/customerValidator.js';
+import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
 
 // Express 5 forwards rejected promises to the error middleware.
 const router = express.Router();
 const signedIn = [customerAuthenticate, customerLimit];
+const actorGuard = resolveCustomerOrGuest({ allowAnonymous: false });
+const actorLimit = (req, res, next) => (req.customer ? customerLimit(req, res, next) : next());
+const actorSession = [actorGuard, actorLimit];
 const body = (req) => req.valid.body;
 const id = (req) => req.valid.params.id;
+const actor = (req) => cartWishlist.getActorFromRequest(req);
+const reqMeta = (req) => ({ ipAddress: req.ip, userAgent: req.get('user-agent') });
 
 // Login and registration (API-C002 to C007)
 router.post('/auth/otp/request', validate(schema.otpRequestSchema), async (req, res) =>
   ok(res, await auth.requestOtp(body(req), req.ip)));
-router.post('/auth/otp/verify', limit(30, 10), validate(schema.otpVerifySchema), async (req, res) =>
-  ok(res, await auth.verifyOtp(body(req))));
+router.post('/auth/otp/verify', limit(30, 10), validate(schema.otpVerifySchema), async (req, res) => {
+  const payload = body(req);
+  const guestSessionId = payload.guestSessionId || extractGuestSessionId(req) || undefined;
+  return ok(res, await auth.verifyOtp({ ...payload, ...(guestSessionId ? { guestSessionId } : {}) }));
+});
 router.get('/auth/referral/:code', limit(20, 10), validate(schema.referralParamSchema, 'params'), async (req, res) =>
   ok(res, await auth.checkReferral(req.valid.params.code)));
 router.post('/auth/register', limit(20, 10), validate(schema.registerSchema), async (req, res) =>
@@ -45,6 +56,37 @@ router.delete('/addresses/:id', signedIn, validate(schema.idParamSchema, 'params
   ok(res, await account.deleteAddress(req.customer.id, id(req))));
 router.post('/addresses/:id/default', signedIn, validate(schema.idParamSchema, 'params'), async (req, res) =>
   ok(res, await account.setDefaultAddress(req.customer.id, id(req))));
+
+// Cart (API-C028 to C031 + guest X-Guest-Session support, Direct Products only)
+router.get('/cart', actorSession, async (req, res) => ok(res, await cartWishlist.getCart(actor(req))));
+router.post('/cart/items', actorSession, validate(storeSchema.addCartItemSchema), async (req, res) =>
+  ok(res, await cartWishlist.addCartItem(actor(req), body(req), reqMeta(req)), 201));
+router.patch(
+  '/cart/items/:id',
+  actorSession,
+  validate(storeSchema.cartItemIdParamSchema, 'params'),
+  validate(storeSchema.updateCartItemSchema),
+  async (req, res) => ok(res, await cartWishlist.updateCartItem(actor(req), id(req), body(req)))
+);
+router.delete('/cart/items/:id', actorSession, validate(storeSchema.cartItemIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await cartWishlist.removeCartItem(actor(req), id(req))));
+router.delete('/cart', actorSession, async (req, res) => ok(res, await cartWishlist.clearCart(actor(req))));
+router.post('/cart/validate-coupon', actorSession, validate(storeSchema.validateCouponSchema), validatePublicCoupon);
+
+// Wishlist (Customer Bearer or Guest X-Guest-Session)
+router.get('/wishlist', actorSession, async (req, res) => ok(res, await cartWishlist.getWishlist(actor(req))));
+router.post('/wishlist/items', actorSession, validate(storeSchema.addWishlistItemSchema), async (req, res) =>
+  ok(res, await cartWishlist.addWishlistItem(actor(req), body(req), reqMeta(req)), 201));
+router.delete(
+  '/wishlist/items/:productId',
+  actorSession,
+  validate(storeSchema.wishlistProductIdParamSchema, 'params'),
+  async (req, res) => ok(res, await cartWishlist.removeWishlistItem(actor(req), req.valid.params.productId))
+);
+router.delete('/wishlist', actorSession, async (req, res) => ok(res, await cartWishlist.clearWishlist(actor(req))));
+
+// Customer Coupons
+router.get('/coupons', resolveCustomerOrGuest({ allowAnonymous: true }), listPublicCoupons);
 
 // Unknown customer URLs end here instead of reaching the other routers.
 router.use((req, res) => fail(res, new ApiError('NOT_FOUND')));

@@ -40,7 +40,6 @@ import {
   Flip,
   renderProductThumb,
 } from '../../main.ts';
-
 import {
   MainCategory,
   SubCategory,
@@ -55,6 +54,16 @@ import {
   INITIAL_BRANDS,
 } from './category-data';
 import { navigateTo } from '../../core/router';
+
+function spaNavigate(url: string): void {
+  const nav = (window as any).navigateTo;
+  if (typeof nav === 'function') {
+    nav(url);
+  } else {
+    navigateTo(url);
+  }
+}
+
 import {
   listAdminBrands,
   createAdminBrand,
@@ -758,7 +767,7 @@ function bindMainCategoriesEvents(): void {
       e.stopPropagation();
       const id = viewSubsBtn.dataset.id || 'all';
       subParentFilter = id;
-      navigateTo(`/categories/sub?parent=${encodeURIComponent(id)}`);
+      spaNavigate(`/categories/sub?parent=${encodeURIComponent(id)}`);
     }
   });
 }
@@ -1947,7 +1956,7 @@ function bindBrandMatrixEvents(): void {
     btn.addEventListener('click', () => {
       const id = btn.dataset.id || 'all';
       catBrandFilter = id;
-      navigateTo(`/categories/list?brand=${encodeURIComponent(id)}`);
+      spaNavigate(`/categories/list?brand=${encodeURIComponent(id)}`);
     });
   });
 
@@ -2958,7 +2967,7 @@ function showSubCategoryProductsDrawer(subId: string): void {
   queryOne('#btn-assign-prods')?.addEventListener('click', () => {
     showToast('Redirecting to Products Catalog...', { ico: 'box' });
     closeDrawer();
-    navigateTo('/products/catalog');
+    spaNavigate('/products/catalog');
   });
 }
 

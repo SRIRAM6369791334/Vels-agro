@@ -59,6 +59,18 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/products',
       '/api/v1/products/{slugOrId}',
       '/api/v1/products/images/{imageId}',
+      '/api/v1/storefront/home',
+      '/api/v1/storefront/guest-session',
+      '/api/v1/customer/cart',
+      '/api/v1/customer/cart/items',
+      '/api/v1/customer/cart/items/{id}',
+      '/api/v1/customer/cart/validate-coupon',
+      '/api/v1/customer/wishlist',
+      '/api/v1/customer/wishlist/items',
+      '/api/v1/customer/wishlist/items/{productId}',
+      '/api/v1/customer/coupons',
+      '/api/v1/coupons',
+      '/api/v1/coupons/validate',
     ]) {
       assert.ok(paths.includes(expected), `Missing e-commerce app path: ${expected}`);
     }
@@ -93,10 +105,14 @@ describe('E-Commerce App Swagger', () => {
     assert.ok(json.paths['/api/v1/brands']);
     assert.ok(json.paths['/api/v1/categories']);
     assert.ok(json.paths['/api/v1/products']);
+    assert.ok(json.paths['/api/v1/storefront/home']);
+    assert.ok(json.paths['/api/v1/customer/cart']);
+    assert.ok(json.paths['/api/v1/coupons']);
     assert.equal(json.paths['/api/v1/admin/banners'], undefined);
     assert.equal(json.paths['/api/v1/admin/brands'], undefined);
     assert.equal(json.paths['/api/v1/admin/categories'], undefined);
     assert.equal(json.paths['/api/v1/admin/products'], undefined);
+    assert.equal(json.paths['/api/v1/admin/coupons'], undefined);
   });
 
   it('allows same-origin Swagger requests and rejects disallowed CORS origins with 403', async () => {

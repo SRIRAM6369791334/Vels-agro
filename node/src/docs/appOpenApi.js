@@ -56,6 +56,10 @@ export const appOpenApi = {
       name: 'Products',
       description: 'Direct agricultural machinery & spare-part products under Brand -> Category -> Subcategory (No Variants)',
     },
+    {
+      name: 'Storefront',
+      description: 'Combined storefront home feed & anonymous X-Guest-Session bootstrap',
+    },
   ],
   components: {
     securitySchemes: {
@@ -64,6 +68,12 @@ export const appOpenApi = {
         scheme: 'bearer',
         bearerFormat: 'JWT',
         description: 'Customer access token from OTP verify (15 minutes TTL)',
+      },
+      guestSessionHeader: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Guest-Session',
+        description: 'Guest storefront session ID from POST /api/v1/storefront/guest-session (used when not signed in)',
       },
     },
   },
@@ -419,10 +429,61 @@ export const appOpenApi = {
       },
     },
 
-    // --- Upcoming E-Commerce Modules (plug in paths as implemented) ---
-    // Cart & Wishlist (/api/v1/cart, /api/v1/wishlist)
-    // Offers & Coupons (/api/v1/offers, /api/v1/coupons)
-    // Checkout & Orders (/api/v1/orders)
+    // --- Storefront Home & Guest Session (/api/v1/storefront/*) ---
+    '/api/v1/storefront/home': {
+      get: {
+        tags: ['Storefront'],
+        summary: 'Combined storefront home payload (banners, brands, categories with live productCount, featured, new arrivals, coupons)',
+        security: PUBLIC,
+        responses: {
+          200: { description: 'Storefront home payload returned cleanly' },
+        },
+      },
+    },
+    '/api/v1/storefront/guest-session': {
+      post: {
+        tags: ['Storefront'],
+        summary: 'Initialize or extend an anonymous X-Guest-Session token for guest cart & wishlist',
+        security: PUBLIC,
+        responses: {
+          201: { description: 'Guest session initialized' },
+        },
+      },
+    },
+
+    // --- Coupons (/api/v1/coupons/*) ---
+    '/api/v1/coupons': {
+      get: {
+        tags: ['Coupons'],
+        summary: 'List active promotional coupons & offers',
+        security: PUBLIC,
+        responses: { 200: { description: 'Active coupons fetched successfully' } },
+      },
+    },
+    '/api/v1/coupons/validate': {
+      post: {
+        tags: ['Coupons'],
+        summary: 'Validate coupon code for current customer/guest cart or subtotal',
+        security: PUBLIC,
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['code'],
+                properties: {
+                  code: { type: 'string', example: 'VELS100' },
+                  subtotal: { type: 'number', example: 1500 },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Coupon is valid' }, 422: { description: 'Coupon invalid or ineligible' } },
+      },
+    },
+    // Checkout & Orders (/api/v1/orders) will plug in here next.
   },
 };
 

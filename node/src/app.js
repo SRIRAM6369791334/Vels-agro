@@ -26,6 +26,9 @@ import adminBrandRoutes from './routes/adminBrandRoutes.js';
 import publicBrandRoutes from './routes/publicBrandRoutes.js';
 import adminProductRoutes from './routes/adminProductRoutes.js';
 import publicProductRoutes from './routes/publicProductRoutes.js';
+import adminCouponRoutes from './routes/adminCouponRoutes.js';
+import publicCouponRoutes from './routes/publicCouponRoutes.js';
+import publicStorefrontRoutes from './routes/publicStorefrontRoutes.js';
 import { customerOpenApi } from './docs/customerOpenApi.js';
 import { appOpenApi } from './docs/appOpenApi.js';
 import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
@@ -213,6 +216,8 @@ app.use('/api/v1/banners', publicBannerRoutes);
 app.use('/api/v1/brands', publicBrandRoutes);
 app.use('/api/v1/categories', publicCategoryRoutes);
 app.use('/api/v1/products', publicProductRoutes);
+app.use('/api/v1/storefront', publicStorefrontRoutes);
+app.use('/api/v1/coupons', publicCouponRoutes);
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/auth', authRoutes);
@@ -224,6 +229,7 @@ app.use('/api/v1/admin/brands', adminBrandRoutes);
 app.use('/api/v1/admin/categories', adminCategoryRoutes);
 app.use('/api/v1/admin/subcategories', adminSubcategoryRoutes);
 app.use('/api/v1/admin/products', adminProductRoutes);
+app.use('/api/v1/admin/coupons', adminCouponRoutes);
 app.use('/api/v1/admin', auditRoutes);
 
 // 8. 404 Route Not Found Handler

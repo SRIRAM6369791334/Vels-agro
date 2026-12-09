@@ -4,6 +4,7 @@ import { logAudit } from '../services/auditService.js';
 import {
   categoryMetadataSelect,
   getActorMeta,
+  loadCatalogProductCounts,
   resolveOptionalImageFields,
   serializeCategory,
   slugify,
@@ -11,7 +12,7 @@ import {
   subcategoryMetadataSelect,
 } from './categoryController.js';
 
-const brandMetadataSelect = {
+export const brandMetadataSelect = {
   id: true,
   name: true,
   slug: true,
@@ -30,7 +31,7 @@ const brandMetadataSelect = {
   updatedAt: true,
 };
 
-export function serializeBrand(row, { includeCategories = false } = {}) {
+export function serializeBrand(row, { includeCategories = false, productCounts = null } = {}) {
   const numericId = Number(row.id);
   const hasUploadedImage = Boolean(row.imageMime);
   const version = row.updatedAt ? new Date(row.updatedAt).getTime() : Date.now();
@@ -53,9 +54,9 @@ export function serializeBrand(row, { includeCategories = false } = {}) {
     sortOrder: row.sortOrder,
     isActive: Boolean(row.isActive),
     categoryCount: cats ? cats.length : row._count?.categories ?? 0,
-    productCount: 0,
+    productCount: productCounts?.byBrand?.get(numericId) ?? row._count?.products ?? 0,
     ...(includeCategories && {
-      categories: (cats || []).map((c) => serializeCategory(c, { includeSubcategories: true })),
+      categories: (cats || []).map((c) => serializeCategory(c, { includeSubcategories: true, productCounts })),
     }),
     createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
     updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
@@ -86,31 +87,34 @@ export async function listAdminBrands(req, res) {
       ];
     }
 
-    const rows = await prisma.brand.findMany({
-      where,
-      select: {
-        ...brandMetadataSelect,
-        categories: {
-          where: { deletedAt: null },
-          select: {
-            ...categoryMetadataSelect,
-            subcategories: {
-              where: { deletedAt: null },
-              select: subcategoryMetadataSelect,
-              orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [rows, productCounts] = await Promise.all([
+      prisma.brand.findMany({
+        where,
+        select: {
+          ...brandMetadataSelect,
+          categories: {
+            where: { deletedAt: null },
+            select: {
+              ...categoryMetadataSelect,
+              subcategories: {
+                where: { deletedAt: null },
+                select: subcategoryMetadataSelect,
+                orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+              },
             },
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
           },
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
         },
-      },
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-    });
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
 
     return sendSuccess(
       res,
       200,
       'Brands fetched successfully.',
-      rows.map((r) => serializeBrand(r, { includeCategories: true }))
+      rows.map((r) => serializeBrand(r, { includeCategories: true, productCounts }))
     );
   } catch (err) {
     console.error('listAdminBrands error:', err);
@@ -123,27 +127,35 @@ export async function getAdminBrandById(req, res) {
     const prisma = getPrisma();
     const id = BigInt(req.params.id);
 
-    const row = await prisma.brand.findFirst({
-      where: { id, deletedAt: null },
-      select: {
-        ...brandMetadataSelect,
-        categories: {
-          where: { deletedAt: null },
-          select: {
-            ...categoryMetadataSelect,
-            subcategories: {
-              where: { deletedAt: null },
-              select: subcategoryMetadataSelect,
-              orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [row, productCounts] = await Promise.all([
+      prisma.brand.findFirst({
+        where: { id, deletedAt: null },
+        select: {
+          ...brandMetadataSelect,
+          categories: {
+            where: { deletedAt: null },
+            select: {
+              ...categoryMetadataSelect,
+              subcategories: {
+                where: { deletedAt: null },
+                select: subcategoryMetadataSelect,
+                orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+              },
             },
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
           },
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
         },
-      },
-    });
+      }),
+      loadCatalogProductCounts(prisma),
+    ]);
 
     if (!row) return sendError(res, 404, 'Brand not found.');
-    return sendSuccess(res, 200, 'Brand fetched successfully.', serializeBrand(row, { includeCategories: true }));
+    return sendSuccess(
+      res,
+      200,
+      'Brand fetched successfully.',
+      serializeBrand(row, { includeCategories: true, productCounts })
+    );
   } catch (err) {
     console.error('getAdminBrandById error:', err);
     return sendError(res, 500, 'Failed to fetch brand.');
@@ -325,17 +337,20 @@ export async function listPublicBrands(req, res) {
           }),
     };
 
-    const rows = await prisma.brand.findMany({
-      where,
-      select,
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-    });
+    const [rows, productCounts] = await Promise.all([
+      prisma.brand.findMany({
+        where,
+        select,
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      loadCatalogProductCounts(prisma, { activeOnly: true }),
+    ]);
 
     return sendSuccess(
       res,
       200,
       'Active brands fetched successfully.',
-      rows.map((r) => serializeBrand(r, { includeCategories: includeTree }))
+      rows.map((r) => serializeBrand(r, { includeCategories: includeTree, productCounts }))
     );
   } catch (err) {
     console.error('listPublicBrands error:', err);
@@ -353,31 +368,34 @@ export async function getPublicBrandCategories(req, res) {
       ? { id: BigInt(raw), deletedAt: null, isActive: true }
       : { slug: raw.toLowerCase(), deletedAt: null, isActive: true };
 
-    const row = await prisma.brand.findFirst({
-      where,
-      select: {
-        ...brandMetadataSelect,
-        categories: {
-          where: { deletedAt: null, isActive: true },
-          select: {
-            ...categoryMetadataSelect,
-            subcategories: {
-              where: { deletedAt: null, isActive: true },
-              select: subcategoryMetadataSelect,
-              orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    const [row, productCounts] = await Promise.all([
+      prisma.brand.findFirst({
+        where,
+        select: {
+          ...brandMetadataSelect,
+          categories: {
+            where: { deletedAt: null, isActive: true },
+            select: {
+              ...categoryMetadataSelect,
+              subcategories: {
+                where: { deletedAt: null, isActive: true },
+                select: subcategoryMetadataSelect,
+                orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+              },
             },
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
           },
-          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
         },
-      },
-    });
+      }),
+      loadCatalogProductCounts(prisma, { activeOnly: true }),
+    ]);
 
     if (!row) return sendError(res, 404, 'Brand not found.');
     return sendSuccess(
       res,
       200,
       'Brand categories fetched successfully.',
-      serializeBrand(row, { includeCategories: true })
+      serializeBrand(row, { includeCategories: true, productCounts })
     );
   } catch (err) {
     console.error('getPublicBrandCategories error:', err);

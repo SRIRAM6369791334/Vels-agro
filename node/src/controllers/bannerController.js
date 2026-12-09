@@ -9,7 +9,7 @@ import {
 } from '../utils/bannerImage.js';
 import { BANNER_PLACEMENTS, resolveBannerDeepLink } from '../utils/bannerDeepLink.js';
 
-const bannerMetadataSelect = {
+export const bannerMetadataSelect = {
   id: true,
   title: true,
   subtitle: true,

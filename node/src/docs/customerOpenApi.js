@@ -2,6 +2,7 @@
 // validators, so they stay the same as what the server accepts.
 import { z } from 'zod';
 import * as schema from '../validators/customerValidator.js';
+import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
 
 const body = (validator, exampleOrExamples) => {
   const hasMultiple =
@@ -56,6 +57,8 @@ function operation(tag, id, summary, security, { requestBody, parameters, succes
 const LOGIN = 'Login and register';
 const ACCOUNT = 'My account';
 const ADDRESS = 'Address';
+const CART_WISHLIST = 'Cart & Wishlist';
+const COUPONS = 'Coupons';
 
 const address = {
   fullName: 'Ravi Kumar',
@@ -88,7 +91,7 @@ export const customerOpenApi = {
     ].join('\n'),
   },
   servers: [{ url: '/api/v1/customer' }],
-  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }],
+  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }, { name: CART_WISHLIST }, { name: COUPONS }],
   components: {
     securitySchemes: {
       accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'From OTP verify. 15 minutes' },
@@ -253,6 +256,56 @@ export const customerOpenApi = {
     },
     '/addresses/{id}/default': {
       post: operation(ADDRESS, 'API-C016', 'Set default address', ACCESS, { parameters: [idParam], errors: ['404 NOT_FOUND'] }),
+    },
+    '/cart': {
+      get: operation(CART_WISHLIST, 'API-C028', 'Get shopping cart (Bearer customer or X-Guest-Session)', ACCESS, {
+        note: 'Supports authenticated Bearer customer OR anonymous X-Guest-Session header.',
+      }),
+      delete: operation(CART_WISHLIST, 'API-C031B', 'Clear cart items', ACCESS),
+    },
+    '/cart/items': {
+      post: operation(CART_WISHLIST, 'API-C029', 'Add direct product to cart (no variants)', ACCESS, {
+        requestBody: body(storeSchema.addCartItemSchema, { productId: 1, quantity: 1 }),
+        success: 201,
+        errors: ['404 NOT_FOUND', '422 OUT_OF_STOCK', '422 INSUFFICIENT_STOCK', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/cart/items/{id}': {
+      patch: operation(CART_WISHLIST, 'API-C030', 'Update cart item quantity (0 removes item)', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: body(storeSchema.updateCartItemSchema, { quantity: 2 }),
+        errors: ['404 NOT_FOUND', '422 INSUFFICIENT_STOCK', '422 VALIDATION_FAILED'],
+      }),
+      delete: operation(CART_WISHLIST, 'API-C031', 'Remove cart item', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/cart/validate-coupon': {
+      post: operation(CART_WISHLIST, 'API-C032', 'Validate coupon code against cart', ACCESS, {
+        requestBody: body(storeSchema.validateCouponSchema, { code: 'VELS100', subtotal: 1500 }),
+        errors: ['404 NOT_FOUND', '422 COUPON_INVALID', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/wishlist': {
+      get: operation(CART_WISHLIST, 'API-C033', 'Get wishlist items', ACCESS),
+      delete: operation(CART_WISHLIST, 'API-C036', 'Clear wishlist', ACCESS),
+    },
+    '/wishlist/items': {
+      post: operation(CART_WISHLIST, 'API-C034', 'Save direct product to wishlist', ACCESS, {
+        requestBody: body(storeSchema.addWishlistItemSchema, { productId: 1 }),
+        success: 201,
+        errors: ['404 NOT_FOUND', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/wishlist/items/{productId}': {
+      delete: operation(CART_WISHLIST, 'API-C035', 'Remove product from wishlist', ACCESS, {
+        parameters: [{ name: 'productId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/coupons': {
+      get: operation(COUPONS, 'API-C037', 'List active customer coupons', PUBLIC),
     },
   },
 };
