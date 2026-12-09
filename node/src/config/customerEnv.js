@@ -83,6 +83,8 @@ const customerEnv = {
     const scheme = clean(process.env.MAIL_SCHEME).toLowerCase();
     const brevoApiKey = clean(process.env.BREVO_API_KEY);
     const resendApiKey = clean(process.env.RESEND_API_KEY);
+    const webhookUrl = clean(process.env.MAIL_WEBHOOK_URL);
+    const webhookSecret = clean(process.env.MAIL_WEBHOOK_SECRET);
     const fromAddress =
       clean(process.env.MAIL_FROM_ADDRESS) ||
       (mailer === 'resend' ? 'onboarding@resend.dev' : username);
@@ -97,9 +99,13 @@ const customerEnv = {
       scheme,
       brevoApiKey,
       resendApiKey,
+      webhookUrl,
+      webhookSecret,
       fromAddress,
       fromName,
       isConfigured:
+        ((mailer === 'gas' || mailer === 'webhook') &&
+          Boolean(webhookUrl && webhookUrl.startsWith('https://') && webhookSecret)) ||
         (mailer === 'brevo' && Boolean(brevoApiKey && fromAddress)) ||
         (mailer === 'resend' && Boolean(resendApiKey)) ||
         (mailer === 'smtp' && Boolean(host && username && password)),
@@ -148,7 +154,7 @@ export function productionWarnings() {
     warnings.push('No real SMS provider: SMS OTP login will use console/dev OTP');
   }
   if (!customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'console') {
-    warnings.push('Email mail provider (MAIL_MAILER=brevo, resend, or smtp) is not fully configured: email OTP delivery will fail');
+    warnings.push('Email mail provider (MAIL_MAILER=gas, brevo, resend, or smtp) is not fully configured: email OTP delivery will fail');
   }
   if (customerEnv.devDefaultOtp) {
     warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');

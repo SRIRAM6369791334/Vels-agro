@@ -63,6 +63,33 @@ export async function sendOtpEmail(email, otp, purpose = 'LOGIN') {
       </div>
     `;
 
+  if (mail.mailer === 'gas' || mail.mailer === 'webhook') {
+    const response = await fetch(mail.webhookUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        secret: mail.webhookSecret,
+        to: email,
+        subject,
+        text,
+        html,
+        fromName: (mail.fromName || 'Vels Agro').replace(/"/g, ''),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.ok === false) {
+      const errDetail = data?.error || data?.message || response.statusText;
+      console.error(`Mail webhook failed (${response.status}): ${errDetail}`);
+      throw new Error(`Mail webhook error: ${data?.error || response.status}`);
+    }
+    return { messageId: data?.messageId || null };
+  }
+
   if (mail.mailer === 'brevo') {
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',

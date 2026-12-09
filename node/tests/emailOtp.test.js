@@ -394,4 +394,57 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       });
     }
   });
+
+  it('sends OTP email via Google Apps Script HTTPS webhook when MAIL_MAILER=gas', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevMailer = process.env.MAIL_MAILER;
+    const prevUrl = process.env.MAIL_WEBHOOK_URL;
+    const prevSecret = process.env.MAIL_WEBHOOK_SECRET;
+    let capturedCall = null;
+    let nextResponse = { ok: true, status: 200, json: async () => ({ ok: true, messageId: 'gas-001' }) };
+
+    setMailSender(null);
+    process.env.MAIL_MAILER = 'gas';
+    process.env.MAIL_WEBHOOK_URL = 'https://script.google.com/macros/s/test/exec';
+    process.env.MAIL_WEBHOOK_SECRET = 'gas-shared-secret-key';
+
+    globalThis.fetch = async (url, init) => {
+      capturedCall = {
+        url,
+        method: init.method,
+        redirect: init.redirect,
+        body: JSON.parse(init.body),
+      };
+      return nextResponse;
+    };
+
+    try {
+      const result = await sendOtpEmail('customer@example.com', '5184', 'REGISTER');
+      assert.equal(result.messageId, 'gas-001');
+      assert.equal(capturedCall.url, 'https://script.google.com/macros/s/test/exec');
+      assert.equal(capturedCall.method, 'POST');
+      assert.equal(capturedCall.redirect, 'follow');
+      assert.equal(capturedCall.body.secret, 'gas-shared-secret-key');
+      assert.equal(capturedCall.body.to, 'customer@example.com');
+      assert.equal(capturedCall.body.fromName, 'Vels Agro');
+      assert.match(capturedCall.body.subject, /5184/);
+      assert.match(capturedCall.body.text, /5184/);
+      assert.match(capturedCall.body.html, /5184/);
+
+      nextResponse = { ok: true, status: 200, json: async () => ({ ok: false, error: 'Unauthorized' }) };
+      await assert.rejects(() => sendOtpEmail('customer@example.com', '5184', 'LOGIN'), /Unauthorized/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevMailer === undefined) delete process.env.MAIL_MAILER;
+      else process.env.MAIL_MAILER = prevMailer;
+      if (prevUrl === undefined) delete process.env.MAIL_WEBHOOK_URL;
+      else process.env.MAIL_WEBHOOK_URL = prevUrl;
+      if (prevSecret === undefined) delete process.env.MAIL_WEBHOOK_SECRET;
+      else process.env.MAIL_WEBHOOK_SECRET = prevSecret;
+      setMailSender(async (email, otp, purpose) => {
+        sentEmails.push({ email, otp, purpose });
+        return { messageId: `msg-${sentEmails.length}` };
+      });
+    }
+  });
 });
