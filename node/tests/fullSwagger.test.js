@@ -60,7 +60,6 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/products/{slugOrId}',
       '/api/v1/products/images/{imageId}',
       '/api/v1/storefront/home',
-      '/api/v1/storefront/guest-session',
       '/api/v1/customer/cart',
       '/api/v1/customer/cart/items',
       '/api/v1/customer/cart/items/{id}',

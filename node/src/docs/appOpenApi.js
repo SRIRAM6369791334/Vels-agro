@@ -58,7 +58,7 @@ export const appOpenApi = {
     },
     {
       name: 'Storefront',
-      description: 'Combined storefront home feed & anonymous X-Guest-Session bootstrap',
+      description: 'Combined storefront home feed',
     },
     {
       name: 'Order Tracking',
@@ -433,7 +433,7 @@ export const appOpenApi = {
       },
     },
 
-    // --- Storefront Home & Guest Session (/api/v1/storefront/*) ---
+    // --- Storefront Home (/api/v1/storefront/*) ---
     '/api/v1/storefront/home': {
       get: {
         tags: ['Storefront'],
@@ -441,16 +441,6 @@ export const appOpenApi = {
         security: PUBLIC,
         responses: {
           200: { description: 'Storefront home payload returned cleanly' },
-        },
-      },
-    },
-    '/api/v1/storefront/guest-session': {
-      post: {
-        tags: ['Storefront'],
-        summary: 'Initialize or extend an anonymous X-Guest-Session token for guest cart & wishlist',
-        security: PUBLIC,
-        responses: {
-          201: { description: 'Guest session initialized' },
         },
       },
     },
@@ -467,8 +457,8 @@ export const appOpenApi = {
     '/api/v1/coupons/validate': {
       post: {
         tags: ['Coupons'],
-        summary: 'Validate coupon code for current customer/guest cart or subtotal',
-        security: PUBLIC,
+        summary: 'Validate coupon code for authenticated customer cart or subtotal',
+        security: AUTH,
         requestBody: {
           required: true,
           content: {

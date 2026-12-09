@@ -62,12 +62,12 @@ after(async () => {
 });
 
 describe('customer API protection', () => {
-  it('returns a request id, forbids caching and answers unknown URLs in the customer shape', async () => {
+  it('enforces deny-by-default 401 with request id and no-store on unknown customer URLs without a token', async () => {
     const response = await fetch(`${root}/api/v1/customer/nothing`, { headers: { 'X-Request-Id': 'abc-123' } });
-    assert.equal(response.status, 404);
+    assert.equal(response.status, 401);
     assert.equal(response.headers.get('x-request-id'), 'abc-123');
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    assert.equal((await response.json()).code, 'NOT_FOUND');
+    assert.equal((await response.json()).code, 'UNAUTHENTICATED');
   });
 
   it('replaces an unsafe request id', async () => {
@@ -77,7 +77,7 @@ describe('customer API protection', () => {
 
   it('is not limited by the shared admin limit', async () => {
     for (let i = 0; i < 3; i += 1) {
-      assert.equal((await fetch(`${root}/api/v1/customer/nothing`)).status, 404);
+      assert.equal((await fetch(`${root}/api/v1/customer/nothing`)).status, 401);
     }
   });
 

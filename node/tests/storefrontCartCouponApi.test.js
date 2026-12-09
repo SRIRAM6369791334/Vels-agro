@@ -716,76 +716,25 @@ describe('Storefront Home, Cart, Wishlist, Guest Merge & Coupons APIs', () => {
     assert.equal(home.featuredProducts[0].wholesalePrice, undefined);
   });
 
-  it('handles guest cart & wishlist, stock/price warnings, coupon checks, and merges cleanly on OTP login', async () => {
-    // 1. Anonymous request with neither Bearer nor X-Guest-Session -> 401
+  it('requires authenticated customer for cart, wishlist & coupon validation and rejects removed guest-session route', async () => {
+    // 1. Anonymous request AND spoofed X-Guest-Session -> 401
     const unauthCart = await api('/api/v1/customer/cart');
     assert.equal(unauthCart.status, 401);
 
-    // 2. Initialize guest session
+    const guestAttemptCart = await api('/api/v1/customer/cart', { guestSessionId: 'gst_spoof_1234' });
+    assert.equal(guestAttemptCart.status, 401);
+
+    const unauthValidate = await api('/api/v1/coupons/validate', {
+      method: 'POST',
+      body: { code: 'HARVEST20', subtotal: 1000 },
+    });
+    assert.equal(unauthValidate.status, 401);
+
+    // Removed guest-session endpoint is blocked with 401 by deny-by-default gate
     const guestInit = await api('/api/v1/storefront/guest-session', { method: 'POST' });
-    assert.equal(guestInit.status, 201);
-    const guestId = guestInit.body.data.guestSessionId;
-    assert.match(guestId, /^gst_/);
+    assert.equal(guestInit.status, 401);
 
-    // 3. Reject out-of-stock item add
-    const oosRes = await api('/api/v1/customer/cart/items', {
-      method: 'POST',
-      guestSessionId: guestId,
-      body: { productId: 3, quantity: 1 },
-    });
-    assert.equal(oosRes.status, 422);
-    assert.equal(oosRes.body.code, 'OUT_OF_STOCK');
-
-    // 4. Add product #1 (qty 2 @ 550 = 1100) + product #2 (qty 1 @ 1000 = 1000) -> 2100
-    const add1 = await api('/api/v1/customer/cart/items', {
-      method: 'POST',
-      guestSessionId: guestId,
-      body: { productId: 1, quantity: 2 },
-    });
-    assert.equal(add1.status, 201);
-    const add2 = await api('/api/v1/customer/cart/items', {
-      method: 'POST',
-      guestSessionId: guestId,
-      body: { productId: 2, quantity: 1 },
-    });
-    assert.equal(add2.status, 201);
-    assert.equal(add2.body.data.itemsTotal, 2100);
-    assert.equal(add2.body.data.totalQuantity, 3);
-
-    // 5. Simulate admin price drop & stock squeeze -> GET /cart reports warnings accurately
-    productsTable[0].sellingPrice = 500;
-    const warnCart = await api('/api/v1/customer/cart', { guestSessionId: guestId });
-    assert.equal(warnCart.status, 200);
-    assert.equal(warnCart.body.data.itemsTotal, 2000);
-    assert.ok(warnCart.body.data.warnings.some((w) => w.code === 'PRICE_CHANGED'));
-
-    // 6. Validate HARVEST20 (20% of 2000 = 400, capped by maxDiscountAmount = 250)
-    const couponOk = await api('/api/v1/customer/cart/validate-coupon', {
-      method: 'POST',
-      guestSessionId: guestId,
-      body: { code: 'HARVEST20' },
-    });
-    assert.equal(couponOk.status, 200);
-    assert.equal(couponOk.body.data.discountAmount, 250);
-    assert.equal(couponOk.body.data.finalTotal, 1750);
-
-    // 7. Validate expired coupon fails cleanly
-    const couponExp = await api('/api/v1/coupons/validate', {
-      method: 'POST',
-      body: { code: 'OLDEXPIRED', subtotal: 1000 },
-    });
-    assert.equal(couponExp.status, 422);
-
-    // 8. Save product #2 to guest wishlist (duplicate call stays idempotent)
-    const w1 = await api('/api/v1/customer/wishlist/items', {
-      method: 'POST',
-      guestSessionId: guestId,
-      body: { productId: 2 },
-    });
-    assert.equal(w1.status, 201);
-    assert.equal(w1.body.data.count, 1);
-
-    // 9. Login customer via OTP passing X-Guest-Session -> automatically merges guest cart & wishlist
+    // 2. Login customer via OTP first
     const reqOtp = await api('/api/v1/customer/auth/otp/request', {
       method: 'POST',
       body: { channel: 'sms', mobile: '+919800000099' },
@@ -794,20 +743,77 @@ describe('Storefront Home, Cart, Wishlist, Guest Merge & Coupons APIs', () => {
 
     const verifyRes = await api('/api/v1/customer/auth/otp/verify', {
       method: 'POST',
-      guestSessionId: guestId,
       body: { channel: 'sms', mobile: '+919800000099', otp: '1234' },
     });
     assert.equal(verifyRes.status, 200);
     const customerToken = verifyRes.body.data.accessToken;
-    assert.equal(verifyRes.body.data.guestMerge.cartMergedCount, 2);
-    assert.equal(verifyRes.body.data.guestMerge.wishlistMergedCount, 1);
 
-    // 10. Authenticated customer cart & wishlist now contain merged items
+    // 3. Reject out-of-stock item add
+    const oosRes = await api('/api/v1/customer/cart/items', {
+      method: 'POST',
+      token: customerToken,
+      body: { productId: 3, quantity: 1 },
+    });
+    assert.equal(oosRes.status, 422);
+    assert.equal(oosRes.body.code, 'OUT_OF_STOCK');
+
+    // 4. Add product #1 (qty 2 @ 550 = 1100) + product #2 (qty 1 @ 1000 = 1000) -> 2100
+    const add1 = await api('/api/v1/customer/cart/items', {
+      method: 'POST',
+      token: customerToken,
+      body: { productId: 1, quantity: 2 },
+    });
+    assert.equal(add1.status, 201);
+    const add2 = await api('/api/v1/customer/cart/items', {
+      method: 'POST',
+      token: customerToken,
+      body: { productId: 2, quantity: 1 },
+    });
+    assert.equal(add2.status, 201);
+    assert.equal(add2.body.data.itemsTotal, 2100);
+    assert.equal(add2.body.data.totalQuantity, 3);
+
+    // 5. Simulate admin price drop -> GET /cart reports PRICE_CHANGED warning accurately
+    productsTable[0].sellingPrice = 500;
+    const warnCart = await api('/api/v1/customer/cart', { token: customerToken });
+    assert.equal(warnCart.status, 200);
+    assert.equal(warnCart.body.data.itemsTotal, 2000);
+    assert.ok(warnCart.body.data.warnings.some((w) => w.code === 'PRICE_CHANGED'));
+
+    // 6. Validate HARVEST20 (20% of 2000 = 400, capped by maxDiscountAmount = 250)
+    const couponOk = await api('/api/v1/customer/cart/validate-coupon', {
+      method: 'POST',
+      token: customerToken,
+      body: { code: 'HARVEST20' },
+    });
+    assert.equal(couponOk.status, 200);
+    assert.equal(couponOk.body.data.discountAmount, 250);
+    assert.equal(couponOk.body.data.finalTotal, 1750);
+
+    // 7. Validate expired coupon fails cleanly for authenticated customer
+    const couponExp = await api('/api/v1/coupons/validate', {
+      method: 'POST',
+      token: customerToken,
+      body: { code: 'OLDEXPIRED', subtotal: 1000 },
+    });
+    assert.equal(couponExp.status, 422);
+
+    // 8. Save & remove product #2 on customer wishlist
+    const w1 = await api('/api/v1/customer/wishlist/items', {
+      method: 'POST',
+      token: customerToken,
+      body: { productId: 2 },
+    });
+    assert.equal(w1.status, 201);
+    assert.equal(w1.body.data.count, 1);
+
     const custCart = await api('/api/v1/customer/cart', { token: customerToken });
     assert.equal(custCart.status, 200);
     assert.equal(custCart.body.data.itemCount, 2);
 
     const custWish = await api('/api/v1/customer/wishlist', { token: customerToken });
+    assert.equal(custWish.status, 200);
+    assert.equal(custWish.body.data.count, 1);
     assert.equal(custWish.status, 200);
     assert.equal(custWish.body.data.count, 1);
 

@@ -260,9 +260,7 @@ export const customerOpenApi = {
       post: operation(ADDRESS, 'API-C016', 'Set default address', ACCESS, { parameters: [idParam], errors: ['404 NOT_FOUND'] }),
     },
     '/cart': {
-      get: operation(CART_WISHLIST, 'API-C028', 'Get shopping cart (Bearer customer or X-Guest-Session)', ACCESS, {
-        note: 'Supports authenticated Bearer customer OR anonymous X-Guest-Session header.',
-      }),
+      get: operation(CART_WISHLIST, 'API-C028', 'Get shopping cart (Authenticated Customer only)', ACCESS),
       delete: operation(CART_WISHLIST, 'API-C031B', 'Clear cart items', ACCESS),
     },
     '/cart/items': {

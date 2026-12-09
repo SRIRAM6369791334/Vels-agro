@@ -35,6 +35,7 @@ import { customerOpenApi } from './docs/customerOpenApi.js';
 import { appOpenApi } from './docs/appOpenApi.js';
 import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
+import { globalAuthGate } from './middlewares/globalAuthGate.js';
 import { handleRazorpayWebhook } from './services/orderService.js';
 
 const app = express();
@@ -219,10 +220,9 @@ if (!env.isProduction || process.env.SWAGGER_ENABLED === 'true') {
   );
 }
 
-// 7. API v1 Routes Mounting
-// The portal auth router is mounted first so it owns /login, /refresh, /me,
-// /sessions, /password and /logout. Unmatched legacy aliases such as
-// /admin/login and /dashboard/login fall through to the existing router.
+// 7. Global Deny-by-Default Authentication Gate + API v1 Routers
+// Portal auth owns /api/v1/auth/*; Admin/Staff auth lives exclusively under /api/v1/admin/auth/*.
+app.use('/api/v1', globalAuthGate);
 app.use('/api/v1/customer', customerRoutes);
 app.use('/api/v1/banners', publicBannerRoutes);
 app.use('/api/v1/brands', publicBrandRoutes);
@@ -241,7 +241,6 @@ app.post('/api/v1/webhooks/razorpay', async (req, res) => {
 });
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
-app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/admin/auth', authRoutes);
 app.use('/api/v1/admin/dashboard-users', dashboardUserRoutes);
 app.use('/api/v1/admin/roles', roleRoutes);
