@@ -338,6 +338,12 @@ export const customerOpenApi = {
         errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '409 QUOTE_CHANGED', '422 COUPON_INVALID'],
       }),
     },
+    '/orders/{id}/payment': {
+      post: operation(ORDERS, 'API-C040', 'Initiate or retry Razorpay order for a pending payment', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND', '409 PAYMENT_INVALID_STATE', '409 PAYMENT_LATE', '503 PROVIDER_DOWN'],
+      }),
+    },
     '/orders/{id}/verify-payment': {
       post: operation(ORDERS, 'API-C041', 'Verify Razorpay payment signature & issue GST invoice', ACCESS, {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],

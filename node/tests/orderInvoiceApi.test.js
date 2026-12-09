@@ -25,10 +25,14 @@ Object.assign(process.env, {
   CUSTOMER_JWT_SECRET: 'test-customer-secret',
   OTP_HASH_SECRET: 'test-otp-secret',
   DEV_DEFAULT_OTP: '1234',
+  RAZORPAY_KEY: 'rzp_test_unit_key',
+  RAZORPAY_SECRET: 'unit_test_razorpay_secret',
+  RAZORPAY_WEBHOOK_SECRET: 'unit_test_webhook_secret',
 });
 
 const { setPrismaClient } = await import('../src/config/prismaClient.js');
 const { setSmsSender } = await import('../src/services/smsService.js');
+const { setRazorpayGateway } = await import('../src/services/razorpayService.js');
 const { pool } = await import('../src/config/db.js');
 const { default: app } = await import('../src/app.js');
 
@@ -226,6 +230,17 @@ function resetData() {
 function installMocks() {
   resetData();
   setSmsSender(async () => ({ ok: true }));
+  setRazorpayGateway({
+    createOrder: async ({ amountPaise, currency, receipt }) => ({
+      gatewayOrderId: `order_rzp_${receipt}`,
+      amountPaise,
+      currency,
+      receipt,
+      status: 'created',
+      keyId: process.env.RAZORPAY_KEY,
+      sandboxMode: true,
+    }),
+  });
 
   const mockPrisma = {
     $transaction: async (fn) => fn(mockPrisma),
@@ -400,6 +415,10 @@ function installMocks() {
       },
     },
     payment: {
+      findFirst: async ({ where } = {}) => {
+        const p = paymentsTable.find((x) => matchesWhere(x, where));
+        return p ? { ...p, order: ordersTable.find((o) => o.id === p.orderId) || null } : null;
+      },
       create: async ({ data }) => {
         const p = { id: nextId(), ...data, createdAt: new Date(), updatedAt: new Date() };
         paymentsTable.push(p);
@@ -591,14 +610,19 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     });
     assert.equal(badPay.status, 400);
 
-    // Valid signature confirms order to PLACED and issues intra-state CGST + SGST invoice
+    // Valid HMAC-SHA256 signature confirms order to PLACED and issues intra-state CGST + SGST invoice
+    const validSig = crypto
+      .createHmac('sha256', process.env.RAZORPAY_SECRET)
+      .update(`${razorpay.gatewayOrderId}|pay_test_ok_1`)
+      .digest('hex');
+
     const okPay = await api(`/api/v1/customer/orders/${created.id}/verify-payment`, {
       method: 'POST',
       token,
       body: {
         gatewayOrderId: razorpay.gatewayOrderId,
         gatewayPaymentId: 'pay_test_ok_1',
-        signature: 'sandbox_sig_ok_1234',
+        signature: validSig,
       },
     });
     assert.equal(okPay.status, 200);
@@ -686,5 +710,62 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.equal(cancelB.body.data.invoice.status, 'CANCELLED');
     assert.equal(productsTable[0].stockQty, 6);
     assert.ok(couponRedemptionsTable.every((r) => r.releasedAt !== null));
+  });
+
+  it('supports payment retry and signed Razorpay payment.captured webhook', async () => {
+    const token = await loginCustomer();
+    await api('/api/v1/customer/cart/items', { method: 'POST', token, body: { productId: 1, quantity: 1 } });
+
+    const orderRes = await api('/api/v1/customer/orders', {
+      method: 'POST',
+      token,
+      body: { addressId: 11, paymentMethod: 'ONLINE' },
+    });
+    assert.equal(orderRes.status, 201);
+    const ord = orderRes.body.data.order;
+
+    // Retry gateway order generation
+    const retryRes = await api(`/api/v1/customer/orders/${ord.id}/payment`, { method: 'POST', token });
+    assert.equal(retryRes.status, 200);
+    const gwOrderId = retryRes.body.data.razorpay.gatewayOrderId;
+
+    const webhookBody = JSON.stringify({
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: {
+            id: 'pay_wh_999',
+            order_id: gwOrderId,
+            method: 'upi',
+          },
+        },
+      },
+    });
+
+    // Reject forged webhook signature
+    const badWh = await fetch(`${baseUrl}/api/v1/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': 'forged_sig' },
+      body: webhookBody,
+    });
+    assert.equal(badWh.status, 400);
+
+    // Valid webhook signature marks payment PAID, order PLACED & issues GST invoice
+    const goodSig = crypto
+      .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
+      .update(webhookBody)
+      .digest('hex');
+    const goodWh = await fetch(`${baseUrl}/api/v1/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': goodSig },
+      body: webhookBody,
+    });
+    assert.equal(goodWh.status, 200);
+
+    const detail = await api(`/api/v1/customer/orders/${ord.id}`, { token });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.data.status, 'PLACED');
+    assert.equal(detail.body.data.payment.status, 'PAID');
+    assert.ok(detail.body.data.invoice.invoiceNumber);
   });
 });

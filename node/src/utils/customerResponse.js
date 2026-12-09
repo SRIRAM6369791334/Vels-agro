@@ -26,6 +26,7 @@ const ERRORS = {
   NOT_CANCELLABLE: [409, 'Order can no longer be cancelled'],
   PAYMENT_FAILED: [400, 'Payment signature verification failed'],
   PAYMENT_INVALID_STATE: [409, 'Order is not awaiting payment'],
+  PAYMENT_LATE: [409, 'Payment window expired; order is no longer awaiting payment'],
 };
 
 export class ApiError extends Error {

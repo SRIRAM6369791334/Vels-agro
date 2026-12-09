@@ -95,6 +95,8 @@ router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchem
   ok(res, await orderService.getCheckoutQuote(req.customer.id, body(req))));
 router.post('/orders', signedIn, validate(orderSchema.placeOrderSchema), async (req, res) =>
   ok(res, await orderService.placeOrder(req.customer.id, body(req), req.get('Idempotency-Key')), 201));
+router.post('/orders/:id/payment', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await orderService.retryOrderPayment(req.customer.id, id(req))));
 router.post(
   '/orders/:id/verify-payment',
   signedIn,

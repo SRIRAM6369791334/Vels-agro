@@ -4,6 +4,12 @@ import { ApiError } from '../utils/customerResponse.js';
 import { sha256 } from '../utils/customerTokens.js';
 import { evaluateCoupon } from '../controllers/couponController.js';
 import { getCart } from './cartWishlistService.js';
+import {
+  createGatewayOrder,
+  getRazorpayConfig,
+  verifyCheckoutSignature,
+  verifyWebhookSignature,
+} from './razorpayService.js';
 
 function round2(n) {
   return Number(Number(n || 0).toFixed(2));
@@ -399,7 +405,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
   const idemKey = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : null;
   const requestHash = idemKey ? sha256(JSON.stringify(input)) : null;
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     if (idemKey && typeof tx.idempotencyKey?.findUnique === 'function') {
       const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
       const earlier = await tx.idempotencyKey.findUnique({ where: { scope_ownerId_idemKey: key } });
@@ -407,7 +413,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
         if (earlier.requestHash !== requestHash) {
           throw new ApiError('DUPLICATE_REQUEST');
         }
-        return earlier.responseBody;
+        return { replayed: true, payload: earlier.responseBody };
       }
     }
 
@@ -514,15 +520,14 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       include: fullOrderInclude,
     });
 
-    const gatewayOrderId = isCod ? null : `order_vels_${createdOrder.id}_${crypto.randomBytes(3).toString('hex')}`;
-    await tx.payment.create({
+    const paymentRow = await tx.payment.create({
       data: {
         orderId: createdOrder.id,
         method: quote.paymentMethod,
         status: isCod ? 'COD_PENDING' : 'CREATED',
         amount: quote.grandTotal,
         gateway: isCod ? 'COD' : 'RAZORPAY',
-        gatewayOrderId,
+        gatewayOrderId: null,
       },
     });
 
@@ -548,49 +553,196 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       include: fullOrderInclude,
     });
 
-    const responsePayload = {
+    return {
+      replayed: false,
+      isCod,
+      orderId: createdOrder.id,
+      orderNumber: createdOrder.orderNumber,
+      paymentId: paymentRow.id,
+      amountPaise: Math.round(quote.grandTotal * 100),
       order: serializeOrder(hydrated, { includeHistory: true }),
-      ...(!isCod && {
+    };
+  });
+
+  if (txResult.replayed) {
+    return txResult.payload;
+  }
+
+  let responsePayload = { order: txResult.order };
+
+  if (!txResult.isCod) {
+    try {
+      const gwOrder = await createGatewayOrder({
+        amountPaise: txResult.amountPaise,
+        currency: 'INR',
+        receipt: txResult.orderNumber,
+        notes: {
+          orderId: String(txResult.orderId),
+          orderNumber: txResult.orderNumber,
+        },
+      });
+
+      await prisma.payment.update({
+        where: { id: txResult.paymentId },
+        data: { gatewayOrderId: gwOrder.gatewayOrderId, failureReason: null },
+      });
+
+      const refreshed = await prisma.order.findFirst({
+        where: { id: txResult.orderId },
+        include: fullOrderInclude,
+      });
+
+      responsePayload = {
+        order: serializeOrder(refreshed, { includeHistory: true }),
         razorpay: {
           gateway: 'RAZORPAY',
-          keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_velsagro',
-          gatewayOrderId,
-          amountPaise: Math.round(quote.grandTotal * 100),
-          currency: 'INR',
-          sandboxMode: !process.env.RAZORPAY_KEY_SECRET,
+          keyId: gwOrder.keyId || getRazorpayConfig().keyId,
+          gatewayOrderId: gwOrder.gatewayOrderId,
+          amountPaise: gwOrder.amountPaise,
+          currency: gwOrder.currency,
+          sandboxMode: Boolean(gwOrder.sandboxMode),
         },
-      }),
-    };
-
-    if (idemKey && typeof tx.idempotencyKey?.upsert === 'function') {
-      const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
-      const stored = {
-        requestHash,
-        responseStatus: 201,
-        responseBody: responsePayload,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       };
-      await tx.idempotencyKey.upsert({
-        where: { scope_ownerId_idemKey: key },
-        create: { ...key, ...stored },
-        update: stored,
+    } catch (gwErr) {
+      await prisma.payment.update({
+        where: { id: txResult.paymentId },
+        data: { failureReason: gwErr.message?.slice(0, 255) || 'Gateway initialization failed' },
       });
+      responsePayload = {
+        order: txResult.order,
+        razorpay: null,
+        paymentInitFailed: true,
+        retryEndpoint: `/api/v1/customer/orders/${Number(txResult.orderId)}/payment`,
+      };
     }
+  }
 
-    return responsePayload;
-  });
+  if (idemKey && typeof prisma.idempotencyKey?.upsert === 'function') {
+    const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
+    const stored = {
+      requestHash,
+      responseStatus: 201,
+      responseBody: responsePayload,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    };
+    await prisma.idempotencyKey.upsert({
+      where: { scope_ownerId_idemKey: key },
+      create: { ...key, ...stored },
+      update: stored,
+    });
+  }
+
+  return responsePayload;
 }
 
-function verifyGatewaySignature(gatewayOrderId, gatewayPaymentId, signature) {
-  const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (secret) {
-    const expected = crypto.createHmac('sha256', secret).update(`${gatewayOrderId}|${gatewayPaymentId}`).digest('hex');
-    const a = Buffer.from(expected, 'utf8');
-    const b = Buffer.from(String(signature || ''), 'utf8');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+async function markPaymentCaptured(tx, order, payment, { gatewayPaymentId, gatewayMethod, actorType, actorId, note }) {
+  if (payment.status === 'PAID' && order.status !== 'PAYMENT_PENDING') {
+    const existingOrder = await tx.order.findFirst({ where: { id: order.id }, include: fullOrderInclude });
+    return serializeOrder(existingOrder, { includeHistory: true });
   }
-  const lowered = String(signature || '').trim().toLowerCase();
-  return lowered.length >= 4 && !lowered.includes('invalid') && !lowered.includes('bad') && !lowered.includes('fail');
+
+  const now = new Date();
+  await tx.payment.update({
+    where: { id: payment.id },
+    data: {
+      status: 'PAID',
+      gatewayPaymentId,
+      gatewayMethod: gatewayMethod || 'upi',
+      failureReason: null,
+      paidAt: payment.paidAt || now,
+    },
+  });
+
+  if (order.status === 'PAYMENT_PENDING') {
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: 'PLACED' },
+    });
+
+    await tx.orderStatusHistory.create({
+      data: {
+        orderId: order.id,
+        fromStatus: 'PAYMENT_PENDING',
+        toStatus: 'PLACED',
+        note: note || `Online payment verified (${gatewayPaymentId})`,
+        changedByType: actorType,
+        changedById: actorId != null ? BigInt(actorId) : null,
+      },
+    });
+  }
+
+  await issueOrderInvoice(tx, order.id);
+
+  const hydrated = await tx.order.findFirst({
+    where: { id: order.id },
+    include: fullOrderInclude,
+  });
+  return serializeOrder(hydrated, { includeHistory: true });
+}
+
+export async function retryOrderPayment(customerId, orderId, prisma = getPrisma()) {
+  const order = await prisma.order.findFirst({
+    where: { id: BigInt(orderId), customerId: BigInt(customerId) },
+    include: { payments: true },
+  });
+  if (!order) {
+    throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+  }
+  if (order.paymentMethod !== 'ONLINE' || order.status !== 'PAYMENT_PENDING') {
+    throw new ApiError('PAYMENT_INVALID_STATE');
+  }
+  if (order.paymentDueAt && new Date() > new Date(order.paymentDueAt)) {
+    throw new ApiError('PAYMENT_LATE');
+  }
+
+  const amountPaise = Math.round(round2(order.grandTotal) * 100);
+  const gwOrder = await createGatewayOrder({
+    amountPaise,
+    currency: 'INR',
+    receipt: order.orderNumber,
+    notes: {
+      orderId: String(order.id),
+      orderNumber: order.orderNumber,
+      retry: 'true',
+    },
+  });
+
+  const latestPayment = order.payments[order.payments.length - 1];
+  if (latestPayment && latestPayment.status !== 'PAID') {
+    await prisma.payment.update({
+      where: { id: latestPayment.id },
+      data: {
+        gatewayOrderId: gwOrder.gatewayOrderId,
+        status: 'CREATED',
+        failureReason: null,
+      },
+    });
+  } else {
+    await prisma.payment.create({
+      data: {
+        orderId: order.id,
+        method: 'ONLINE',
+        status: 'CREATED',
+        amount: order.grandTotal,
+        gateway: 'RAZORPAY',
+        gatewayOrderId: gwOrder.gatewayOrderId,
+      },
+    });
+  }
+
+  return {
+    orderId: Number(order.id),
+    orderNumber: order.orderNumber,
+    paymentDueAt: order.paymentDueAt ? new Date(order.paymentDueAt).toISOString() : null,
+    razorpay: {
+      gateway: 'RAZORPAY',
+      keyId: gwOrder.keyId || getRazorpayConfig().keyId,
+      gatewayOrderId: gwOrder.gatewayOrderId,
+      amountPaise: gwOrder.amountPaise,
+      currency: gwOrder.currency,
+      sandboxMode: Boolean(gwOrder.sandboxMode),
+    },
+  };
 }
 
 export async function verifyOrderPayment(customerId, orderId, input, prisma = getPrisma()) {
@@ -605,13 +757,22 @@ export async function verifyOrderPayment(customerId, orderId, input, prisma = ge
     if (order.status !== 'PAYMENT_PENDING') {
       throw new ApiError('PAYMENT_INVALID_STATE');
     }
+    if (order.paymentDueAt && new Date() > new Date(order.paymentDueAt)) {
+      throw new ApiError('PAYMENT_LATE');
+    }
 
     const payment = order.payments.find((p) => p.gatewayOrderId === input.gatewayOrderId) || order.payments[0];
-    if (!payment || payment.gatewayOrderId !== input.gatewayOrderId) {
+    if (!payment || !payment.gatewayOrderId || payment.gatewayOrderId !== input.gatewayOrderId) {
       throw new ApiError('PAYMENT_FAILED', [{ field: 'gatewayOrderId', message: 'Gateway order ID mismatch' }]);
     }
 
-    if (!verifyGatewaySignature(input.gatewayOrderId, input.gatewayPaymentId, input.signature)) {
+    if (
+      !verifyCheckoutSignature({
+        gatewayOrderId: input.gatewayOrderId,
+        gatewayPaymentId: input.gatewayPaymentId,
+        signature: input.signature,
+      })
+    ) {
       await tx.payment.update({
         where: { id: payment.id },
         data: { status: 'FAILED', failureReason: 'Signature verification failed' },
@@ -619,41 +780,64 @@ export async function verifyOrderPayment(customerId, orderId, input, prisma = ge
       throw new ApiError('PAYMENT_FAILED');
     }
 
-    const now = new Date();
-    await tx.payment.update({
+    return markPaymentCaptured(tx, order, payment, {
+      gatewayPaymentId: input.gatewayPaymentId,
+      gatewayMethod: input.gatewayMethod,
+      actorType: 'CUSTOMER',
+      actorId: customerId,
+      note: `Online payment verified (${input.gatewayPaymentId})`,
+    });
+  });
+}
+
+export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, prisma = getPrisma()) {
+  if (!verifyWebhookSignature(rawBody, signatureHeader)) {
+    throw new ApiError('PAYMENT_FAILED', null, null, 'Invalid Razorpay webhook signature.');
+  }
+
+  const eventName = String(bodyObj?.event || '');
+  const paymentEntity = bodyObj?.payload?.payment?.entity;
+  const orderEntity = bodyObj?.payload?.order?.entity;
+  const gatewayOrderId = paymentEntity?.order_id || orderEntity?.id;
+  const gatewayPaymentId = paymentEntity?.id || null;
+
+  if (!gatewayOrderId) {
+    return { handled: false, reason: 'No gateway order ID in webhook payload.' };
+  }
+
+  const payment = await prisma.payment.findFirst({
+    where: { gatewayOrderId },
+    include: { order: true },
+  });
+  if (!payment || !payment.order) {
+    return { handled: false, reason: 'No matching payment record found.' };
+  }
+
+  if (eventName === 'payment.captured' || eventName === 'order.paid') {
+    await prisma.$transaction(async (tx) => {
+      await markPaymentCaptured(tx, payment.order, payment, {
+        gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId || `wh_${gatewayOrderId}`,
+        gatewayMethod: paymentEntity?.method || 'online',
+        actorType: 'SYSTEM',
+        actorId: null,
+        note: `Captured via Razorpay webhook (${eventName})`,
+      });
+    });
+    return { handled: true, event: eventName, status: 'PAID' };
+  }
+
+  if (eventName === 'payment.failed') {
+    await prisma.payment.update({
       where: { id: payment.id },
       data: {
-        status: 'PAID',
-        gatewayPaymentId: input.gatewayPaymentId,
-        gatewayMethod: input.gatewayMethod || 'upi',
-        paidAt: now,
+        status: 'FAILED',
+        failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
       },
     });
+    return { handled: true, event: eventName, status: 'FAILED' };
+  }
 
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: 'PLACED' },
-    });
-
-    await tx.orderStatusHistory.create({
-      data: {
-        orderId: order.id,
-        fromStatus: 'PAYMENT_PENDING',
-        toStatus: 'PLACED',
-        note: `Online payment verified (${input.gatewayPaymentId})`,
-        changedByType: 'CUSTOMER',
-        changedById: BigInt(customerId),
-      },
-    });
-
-    await issueOrderInvoice(tx, order.id);
-
-    const hydrated = await tx.order.findFirst({
-      where: { id: order.id },
-      include: fullOrderInclude,
-    });
-    return serializeOrder(hydrated, { includeHistory: true });
-  });
+  return { handled: true, event: eventName, ignored: true };
 }
 
 export async function listCustomerOrders(customerId, { page = 1, limit = 20, status } = {}, prisma = getPrisma()) {

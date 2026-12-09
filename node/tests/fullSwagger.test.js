@@ -73,6 +73,7 @@ describe('E-Commerce App Swagger', () => {
       '/api/v1/coupons/validate',
       '/api/v1/customer/checkout/quote',
       '/api/v1/customer/orders',
+      '/api/v1/customer/orders/{id}/payment',
       '/api/v1/customer/orders/{id}/verify-payment',
       '/api/v1/customer/orders/{id}',
       '/api/v1/customer/orders/{id}/cancel',

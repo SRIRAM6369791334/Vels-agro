@@ -35,6 +35,7 @@ import { customerOpenApi } from './docs/customerOpenApi.js';
 import { appOpenApi } from './docs/appOpenApi.js';
 import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
+import { handleRazorpayWebhook } from './services/orderService.js';
 
 const app = express();
 
@@ -127,8 +128,17 @@ const apiLimiter = rateLimit({
 app.use('/api/v1/', apiLimiter);
 app.use('/api/v1/customer', customerGate, customerErrorMiddleware);
 
-// 5. Body Parsers
-app.use(express.json({ limit: '10mb' }));
+// 5. Body Parsers (retain raw buffer for webhook signature verification)
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, res, buf) => {
+      if (req.originalUrl && req.originalUrl.startsWith('/api/v1/webhooks/')) {
+        req.rawBody = buf;
+      }
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // 6. Base Health & Root Routes
@@ -221,6 +231,14 @@ app.use('/api/v1/products', publicProductRoutes);
 app.use('/api/v1/storefront', publicStorefrontRoutes);
 app.use('/api/v1/coupons', publicCouponRoutes);
 app.use('/api/v1/orders', publicOrderRoutes);
+app.post('/api/v1/webhooks/razorpay', async (req, res) => {
+  try {
+    const result = await handleRazorpayWebhook(req.rawBody, req.get('X-Razorpay-Signature'), req.body);
+    return sendSuccess(res, 200, 'Webhook processed.', result);
+  } catch (err) {
+    return sendError(res, err.statusCode || 400, err.message || 'Invalid Razorpay webhook.');
+  }
+});
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/auth', authRoutes);
