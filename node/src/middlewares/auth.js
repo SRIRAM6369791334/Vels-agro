@@ -25,7 +25,7 @@ export const authenticate = async (req, res, next) => {
     let decoded;
 
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     } catch (jwtErr) {
       if (jwtErr.name === 'TokenExpiredError') {
         return sendError(res, 401, 'Token has expired. Please login again.');
@@ -111,7 +111,10 @@ export const authenticate = async (req, res, next) => {
  * Guard for Superadmin only routes
  */
 export const requireSuperAdmin = (req, res, next) => {
-  if (!req.user || req.user.user_type !== 'SUPER_ADMIN') {
+  if (!req.user) {
+    return sendError(res, 401, 'Unauthenticated user.');
+  }
+  if (req.user.user_type !== 'SUPER_ADMIN') {
     return sendError(res, 403, 'Access denied. Superadmin privileges required.');
   }
   next();

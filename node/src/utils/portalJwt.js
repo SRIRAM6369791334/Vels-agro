@@ -11,6 +11,7 @@ export function signAccessToken(user, sessionId) {
     },
     portalEnv.accessSecret,
     {
+      algorithm: 'HS256',
       subject: String(user.id),
       expiresIn: portalEnv.accessTtl,
     },
@@ -18,7 +19,7 @@ export function signAccessToken(user, sessionId) {
 }
 
 export function verifyAccessToken(token) {
-  const payload = jwt.verify(token, portalEnv.accessSecret);
+  const payload = jwt.verify(token, portalEnv.accessSecret, { algorithms: ['HS256'] });
   if (payload.tokenType !== 'portal-access') {
     throw new Error('Invalid token type');
   }

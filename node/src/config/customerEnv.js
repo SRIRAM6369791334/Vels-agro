@@ -37,6 +37,9 @@ const customerEnv = {
     return process.env.SMS_PROVIDER?.trim() || 'none';
   },
   get devDefaultOtp() {
+    if (this.isProduction) {
+      return null;
+    }
     const raw = process.env.DEV_DEFAULT_OTP?.trim();
     if (raw) {
       if (/^(off|false|none)$/i.test(raw)) {

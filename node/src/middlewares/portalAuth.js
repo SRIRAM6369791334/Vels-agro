@@ -66,7 +66,10 @@ export const portalAuthenticate = portalAsyncHandler(async (req, res, next) => {
 
 export function portalAuthorize(...roles) {
   return (req, res, next) => {
-    if (!roles.includes(req.user?.role)) {
+    if (!req.user) {
+      return next(portalUnauthorized('Authentication is required'));
+    }
+    if (!roles.includes(req.user.role)) {
       return next(portalForbidden('You do not have permission for this action'));
     }
     return next();

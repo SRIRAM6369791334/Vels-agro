@@ -15,9 +15,9 @@ export async function sendOtpSms(mobile, otp) {
   if (override) {
     return override(mobile, otp);
   }
-  if (customerEnv.smsProvider === 'console' && (!customerEnv.isProduction || Boolean(customerEnv.devDefaultOtp))) {
+  if (customerEnv.smsProvider === 'console' && !customerEnv.isProduction) {
     console.log(`[DEV ONLY] OTP for ${mobile}: ${otp}`);
     return { messageId: null };
   }
-  throw new Error('No SMS provider is configured');
+  throw new Error('No SMS provider is configured for this environment');
 }

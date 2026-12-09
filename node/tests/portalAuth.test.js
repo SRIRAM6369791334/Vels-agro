@@ -177,6 +177,17 @@ async function resetMock() {
         Object.assign(record, data);
         return record;
       }),
+      updateMany: spy(async ({ where, data }) => {
+        let count = 0;
+        for (const item of resets) {
+          if (where.id !== undefined && item.id !== where.id) continue;
+          if (where.userId !== undefined && item.userId !== where.userId) continue;
+          if (where.usedAt === null && item.usedAt !== null) continue;
+          Object.assign(item, data);
+          count += 1;
+        }
+        return { count };
+      }),
     },
     $transaction: spy(async (argument) => {
       if (Array.isArray(argument)) {

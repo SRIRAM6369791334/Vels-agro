@@ -292,18 +292,24 @@ export async function forgotPassword(payload) {
   }
 
   const token = randomBytes(32).toString('hex');
+  const now = new Date();
+
+  await prisma.passwordResetRequest.updateMany({
+    where: { userId: user.id, usedAt: null },
+    data: { usedAt: now },
+  });
 
   await prisma.passwordResetRequest.create({
     data: {
       userId: user.id,
       tokenHash: hashResetToken(token),
-      expiresAt: new Date(Date.now() + portalEnv.passwordResetTtlMs),
+      expiresAt: new Date(now.getTime() + portalEnv.passwordResetTtlMs),
     },
   });
 
   const response = { queued: true, message: genericMessage };
 
-  if (portalEnv.nodeEnv !== 'production') {
+  if (portalEnv.nodeEnv === 'test') {
     response.resetToken = token;
   }
 
