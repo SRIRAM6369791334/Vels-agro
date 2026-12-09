@@ -1,6 +1,7 @@
 import express from 'express';
 import { portalAuthenticate } from '../middlewares/portalAuth.js';
 import { portalValidate } from '../middlewares/portalValidate.js';
+import { authTightLimiter } from '../middlewares/securityLimits.js';
 import * as portalAuthController from '../controllers/portalAuthController.js';
 import {
   changePasswordSchema,
@@ -13,10 +14,10 @@ import {
 
 const router = express.Router();
 
-router.post('/login', portalValidate(loginSchema), portalAuthController.login);
+router.post('/login', authTightLimiter, portalValidate(loginSchema), portalAuthController.login);
 router.post('/refresh', portalValidate(refreshSchema), portalAuthController.refresh);
-router.post('/forgot-password', portalValidate(forgotPasswordSchema), portalAuthController.forgotPassword);
-router.post('/reset-password', portalValidate(resetPasswordSchema), portalAuthController.resetPassword);
+router.post('/forgot-password', authTightLimiter, portalValidate(forgotPasswordSchema), portalAuthController.forgotPassword);
+router.post('/reset-password', authTightLimiter, portalValidate(resetPasswordSchema), portalAuthController.resetPassword);
 
 router.get('/me', portalAuthenticate, portalAuthController.me);
 router.put('/password', portalAuthenticate, portalValidate(changePasswordSchema), portalAuthController.changePassword);

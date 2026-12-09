@@ -11,13 +11,14 @@ import {
 } from '../controllers/authController.js';
 import { authenticate } from '../middlewares/auth.js';
 import { validate } from '../middlewares/validate.js';
+import { authTightLimiter } from '../middlewares/securityLimits.js';
 import { loginSchema, updateProfileSchema } from '../validators/authValidator.js';
 
 const router = express.Router();
 
-router.post('/login', validate(loginSchema), unifiedLogin);
-router.post('/admin/login', validate(loginSchema), adminLogin);
-router.post('/dashboard/login', validate(loginSchema), dashboardLogin);
+router.post('/login', authTightLimiter, validate(loginSchema), unifiedLogin);
+router.post('/admin/login', authTightLimiter, validate(loginSchema), adminLogin);
+router.post('/dashboard/login', authTightLimiter, validate(loginSchema), dashboardLogin);
 router.post('/logout', authenticate, logout);
 router.get('/me', authenticate, getMe);
 router.put('/me', authenticate, validate(updateProfileSchema), updateMe);

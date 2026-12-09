@@ -130,8 +130,10 @@ const apiLimiter = rateLimit({
   max: env.RATE_LIMIT_MAX,
   standardHeaders: true,
   legacyHeaders: false,
-  // The customer app has its own limits (see customerHttp.js).
-  skip: (req) => req.originalUrl.startsWith('/api/v1/customer'),
+  // Customer routes enforce granular limits in customerHttp.js; payment webhooks must never be dropped by IP caps.
+  skip: (req) =>
+    req.originalUrl.startsWith('/api/v1/customer') ||
+    req.originalUrl.startsWith('/api/v1/webhooks/'),
   message: {
     success: false,
     statusCode: 429,

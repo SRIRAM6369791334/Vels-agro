@@ -1,6 +1,7 @@
 import express from 'express';
 import { customerAuthenticate, extractGuestSessionId, resolveCustomerOrGuest } from '../middlewares/customerAuth.js';
 import { customerErrorMiddleware, customerLimit, limit, validate } from '../middlewares/customerHttp.js';
+import { checkoutOrderLimiter, couponValidateLimiter } from '../middlewares/securityLimits.js';
 import * as auth from '../services/customerAuthService.js';
 import * as account from '../services/customerAccountService.js';
 import * as cartWishlist from '../services/cartWishlistService.js';
@@ -70,7 +71,7 @@ router.patch(
 router.delete('/cart/items/:id', signedIn, validate(storeSchema.cartItemIdParamSchema, 'params'), async (req, res) =>
   ok(res, await cartWishlist.removeCartItem(actor(req), id(req))));
 router.delete('/cart', signedIn, async (req, res) => ok(res, await cartWishlist.clearCart(actor(req))));
-router.post('/cart/validate-coupon', signedIn, validate(storeSchema.validateCouponSchema), validatePublicCoupon);
+router.post('/cart/validate-coupon', signedIn, couponValidateLimiter, validate(storeSchema.validateCouponSchema), validatePublicCoupon);
 
 // Wishlist (Authenticated Customer only)
 router.get('/wishlist', signedIn, async (req, res) => ok(res, await cartWishlist.getWishlist(actor(req))));
@@ -90,9 +91,9 @@ router.get('/coupons', resolveCustomerOrGuest({ allowAnonymous: true }), listPub
 // Checkout, Orders, Payments & Invoices (API-C038 to C047)
 router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchema), async (req, res) =>
   ok(res, await orderService.getCheckoutQuote(req.customer.id, body(req))));
-router.post('/orders', signedIn, validate(orderSchema.placeOrderSchema), async (req, res) =>
+router.post('/orders', signedIn, checkoutOrderLimiter, validate(orderSchema.placeOrderSchema), async (req, res) =>
   ok(res, await orderService.placeOrder(req.customer.id, body(req), req.get('Idempotency-Key')), 201));
-router.post('/orders/:id/payment', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
+router.post('/orders/:id/payment', signedIn, checkoutOrderLimiter, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
   ok(res, await orderService.retryOrderPayment(req.customer.id, id(req))));
 router.post(
   '/orders/:id/verify-payment',
