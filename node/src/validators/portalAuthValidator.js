@@ -2,9 +2,9 @@ import { z } from 'zod';
 
 export const loginSchema = z
   .object({
-    email: z.string().email('Email must be valid').optional(),
-    phone: z.string().min(1, 'Phone is required when email is absent').optional(),
-    password: z.string().min(1, 'Password is required'),
+    email: z.string().email('Email must be valid').max(191).optional(),
+    phone: z.string().min(1, 'Phone is required when email is absent').max(30).optional(),
+    password: z.string().min(1, 'Password is required').max(128),
     rememberMe: z.boolean().optional().default(false),
   })
   .refine((value) => Boolean(value.email || value.phone), {
@@ -12,15 +12,15 @@ export const loginSchema = z
     path: ['email'],
   });
 
-export const refreshSchema = z.object({
-  refreshToken: z.string().min(1, 'Refresh token is required'),
+export const refreshSchema = z.strictObject({
+  refreshToken: z.string().min(1, 'Refresh token is required').max(512),
 });
 
 export const changePasswordSchema = z
-  .object({
-    currentPassword: z.string().min(1, 'Current password is required'),
-    newPassword: z.string().min(8, 'New password must be at least 8 characters'),
-    confirmPassword: z.string().min(1, 'Confirm password is required'),
+  .strictObject({
+    currentPassword: z.string().min(1, 'Current password is required').max(128),
+    newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+    confirmPassword: z.string().min(1, 'Confirm password is required').max(128),
   })
   .refine((value) => value.newPassword === value.confirmPassword, {
     message: 'New password and confirmation must match',
@@ -28,9 +28,9 @@ export const changePasswordSchema = z
   });
 
 export const forgotPasswordSchema = z
-  .object({
-    email: z.string().email('Email must be valid').optional(),
-    phone: z.string().min(1, 'Phone is required when email is absent').optional(),
+  .strictObject({
+    email: z.string().email('Email must be valid').max(191).optional(),
+    phone: z.string().min(1, 'Phone is required when email is absent').max(30).optional(),
   })
   .refine((value) => Boolean(value.email || value.phone), {
     message: 'Email or phone is required',
@@ -38,10 +38,10 @@ export const forgotPasswordSchema = z
   });
 
 export const resetPasswordSchema = z
-  .object({
-    token: z.string().min(1, 'Reset token is required'),
-    newPassword: z.string().min(8, 'New password must be at least 8 characters'),
-    confirmPassword: z.string().min(1, 'Confirm password is required'),
+  .strictObject({
+    token: z.string().min(1, 'Reset token is required').max(512),
+    newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128),
+    confirmPassword: z.string().min(1, 'Confirm password is required').max(128),
   })
   .refine((value) => value.newPassword === value.confirmPassword, {
     message: 'New password and confirmation must match',
@@ -49,5 +49,5 @@ export const resetPasswordSchema = z
   });
 
 export const sessionIdParamSchema = z.object({
-  id: z.string().min(1, 'Session id is required'),
+  id: z.string().min(1, 'Session id is required').max(64),
 });

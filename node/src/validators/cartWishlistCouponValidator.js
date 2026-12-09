@@ -97,9 +97,9 @@ export const updateCouponSchema = z
     title: z.string().trim().min(2).max(150).optional(),
     description: z.string().trim().max(255).nullable().optional(),
     discountType: z.enum(['FLAT', 'PERCENT']).optional(),
-    discountValue: z.coerce.number().positive().optional(),
-    minOrderAmount: z.coerce.number().min(0).optional(),
-    maxDiscountAmount: z.union([z.coerce.number().positive(), z.null()]).optional(),
+    discountValue: z.coerce.number().positive().max(9999999).optional(),
+    minOrderAmount: z.coerce.number().min(0).max(9999999).optional(),
+    maxDiscountAmount: z.union([z.coerce.number().positive().max(9999999), z.null()]).optional(),
     audience: z.enum(['ALL', 'CUSTOMER', 'PARTNER_REFERRALS']).optional(),
     customerId: optionalNullablePositiveId,
     partnerId: optionalNullablePositiveId,
@@ -107,8 +107,16 @@ export const updateCouponSchema = z
     productId: optionalNullablePositiveId,
     usageLimitTotal: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
     usageLimitPerCustomer: z.coerce.number().int().min(1).max(1000).optional(),
-    startsAt: z.string().min(8).optional(),
-    endsAt: z.string().min(8).optional(),
+    startsAt: z
+      .string()
+      .min(8)
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Invalid startsAt date')
+      .optional(),
+    endsAt: z
+      .string()
+      .min(8)
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Invalid endsAt date')
+      .optional(),
     isActive: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, 'Send at least one field to update');

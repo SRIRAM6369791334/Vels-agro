@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalHttpsUrl } from './urlHelper.js';
 
 const optionalTrimmed = (max) =>
   z
@@ -53,7 +54,7 @@ export const createCategorySchema = z.object({
   icon: optionalTrimmed(40),
   accentColor: hexColorField,
   imageDataUrl: z.string().trim().min(1).optional().nullable(),
-  imageUrl: optionalTrimmed(500),
+  imageUrl: optionalHttpsUrl(500, 'Image URL'),
   sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
   isFeatured: z.boolean().default(false),
   isActive: z.boolean().default(true),
@@ -69,7 +70,7 @@ export const updateCategorySchema = z
     icon: optionalTrimmed(40),
     accentColor: hexColorField,
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
-    imageUrl: optionalTrimmed(500),
+    imageUrl: optionalHttpsUrl(500, 'Image URL'),
     clearImage: z.boolean().optional(),
     sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
     isFeatured: z.boolean().optional(),
@@ -86,7 +87,7 @@ export const createSubcategorySchema = z.object({
   implementType: optionalTrimmed(120),
   minHPRange: optionalTrimmed(60),
   imageDataUrl: z.string().trim().min(1).optional().nullable(),
-  imageUrl: optionalTrimmed(500),
+  imageUrl: optionalHttpsUrl(500, 'Image URL'),
   sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
   isActive: z.boolean().default(true),
 });
@@ -101,7 +102,7 @@ export const updateSubcategorySchema = z
     implementType: optionalTrimmed(120),
     minHPRange: optionalTrimmed(60),
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
-    imageUrl: optionalTrimmed(500),
+    imageUrl: optionalHttpsUrl(500, 'Image URL'),
     clearImage: z.boolean().optional(),
     sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
     isActive: z.boolean().optional(),

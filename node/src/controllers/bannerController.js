@@ -422,10 +422,6 @@ export async function serveBannerImage(req, res) {
       return res.status(200).send(buffer);
     }
 
-    if (row.imageUrl) {
-      return res.redirect(302, row.imageUrl);
-    }
-
     return sendError(res, 404, 'Banner image not available.');
   } catch (err) {
     console.error('serveBannerImage error:', err);

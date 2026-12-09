@@ -8,10 +8,9 @@ export const createDashboardUserSchema = z
       .email('Please provide a valid email address')
       .max(191, 'Email cannot exceed 191 characters'),
     password: z
-      .string()
-      .min(6, 'Password must be at least 6 characters long')
-      .max(128, 'Password cannot exceed 128 characters')
-      .optional(),
+      .string({ required_error: 'Password is required' })
+      .min(8, 'Password must be at least 8 characters long')
+      .max(128, 'Password cannot exceed 128 characters'),
     first_name: z
       .string({ required_error: 'first_name is required' })
       .trim()
@@ -66,7 +65,7 @@ export const resetPasswordSchema = z
   .object({
     new_password: z
       .string({ required_error: 'new_password is required' })
-      .min(6, 'new_password must be at least 6 characters long')
+      .min(8, 'new_password must be at least 8 characters long')
       .max(128, 'new_password cannot exceed 128 characters')
   })
   .strict();
@@ -82,6 +81,6 @@ export const statusSchema = z
 
 export const idParamSchema = z
   .object({
-    id: z.string().regex(/^\d+$/, 'ID in URL must be a valid numeric integer (e.g. /1, /2)')
+    id: z.string().regex(/^[1-9]\d{0,17}$/, 'ID in URL must be a valid positive integer (e.g. /1, /2)')
   })
   .strict();

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -47,6 +48,18 @@ const proxyHops = trustProxyRaw ? Number(trustProxyRaw) : process.env.RENDER ? 1
 if (Number.isInteger(proxyHops) && proxyHops > 0) {
   app.set('trust proxy', proxyHops);
 }
+
+// Global Request-Id & security headers for all routes
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  const given = req.get('X-Request-Id');
+  const reqId = /^[A-Za-z0-9._-]{1,64}$/.test(given ?? '') ? given : randomUUID();
+  req.requestId = reqId;
+  res.set('X-Request-Id', reqId);
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 
 // 1. Gzip/Brotli Payload Compression
 app.use(compression());
@@ -129,10 +142,21 @@ const apiLimiter = rateLimit({
 app.use('/api/v1/', apiLimiter);
 app.use('/api/v1/customer', customerGate, customerErrorMiddleware);
 
-// 5. Body Parsers (retain raw buffer for webhook signature verification)
+// 5. Body Parsers: 10mb strictly for admin base64 image-upload endpoints; 256kb everywhere else
+const uploadJsonParser = express.json({ limit: '10mb' });
+app.use(
+  [
+    '/api/v1/admin/banners',
+    '/api/v1/admin/brands',
+    '/api/v1/admin/categories',
+    '/api/v1/admin/subcategories',
+    '/api/v1/admin/products',
+  ],
+  uploadJsonParser
+);
 app.use(
   express.json({
-    limit: '10mb',
+    limit: '256kb',
     verify: (req, res, buf) => {
       if (req.originalUrl && req.originalUrl.startsWith('/api/v1/webhooks/')) {
         req.rawBody = buf;
@@ -140,7 +164,7 @@ app.use(
     },
   })
 );
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
 // 6. Base Health & Root Routes
 app.get('/', (req, res) => {
@@ -267,7 +291,9 @@ app.use((err, req, res, next) => {
   console.error('Unhandled Application Error:', err);
 
   const statusCode = err.statusCode || (err.message && err.message.includes('CORS') ? 403 : 500);
-  return sendError(res, statusCode, err.message || 'Internal Server Error');
+  const safeMessage =
+    env.isProduction && statusCode >= 500 ? 'Internal Server Error' : err.message || 'Internal Server Error';
+  return sendError(res, statusCode, safeMessage);
 });
 
 export default app;

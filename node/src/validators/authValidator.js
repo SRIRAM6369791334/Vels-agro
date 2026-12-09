@@ -13,3 +13,14 @@ export const loginSchema = z
       .max(128, 'Password cannot exceed 128 characters')
   })
   .strict(); // Disallows unexpected extra fields
+
+export const updateProfileSchema = z
+  .object({
+    first_name: z.string().trim().min(1).max(100).optional(),
+    last_name: z.string().trim().max(100).optional(),
+    name: z.string().trim().min(1).max(150).optional(),
+    phone: z.string().trim().max(20).optional(),
+    job_title: z.string().trim().max(100).optional(),
+    jobTitle: z.string().trim().max(100).optional(),
+  })
+  .strict();

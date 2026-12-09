@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalHttpsUrl } from './urlHelper.js';
 
 const positiveId = z.coerce
   .number()
@@ -78,7 +79,7 @@ export const adminOrderTransitionSchema = z.strictObject({
   note: z.string().trim().max(255).optional(),
   courierName: z.string().trim().max(100).optional(),
   trackingNumber: z.string().trim().max(100).optional(),
-  trackingUrl: z.string().trim().max(500).optional(),
+  trackingUrl: optionalHttpsUrl(500, 'Tracking URL'),
 });
 
 export const adminOrderPaymentUpdateSchema = z.strictObject({

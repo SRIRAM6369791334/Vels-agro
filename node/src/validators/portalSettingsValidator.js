@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
 export const dealershipCodeParamSchema = z.object({
-  dealerCode: z.string().min(1, 'Dealer code is required'),
+  dealerCode: z.string().min(1, 'Dealer code is required').max(60),
 });
 
 export const dealershipUpdateSchema = z
-  .object({
+  .strictObject({
     tradeName: z.string().min(1).max(180).optional(),
     legalName: z.string().min(1).max(180).optional(),
     gstin: z.string().max(20).optional(),
@@ -33,7 +33,7 @@ export const settlementIdParamSchema = z.object({
 });
 
 export const settlementUpdateSchema = z
-  .object({
+  .strictObject({
     accountNumber: z.string().min(1).max(50).optional(),
     holderName: z.string().min(1).max(180).optional(),
     bankName: z.string().min(1).max(120).optional(),
@@ -42,7 +42,7 @@ export const settlementUpdateSchema = z
     accountType: z.string().min(1).max(80).optional(),
     upiId: z.string().max(120).optional(),
     autoSchedule: z.string().max(80).optional(),
-    minThreshold: z.coerce.number().min(0).optional(),
+    minThreshold: z.coerce.number().min(0).max(99999999).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one settlement field is required',
@@ -50,10 +50,10 @@ export const settlementUpdateSchema = z
   });
 
 export const salesTargetPeriodParamSchema = z.object({
-  period: z.string().regex(/^\d{4}-\d{2}$/, 'Period must use YYYY-MM format'),
+  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Period must use valid YYYY-MM format'),
 });
 
-export const salesTargetUpdateSchema = z.object({
-  targetAmount: z.coerce.number().positive('Target amount must be greater than zero'),
+export const salesTargetUpdateSchema = z.strictObject({
+  targetAmount: z.coerce.number().positive('Target amount must be greater than zero').max(999999999),
   userId: z.coerce.number().int().positive().optional(),
 });

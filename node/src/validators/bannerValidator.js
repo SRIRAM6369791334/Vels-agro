@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BANNER_LINK_TYPES, BANNER_PLACEMENTS } from '../utils/bannerDeepLink.js';
+import { optionalHttpsUrl } from './urlHelper.js';
 
 const optionalTrimmedString = (max, message) =>
   z.preprocess(
@@ -12,20 +13,7 @@ const optionalTrimmedString = (max, message) =>
     z.string().max(max, message).nullable().optional()
   );
 
-const optionalHttpUrl = z.preprocess(
-  (value) => {
-    if (value === undefined) return undefined;
-    if (value === null) return null;
-    const trimmed = String(value).trim();
-    return trimmed === '' ? null : trimmed;
-  },
-  z
-    .string()
-    .max(500, 'Image URL must not exceed 500 characters')
-    .refine((val) => /^https?:\/\//i.test(val), 'Image URL must start with http:// or https://')
-    .nullable()
-    .optional()
-);
+const optionalHttpUrl = optionalHttpsUrl(500, 'Image URL');
 
 const bannerFields = {
   title: z
@@ -51,7 +39,7 @@ const bannerFields = {
 
 export const bannerIdParamSchema = z
   .object({
-    id: z.string().regex(/^\d+$/, 'Banner ID must be a positive integer'),
+    id: z.string().regex(/^[1-9]\d{0,17}$/, 'Banner ID must be a positive integer'),
   })
   .strict();
 

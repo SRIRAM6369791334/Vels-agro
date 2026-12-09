@@ -20,7 +20,7 @@ const LINK_SEGMENT_MAP = {
   DEALER: 'dealers',
 };
 
-const SAFE_DEEP_LINK_RE = /^(velsagro:\/\/|https?:\/\/|\/)/i;
+const SAFE_DEEP_LINK_RE = /^(velsagro:\/\/[a-z0-9/_-]+|https:\/\/[^\s]+|\/(?!\/)[^\s]*)$/i;
 
 export function resolveBannerDeepLink({ linkType, linkTargetId, deepLink } = {}) {
   const normalizedType = String(linkType || 'NONE').trim().toUpperCase();
@@ -47,7 +47,7 @@ export function resolveBannerDeepLink({ linkType, linkTargetId, deepLink } = {})
     if (!SAFE_DEEP_LINK_RE.test(trimmedCustom) || trimmedCustom.length > 500) {
       return {
         ok: false,
-        error: 'Custom deep link must start with velsagro://, https://, http://, or /.',
+        error: 'Custom deep link must start with velsagro://, https://, or a single leading /.',
       };
     }
     return {
@@ -77,10 +77,10 @@ export function resolveBannerDeepLink({ linkType, linkTargetId, deepLink } = {})
 
   let resolvedDeepLink = canonicalDeepLink;
   if (trimmedCustom) {
-    if (!/^(velsagro:\/\/|\/)/i.test(trimmedCustom) || trimmedCustom.length > 500) {
+    if (!/^(velsagro:\/\/[a-z0-9/_-]+|\/(?!\/)[^\s]*)$/i.test(trimmedCustom) || trimmedCustom.length > 500) {
       return {
         ok: false,
-        error: 'Deep link override must start with velsagro:// or /.',
+        error: 'Deep link override must start with velsagro:// or a single leading /.',
       };
     }
     resolvedDeepLink = trimmedCustom;

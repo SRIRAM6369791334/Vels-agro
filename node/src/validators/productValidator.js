@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalHttpsUrl } from './urlHelper.js';
 
 const positiveIdString = z.string().regex(/^[1-9]\d{0,17}$/, 'Id must be a positive integer');
 
@@ -46,14 +47,19 @@ const specificationItemSchema = z.object({
 const specificationsSchema = z
   .union([
     z.array(specificationItemSchema).max(30),
-    z.record(z.string().trim().min(1).max(80), z.union([z.string(), z.number(), z.boolean()])),
+    z
+      .record(
+        z.string().trim().min(1).max(80),
+        z.union([z.string().max(240), z.number().finite(), z.boolean()])
+      )
+      .refine((obj) => Object.keys(obj).length <= 30, 'Specifications cannot exceed 30 entries'),
     z.null(),
   ])
   .optional();
 
 const productImageInputSchema = z.object({
   imageDataUrl: z.string().trim().min(1).optional().nullable(),
-  imageUrl: optionalTrimmed(500),
+  imageUrl: optionalHttpsUrl(500, 'Image URL'),
   isPrimary: z.boolean().optional(),
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
 });
@@ -86,24 +92,24 @@ export const createProductSchema = z
     specifications: specificationsSchema,
     compatibleModels: optionalTrimmed(1000),
     hsnCode: optionalTrimmed(16),
-    mrp: z.coerce.number().positive('MRP must be greater than 0'),
-    sellingPrice: z.coerce.number().positive('Selling price must be greater than 0'),
-    wholesalePrice: z.coerce.number().min(0).nullable().optional(),
-    costPrice: z.coerce.number().min(0).nullable().optional(),
+    mrp: z.coerce.number().positive('MRP must be greater than 0').max(9999999),
+    sellingPrice: z.coerce.number().positive('Selling price must be greater than 0').max(9999999),
+    wholesalePrice: z.coerce.number().min(0).max(9999999).nullable().optional(),
+    costPrice: z.coerce.number().min(0).max(9999999).nullable().optional(),
     gstRate: z.coerce.number().min(0).max(100).default(18),
-    stockQty: z.coerce.number().int().min(0).default(0),
+    stockQty: z.coerce.number().int().min(0).max(999999).default(0),
     lowStockThreshold: z.coerce.number().int().min(0).max(99999).default(5),
-    weightKg: z.coerce.number().positive().default(1),
-    lengthCm: z.coerce.number().positive().default(10),
-    widthCm: z.coerce.number().positive().default(10),
-    heightCm: z.coerce.number().positive().default(10),
+    weightKg: z.coerce.number().positive().max(9999).default(1),
+    lengthCm: z.coerce.number().positive().max(9999).default(10),
+    widthCm: z.coerce.number().positive().max(9999).default(10),
+    heightCm: z.coerce.number().positive().max(9999).default(10),
     isReturnable: z.boolean().default(true),
     returnWindowDays: z.coerce.number().int().min(0).max(90).nullable().optional().default(7),
     sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
     isFeatured: z.boolean().default(false),
     isActive: z.boolean().default(true),
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
-    imageUrl: optionalTrimmed(500),
+    imageUrl: optionalHttpsUrl(500, 'Image URL'),
     images: z.array(productImageInputSchema).max(8).optional(),
   })
   .superRefine((data, ctx) => {
@@ -136,23 +142,23 @@ export const updateProductSchema = z
     specifications: specificationsSchema,
     compatibleModels: optionalTrimmed(1000),
     hsnCode: optionalTrimmed(16),
-    mrp: z.coerce.number().positive().optional(),
-    sellingPrice: z.coerce.number().positive().optional(),
-    wholesalePrice: z.coerce.number().min(0).nullable().optional(),
-    costPrice: z.coerce.number().min(0).nullable().optional(),
+    mrp: z.coerce.number().positive().max(9999999).optional(),
+    sellingPrice: z.coerce.number().positive().max(9999999).optional(),
+    wholesalePrice: z.coerce.number().min(0).max(9999999).nullable().optional(),
+    costPrice: z.coerce.number().min(0).max(9999999).nullable().optional(),
     gstRate: z.coerce.number().min(0).max(100).optional(),
     lowStockThreshold: z.coerce.number().int().min(0).max(99999).optional(),
-    weightKg: z.coerce.number().positive().optional(),
-    lengthCm: z.coerce.number().positive().optional(),
-    widthCm: z.coerce.number().positive().optional(),
-    heightCm: z.coerce.number().positive().optional(),
+    weightKg: z.coerce.number().positive().max(9999).optional(),
+    lengthCm: z.coerce.number().positive().max(9999).optional(),
+    widthCm: z.coerce.number().positive().max(9999).optional(),
+    heightCm: z.coerce.number().positive().max(9999).optional(),
     isReturnable: z.boolean().optional(),
     returnWindowDays: z.coerce.number().int().min(0).max(90).nullable().optional(),
     sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
     isFeatured: z.boolean().optional(),
     isActive: z.boolean().optional(),
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
-    imageUrl: optionalTrimmed(500),
+    imageUrl: optionalHttpsUrl(500, 'Image URL'),
     clearImage: z.boolean().optional(),
   })
   .refine((val) => Object.keys(val).length > 0, { message: 'Provide at least one field to update.' })
@@ -170,6 +176,8 @@ export const stockAdjustSchema = z.object({
   delta: z.coerce
     .number()
     .int('Delta must be an integer')
+    .min(-100000)
+    .max(100000)
     .refine((v) => v !== 0, 'Delta cannot be 0'),
   reason: z.string().trim().min(3, 'Reason must be at least 3 characters').max(255),
   reference: optionalTrimmed(120),
@@ -178,7 +186,7 @@ export const stockAdjustSchema = z.object({
 export const addProductImageSchema = z
   .object({
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
-    imageUrl: optionalTrimmed(500),
+    imageUrl: optionalHttpsUrl(500, 'Image URL'),
     isPrimary: z.boolean().optional().default(false),
     sortOrder: z.coerce.number().int().min(0).max(999).optional(),
   })
