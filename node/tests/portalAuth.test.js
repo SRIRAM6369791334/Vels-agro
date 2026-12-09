@@ -141,6 +141,7 @@ async function resetMock() {
       updateMany: spy(async ({ where, data }) => {
         let count = 0;
         for (const session of sessions) {
+          if (typeof where.id === 'string' && session.id !== where.id) continue;
           if (where.userId && session.userId !== where.userId) continue;
           if (where.id?.not && session.id === where.id.not) continue;
           if (where.revokedAt === null && session.revokedAt !== null) continue;

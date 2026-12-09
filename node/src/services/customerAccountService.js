@@ -22,7 +22,21 @@ export async function getProfile(customerId) {
 }
 
 export async function updateProfile(customerId, changes) {
-  await getPrisma().customer.update({ where: { id: customerId }, data: changes });
+  const prisma = getPrisma();
+  const data = { ...changes };
+  if (Object.prototype.hasOwnProperty.call(data, 'email')) {
+    if (data.email) {
+      const taken = await prisma.customer.findFirst({
+        where: { email: data.email, id: { not: customerId }, status: { not: 'DELETED' } },
+        select: { id: true },
+      });
+      if (taken) {
+        throw new ApiError('ALREADY_EXISTS', [{ field: 'email', message: 'Email is already registered to another account' }]);
+      }
+    }
+    data.emailVerifiedAt = null;
+  }
+  await prisma.customer.update({ where: { id: customerId }, data });
   return getProfile(customerId);
 }
 

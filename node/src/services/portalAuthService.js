@@ -141,10 +141,13 @@ export async function refresh(payload, req) {
   }
 
   return prisma.$transaction(async (tx) => {
-    await tx.userSession.update({
-      where: { id: session.id },
+    const claimed = await tx.userSession.updateMany({
+      where: { id: session.id, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    if (claimed.count !== 1) {
+      throw new PortalError(401, 'Refresh token is invalid or expired', 'INVALID_REFRESH_TOKEN');
+    }
 
     return issueSession(session.user, session.rememberMe, req, tx);
   });
@@ -336,20 +339,23 @@ export async function resetPassword(payload) {
   const passwordHash = await hashPassword(payload.newPassword);
   const now = new Date();
 
-  await prisma.$transaction([
-    prisma.passwordResetRequest.update({
-      where: { id: resetRequest.id },
+  await prisma.$transaction(async (tx) => {
+    const claimed = await tx.passwordResetRequest.updateMany({
+      where: { id: resetRequest.id, usedAt: null },
       data: { usedAt: now },
-    }),
-    prisma.user.update({
+    });
+    if (claimed.count !== 1) {
+      throw new PortalError(400, 'Reset token is invalid or expired', 'INVALID_RESET_TOKEN');
+    }
+    await tx.user.update({
       where: { id: resetRequest.userId },
       data: { passwordHash },
-    }),
-    prisma.userSession.updateMany({
+    });
+    await tx.userSession.updateMany({
       where: { userId: resetRequest.userId, revokedAt: null },
       data: { revokedAt: now },
-    }),
-  ]);
+    });
+  });
 
   return { passwordReset: true, sessionsRevoked: true };
 }
