@@ -156,6 +156,7 @@ model PartnerProfile {
 
   customers Customer[]
   coupons   Coupon[]
+  orders    Order[]
 
   @@index([status, partnerType])
   @@map("partner_profiles")
@@ -182,6 +183,7 @@ model Customer {
   wishlistItems     WishlistItem[]
   coupons           Coupon[]
   couponRedemptions CouponRedemption[]
+  orders            Order[]
 
   @@index([email])
   @@index([referrerPartnerId])
@@ -450,6 +452,7 @@ model Product {
   cartItems      CartItem[]
   wishlistItems  WishlistItem[]
   coupons        Coupon[]
+  orderItems     OrderItem[]
 
   @@index([brandId, isActive, sortOrder])
   @@index([categoryId, subcategoryId, isActive])
@@ -595,11 +598,180 @@ model CouponRedemption {
   customerId     BigInt    @map("customer_id") @db.UnsignedBigInt
   customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
   orderId        BigInt?   @map("order_id") @db.UnsignedBigInt
+  order          Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
   discountAmount Decimal   @map("discount_amount") @db.Decimal(12, 2)
   releasedAt     DateTime? @map("released_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   @@index([couponId, customerId, releasedAt])
   @@index([customerId, createdAt])
+  @@index([orderId])
   @@map("coupon_redemptions")
+}
+
+// ---- Checkout, Orders, Payments & GST Invoices (Direct Products Only) ----
+
+model Order {
+  id                  BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  orderNumber         String          @unique @map("order_number") @db.VarChar(32)
+  customerId          BigInt          @map("customer_id") @db.UnsignedBigInt
+  customer            Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  referrerPartnerId   BigInt?         @map("referrer_partner_id") @db.UnsignedBigInt
+  referrerPartner     PartnerProfile? @relation(fields: [referrerPartnerId], references: [id], onDelete: SetNull)
+  commissionRate      Decimal?        @map("commission_rate") @db.Decimal(5, 2)
+  paymentMethod       String          @map("payment_method") @db.VarChar(12)
+  status              String          @default("PLACED") @db.VarChar(25)
+  itemsMrpTotal       Decimal         @map("items_mrp_total") @db.Decimal(12, 2)
+  itemsTotal          Decimal         @map("items_total") @db.Decimal(12, 2)
+  couponCode          String?         @map("coupon_code") @db.VarChar(40)
+  couponDiscountTotal Decimal         @default(0) @map("coupon_discount_total") @db.Decimal(12, 2)
+  shippingCharge      Decimal         @default(0) @map("shipping_charge") @db.Decimal(12, 2)
+  taxTotal            Decimal         @default(0) @map("tax_total") @db.Decimal(12, 2)
+  grandTotal          Decimal         @map("grand_total") @db.Decimal(12, 2)
+  shippingRateSource  String          @default("STANDARD") @map("shipping_rate_source") @db.VarChar(20)
+  shipName            String          @map("ship_name") @db.VarChar(150)
+  shipPhone           String          @map("ship_phone") @db.VarChar(15)
+  shipAddressLine     String          @map("ship_address_line") @db.VarChar(255)
+  shipArea            String          @map("ship_area") @db.VarChar(150)
+  shipLandmark        String?         @map("ship_landmark") @db.VarChar(150)
+  shipCityDistrict    String          @map("ship_city_district") @db.VarChar(100)
+  shipState           String          @map("ship_state") @db.VarChar(80)
+  shipPincode         String          @map("ship_pincode") @db.Char(6)
+  notes               String?         @db.VarChar(255)
+  courierName         String?         @map("courier_name") @db.VarChar(100)
+  trackingNumber      String?         @map("tracking_number") @db.VarChar(100)
+  trackingUrl         String?         @map("tracking_url") @db.VarChar(500)
+  paymentDueAt        DateTime?       @map("payment_due_at")
+  placedAt            DateTime        @default(now()) @map("placed_at")
+  confirmedAt         DateTime?       @map("confirmed_at")
+  shippedAt           DateTime?       @map("shipped_at")
+  deliveredAt         DateTime?       @map("delivered_at")
+  cancelledAt         DateTime?       @map("cancelled_at")
+  cancelReason        String?         @map("cancel_reason") @db.VarChar(255)
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  items             OrderItem[]
+  statusHistory     OrderStatusHistory[]
+  payments          Payment[]
+  invoices          Invoice[]
+  couponRedemptions CouponRedemption[]
+
+  @@index([customerId, placedAt])
+  @@index([status, placedAt])
+  @@index([shipState, placedAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId           BigInt   @map("order_id") @db.UnsignedBigInt
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId         BigInt   @map("product_id") @db.UnsignedBigInt
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName       String   @map("product_name") @db.VarChar(200)
+  sku               String   @db.VarChar(60)
+  partNumber        String?  @map("part_number") @db.VarChar(80)
+  hsnCode           String?  @map("hsn_code") @db.VarChar(16)
+  gstRate           Decimal  @default(18.00) @map("gst_rate") @db.Decimal(5, 2)
+  mrp               Decimal  @db.Decimal(12, 2)
+  unitPrice         Decimal  @map("unit_price") @db.Decimal(12, 2)
+  quantity          Int      @db.UnsignedInt
+  couponDiscount    Decimal  @default(0) @map("coupon_discount") @db.Decimal(12, 2)
+  lineTotal         Decimal  @map("line_total") @db.Decimal(12, 2)
+  cancelledQuantity Int      @default(0) @map("cancelled_quantity") @db.UnsignedInt
+  returnWindowDays  Int?     @map("return_window_days")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  invoiceItems InvoiceItem[]
+
+  @@index([orderId])
+  @@index([productId, createdAt])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id            BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId       BigInt   @map("order_id") @db.UnsignedBigInt
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus    String?  @map("from_status") @db.VarChar(25)
+  toStatus      String   @map("to_status") @db.VarChar(25)
+  note          String?  @db.VarChar(255)
+  changedByType String?  @map("changed_by_type") @db.VarChar(20)
+  changedById   BigInt?  @map("changed_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model Payment {
+  id               BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId          BigInt    @map("order_id") @db.UnsignedBigInt
+  order            Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method           String    @db.VarChar(12)
+  status           String    @default("CREATED") @db.VarChar(25)
+  amount           Decimal   @db.Decimal(12, 2)
+  gateway          String    @default("RAZORPAY") @db.VarChar(20)
+  gatewayOrderId   String?   @unique @map("gateway_order_id") @db.VarChar(64)
+  gatewayPaymentId String?   @unique @map("gateway_payment_id") @db.VarChar(64)
+  gatewayMethod    String?   @map("gateway_method") @db.VarChar(30)
+  failureReason    String?   @map("failure_reason") @db.VarChar(255)
+  paidAt           DateTime? @map("paid_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model Invoice {
+  id              BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  invoiceNumber   String   @unique @map("invoice_number") @db.VarChar(30)
+  documentType    String   @default("INVOICE") @map("document_type") @db.VarChar(20)
+  orderId         BigInt   @map("order_id") @db.UnsignedBigInt
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  sellerName      String   @map("seller_name") @db.VarChar(180)
+  sellerGstin     String?  @map("seller_gstin") @db.VarChar(20)
+  supplyState     String   @map("supply_state") @db.VarChar(80)
+  placeOfSupply   String   @map("place_of_supply") @db.VarChar(80)
+  billingSnapshot Json     @map("billing_snapshot")
+  taxableAmount   Decimal  @map("taxable_amount") @db.Decimal(12, 2)
+  cgstAmount      Decimal  @default(0) @map("cgst_amount") @db.Decimal(12, 2)
+  sgstAmount      Decimal  @default(0) @map("sgst_amount") @db.Decimal(12, 2)
+  igstAmount      Decimal  @default(0) @map("igst_amount") @db.Decimal(12, 2)
+  shippingAmount  Decimal  @default(0) @map("shipping_amount") @db.Decimal(12, 2)
+  totalAmount     Decimal  @map("total_amount") @db.Decimal(12, 2)
+  status          String   @default("ISSUED") @db.VarChar(15)
+  issuedAt        DateTime @default(now()) @map("issued_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  items InvoiceItem[]
+
+  @@index([orderId])
+  @@index([issuedAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  invoiceId     BigInt    @map("invoice_id") @db.UnsignedBigInt
+  invoice       Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderItemId   BigInt    @map("order_item_id") @db.UnsignedBigInt
+  orderItem     OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  description   String    @db.VarChar(200)
+  hsnCode       String?   @map("hsn_code") @db.VarChar(16)
+  quantity      Int       @db.UnsignedInt
+  taxableAmount Decimal   @map("taxable_amount") @db.Decimal(12, 2)
+  gstRate       Decimal   @map("gst_rate") @db.Decimal(5, 2)
+  taxAmount     Decimal   @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount   Decimal   @map("total_amount") @db.Decimal(12, 2)
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([invoiceId])
+  @@index([orderItemId])
+  @@map("invoice_items")
 }

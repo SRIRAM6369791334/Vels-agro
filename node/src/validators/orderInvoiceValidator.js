@@ -1,0 +1,88 @@
+import { z } from 'zod';
+
+const positiveId = z.coerce
+  .number()
+  .int('ID must be an integer')
+  .positive('ID must be a positive integer');
+
+const optionalCouponCode = z
+  .string()
+  .trim()
+  .max(40)
+  .nullable()
+  .optional()
+  .transform((v) => {
+    const cleaned = (v ?? '').trim().toUpperCase();
+    return cleaned === '' ? undefined : cleaned;
+  });
+
+export const orderIdParamSchema = z.object({
+  id: z.string().regex(/^[1-9]\d{0,17}$/, 'Invalid order ID').transform((v) => BigInt(v)),
+});
+
+export const invoiceIdParamSchema = z.object({
+  id: z.string().regex(/^[1-9]\d{0,17}$/, 'Invalid invoice ID').transform((v) => BigInt(v)),
+});
+
+export const checkoutQuoteSchema = z.strictObject({
+  addressId: positiveId,
+  couponCode: optionalCouponCode,
+  paymentMethod: z.enum(['ONLINE', 'COD']).default('ONLINE'),
+});
+
+export const placeOrderSchema = z.strictObject({
+  addressId: positiveId,
+  couponCode: optionalCouponCode,
+  paymentMethod: z.enum(['ONLINE', 'COD']).default('ONLINE'),
+  quoteHash: z.string().trim().min(8).max(128).optional(),
+  notes: z.string().trim().max(255).nullable().optional(),
+});
+
+export const verifyPaymentSchema = z
+  .object({
+    gatewayOrderId: z.string().trim().min(4).max(64).optional(),
+    gatewayPaymentId: z.string().trim().min(4).max(64).optional(),
+    signature: z.string().trim().min(4).max(200).optional(),
+    razorpay_order_id: z.string().trim().min(4).max(64).optional(),
+    razorpay_payment_id: z.string().trim().min(4).max(64).optional(),
+    razorpay_signature: z.string().trim().min(4).max(200).optional(),
+    gatewayMethod: z.string().trim().max(30).optional(),
+  })
+  .transform((raw) => ({
+    gatewayOrderId: raw.gatewayOrderId || raw.razorpay_order_id || '',
+    gatewayPaymentId: raw.gatewayPaymentId || raw.razorpay_payment_id || '',
+    signature: raw.signature || raw.razorpay_signature || '',
+    gatewayMethod: raw.gatewayMethod || 'upi',
+  }))
+  .refine((data) => data.gatewayOrderId.length >= 4 && data.gatewayPaymentId.length >= 4 && data.signature.length >= 4, {
+    message: 'gatewayOrderId, gatewayPaymentId, and signature (or razorpay_* equivalents) are required',
+  });
+
+export const cancelOrderSchema = z.strictObject({
+  reason: z.string().trim().min(3, 'Cancellation reason is required').max(255),
+});
+
+export const trackOrderQuerySchema = z.object({
+  orderNumber: z.string().trim().min(4).max(32).transform((v) => v.toUpperCase()),
+  contact: z.string().trim().min(4).max(191),
+});
+
+export const customerOrdersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  status: z.enum(['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED']).optional(),
+});
+
+export const adminOrderTransitionSchema = z.strictObject({
+  status: z.enum(['CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED']),
+  note: z.string().trim().max(255).optional(),
+  courierName: z.string().trim().max(100).optional(),
+  trackingNumber: z.string().trim().max(100).optional(),
+  trackingUrl: z.string().trim().max(500).optional(),
+});
+
+export const adminOrderPaymentUpdateSchema = z.strictObject({
+  status: z.enum(['PAID', 'COD_COLLECTED', 'FAILED', 'REFUNDED']),
+  gatewayMethod: z.string().trim().max(30).optional(),
+  note: z.string().trim().max(255).optional(),
+});

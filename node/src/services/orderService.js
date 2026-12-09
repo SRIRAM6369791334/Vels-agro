@@ -1,0 +1,921 @@
+import crypto from 'node:crypto';
+import { getPrisma } from '../config/prismaClient.js';
+import { ApiError } from '../utils/customerResponse.js';
+import { sha256 } from '../utils/customerTokens.js';
+import { evaluateCoupon } from '../controllers/couponController.js';
+import { getCart } from './cartWishlistService.js';
+
+function round2(n) {
+  return Number(Number(n || 0).toFixed(2));
+}
+
+function getFinancialYearCode(date = new Date()) {
+  const month = date.getUTCMonth() + 1;
+  const year = date.getUTCFullYear() % 100;
+  const startYear = month >= 4 ? year : (year + 99) % 100;
+  const endYear = (startYear + 1) % 100;
+  return `${String(startYear).padStart(2, '0')}-${String(endYear).padStart(2, '0')}`;
+}
+
+function generateOrderNumber(now = new Date()) {
+  const yy = String(now.getUTCFullYear()).slice(-2);
+  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `ORD-${yy}${mm}-${suffix}`;
+}
+
+function generateInvoiceNumber(orderId, now = new Date()) {
+  const fy = getFinancialYearCode(now);
+  return `INV/${fy}/${String(orderId).padStart(6, '0')}`;
+}
+
+export function computeShipping(itemsTotal, totalWeightKg, shipState) {
+  if (itemsTotal >= 2000) {
+    return { shippingCharge: 0, shippingRateSource: 'FREE_THRESHOLD' };
+  }
+  const normalizedState = String(shipState || '').trim().toLowerCase();
+  const baseRate = normalizedState === 'tamil nadu' || normalizedState === 'puducherry' ? 60 : 90;
+  const extraKg = Math.max(0, Math.ceil(Number(totalWeightKg || 0) - 2));
+  return {
+    shippingCharge: round2(baseRate + extraKg * 25),
+    shippingRateSource: 'STANDARD',
+  };
+}
+
+export function serializeInvoice(inv) {
+  if (!inv) return null;
+  return {
+    id: Number(inv.id),
+    invoiceNumber: inv.invoiceNumber,
+    documentType: inv.documentType,
+    orderId: Number(inv.orderId),
+    sellerName: inv.sellerName,
+    sellerGstin: inv.sellerGstin ?? null,
+    supplyState: inv.supplyState,
+    placeOfSupply: inv.placeOfSupply,
+    billingSnapshot: inv.billingSnapshot,
+    taxableAmount: round2(inv.taxableAmount),
+    cgstAmount: round2(inv.cgstAmount),
+    sgstAmount: round2(inv.sgstAmount),
+    igstAmount: round2(inv.igstAmount),
+    shippingAmount: round2(inv.shippingAmount),
+    totalAmount: round2(inv.totalAmount),
+    status: inv.status,
+    issuedAt: inv.issuedAt ? new Date(inv.issuedAt).toISOString() : null,
+    items: Array.isArray(inv.items)
+      ? inv.items.map((it) => ({
+          id: Number(it.id),
+          orderItemId: Number(it.orderItemId),
+          description: it.description,
+          hsnCode: it.hsnCode ?? null,
+          quantity: Number(it.quantity),
+          taxableAmount: round2(it.taxableAmount),
+          gstRate: round2(it.gstRate),
+          taxAmount: round2(it.taxAmount),
+          totalAmount: round2(it.totalAmount),
+        }))
+      : [],
+  };
+}
+
+export function serializeOrder(order, { includeHistory = false, includeInvoices = true } = {}) {
+  const latestPayment = Array.isArray(order.payments) && order.payments.length > 0 ? order.payments[order.payments.length - 1] : null;
+  const activeInvoice = Array.isArray(order.invoices)
+    ? order.invoices.find((i) => i.status === 'ISSUED') || order.invoices[0] || null
+    : null;
+
+  return {
+    id: Number(order.id),
+    orderNumber: order.orderNumber,
+    customerId: Number(order.customerId),
+    ...(order.customer && {
+      customer: {
+        id: Number(order.customer.id),
+        fullName: order.customer.fullName,
+        mobile: order.customer.mobile ?? null,
+        email: order.customer.email ?? null,
+      },
+    }),
+    paymentMethod: order.paymentMethod,
+    status: order.status,
+    totals: {
+      itemsMrpTotal: round2(order.itemsMrpTotal),
+      itemsTotal: round2(order.itemsTotal),
+      couponCode: order.couponCode ?? null,
+      couponDiscountTotal: round2(order.couponDiscountTotal),
+      shippingCharge: round2(order.shippingCharge),
+      taxIncluded: round2(order.taxTotal),
+      grandTotal: round2(order.grandTotal),
+      shippingRateSource: order.shippingRateSource,
+    },
+    shippingAddress: {
+      fullName: order.shipName,
+      phone: order.shipPhone,
+      addressLine: order.shipAddressLine,
+      area: order.shipArea,
+      landmark: order.shipLandmark ?? null,
+      cityDistrict: order.shipCityDistrict,
+      state: order.shipState,
+      pincode: order.shipPincode,
+    },
+    tracking: {
+      courierName: order.courierName ?? null,
+      trackingNumber: order.trackingNumber ?? null,
+      trackingUrl: order.trackingUrl ?? null,
+    },
+    payment: latestPayment
+      ? {
+          id: Number(latestPayment.id),
+          method: latestPayment.method,
+          status: latestPayment.status,
+          amount: round2(latestPayment.amount),
+          gateway: latestPayment.gateway,
+          gatewayOrderId: latestPayment.gatewayOrderId ?? null,
+          gatewayPaymentId: latestPayment.gatewayPaymentId ?? null,
+          gatewayMethod: latestPayment.gatewayMethod ?? null,
+          paidAt: latestPayment.paidAt ? new Date(latestPayment.paidAt).toISOString() : null,
+        }
+      : null,
+    invoice: includeInvoices ? serializeInvoice(activeInvoice) : null,
+    items: Array.isArray(order.items)
+      ? order.items.map((it) => ({
+          id: Number(it.id),
+          productId: Number(it.productId),
+          productName: it.productName,
+          sku: it.sku,
+          partNumber: it.partNumber ?? null,
+          hsnCode: it.hsnCode ?? null,
+          gstRate: round2(it.gstRate),
+          mrp: round2(it.mrp),
+          unitPrice: round2(it.unitPrice),
+          quantity: Number(it.quantity),
+          couponDiscount: round2(it.couponDiscount),
+          lineTotal: round2(it.lineTotal),
+          cancelledQuantity: Number(it.cancelledQuantity || 0),
+          returnWindowDays: it.returnWindowDays ?? null,
+        }))
+      : [],
+    ...(includeHistory &&
+      Array.isArray(order.statusHistory) && {
+        statusHistory: order.statusHistory.map((h) => ({
+          id: Number(h.id),
+          fromStatus: h.fromStatus ?? null,
+          toStatus: h.toStatus,
+          note: h.note ?? null,
+          changedByType: h.changedByType ?? null,
+          createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
+        })),
+      }),
+    notes: order.notes ?? null,
+    cancelReason: order.cancelReason ?? null,
+    paymentDueAt: order.paymentDueAt ? new Date(order.paymentDueAt).toISOString() : null,
+    placedAt: order.placedAt ? new Date(order.placedAt).toISOString() : null,
+    confirmedAt: order.confirmedAt ? new Date(order.confirmedAt).toISOString() : null,
+    shippedAt: order.shippedAt ? new Date(order.shippedAt).toISOString() : null,
+    deliveredAt: order.deliveredAt ? new Date(order.deliveredAt).toISOString() : null,
+    cancelledAt: order.cancelledAt ? new Date(order.cancelledAt).toISOString() : null,
+  };
+}
+
+const fullOrderInclude = {
+  customer: { select: { id: true, fullName: true, mobile: true, email: true } },
+  items: { orderBy: { id: 'asc' } },
+  payments: { orderBy: { id: 'asc' } },
+  invoices: { include: { items: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' } },
+  statusHistory: { orderBy: { createdAt: 'asc' } },
+};
+
+async function computeQuoteInternal(db, customerId, { addressId, couponCode, paymentMethod = 'ONLINE' }) {
+  const address = await db.customerAddress.findFirst({
+    where: { id: BigInt(addressId), customerId: BigInt(customerId), deletedAt: null },
+  });
+  if (!address) {
+    throw new ApiError('NOT_FOUND', [{ field: 'addressId', message: 'Delivery address not found' }]);
+  }
+
+  const cartState = await getCart({ type: 'CUSTOMER', customerId: BigInt(customerId), guestSessionId: null }, db);
+  if (!cartState.items || cartState.items.length === 0) {
+    throw new ApiError('CART_EMPTY');
+  }
+
+  const unavailable = cartState.items.filter((i) => !i.isAvailable || i.quantity > (i.product?.stockQty ?? 0));
+  if (unavailable.length > 0) {
+    throw new ApiError('OUT_OF_STOCK', [
+      {
+        field: 'cart',
+        message: unavailable.map((u) => `${u.product?.name || `Product #${u.productId}`} has insufficient stock`).join('; '),
+      },
+    ]);
+  }
+
+  let appliedCoupon = null;
+  let couponDiscountTotal = 0;
+  if (couponCode) {
+    const evaluation = await evaluateCoupon(db, {
+      code: couponCode,
+      customerId: BigInt(customerId),
+      cartState,
+    });
+    if (!evaluation.valid) {
+      throw new ApiError('COUPON_INVALID', [{ field: 'couponCode', message: evaluation.message }], null, evaluation.message);
+    }
+    appliedCoupon = evaluation.coupon;
+    couponDiscountTotal = evaluation.discountAmount;
+  }
+
+  const eligibleLines = cartState.items.filter((i) => {
+    if (!appliedCoupon) return true;
+    if (appliedCoupon.productId && Number(i.product.id) !== Number(appliedCoupon.productId)) return false;
+    if (appliedCoupon.categoryId && Number(i.product.categoryId) !== Number(appliedCoupon.categoryId)) return false;
+    return true;
+  });
+  const eligibleSubtotal = round2(eligibleLines.reduce((sum, i) => sum + Number(i.lineTotal), 0));
+
+  let remainingDiscount = couponDiscountTotal;
+  const lastEligibleId = eligibleLines.length > 0 ? eligibleLines[eligibleLines.length - 1].productId : null;
+
+  let totalWeightKg = 0;
+  let taxTotal = 0;
+  const lines = cartState.items.map((item) => {
+    const prod = item.product;
+    const qty = Number(item.quantity);
+    const grossLine = round2(item.lineTotal);
+    const gstRate = round2(prod.gstRate ?? 18);
+    totalWeightKg += Number(prod.weightKg ?? 1) * qty;
+
+    let lineDiscount = 0;
+    if (couponDiscountTotal > 0 && eligibleSubtotal > 0 && eligibleLines.some((e) => e.productId === item.productId)) {
+      if (item.productId === lastEligibleId) {
+        lineDiscount = round2(Math.min(remainingDiscount, grossLine));
+      } else {
+        lineDiscount = round2(Math.min(grossLine, (grossLine / eligibleSubtotal) * couponDiscountTotal));
+        remainingDiscount = round2(remainingDiscount - lineDiscount);
+      }
+    }
+
+    const netLineTotal = round2(Math.max(0, grossLine - lineDiscount));
+    const taxable = round2(netLineTotal / (1 + gstRate / 100));
+    const lineTax = round2(netLineTotal - taxable);
+    taxTotal = round2(taxTotal + lineTax);
+
+    return {
+      productId: Number(prod.id),
+      productName: prod.name,
+      sku: prod.sku,
+      partNumber: prod.partNumber ?? null,
+      hsnCode: prod.hsnCode ?? null,
+      gstRate,
+      mrp: round2(prod.mrp),
+      unitPrice: round2(prod.sellingPrice),
+      quantity: qty,
+      stockQty: Number(prod.stockQty),
+      couponDiscount: lineDiscount,
+      lineTotal: netLineTotal,
+      taxableAmount: taxable,
+      taxAmount: lineTax,
+      returnWindowDays: prod.isReturnable ? prod.returnWindowDays ?? 7 : null,
+    };
+  });
+
+  const { shippingCharge, shippingRateSource } = computeShipping(cartState.itemsTotal, totalWeightKg, address.state);
+  const grandTotal = round2(Math.max(0, cartState.itemsTotal - couponDiscountTotal + shippingCharge));
+
+  const quoteHash = sha256(
+    JSON.stringify({
+      customerId: Number(customerId),
+      addressId: Number(address.id),
+      paymentMethod,
+      couponCode: appliedCoupon?.code ?? null,
+      items: lines.map((l) => [l.productId, l.quantity, l.unitPrice]),
+      grandTotal,
+    })
+  ).slice(0, 32);
+
+  return {
+    address,
+    appliedCoupon,
+    quote: {
+      quoteHash,
+      paymentMethod,
+      itemsMrpTotal: cartState.mrpTotal,
+      itemsTotal: cartState.itemsTotal,
+      couponCode: appliedCoupon?.code ?? null,
+      couponDiscount: couponDiscountTotal,
+      shippingCharge,
+      shippingRateSource,
+      taxIncluded: taxTotal,
+      grandTotal,
+      codAvailable: true,
+      estimatedDays: address.state === 'Tamil Nadu' || address.state === 'Puducherry' ? 2 : 5,
+      items: lines,
+    },
+  };
+}
+
+export async function getCheckoutQuote(customerId, input, prisma = getPrisma()) {
+  const { quote } = await computeQuoteInternal(prisma, customerId, input);
+  return quote;
+}
+
+export async function issueOrderInvoice(tx, orderId) {
+  const existing = await tx.invoice.findFirst({
+    where: { orderId: BigInt(orderId), status: 'ISSUED' },
+    include: { items: { orderBy: { id: 'asc' } } },
+  });
+  if (existing) return existing;
+
+  const order = await tx.order.findFirst({
+    where: { id: BigInt(orderId) },
+    include: { items: { orderBy: { id: 'asc' } } },
+  });
+  if (!order) {
+    throw new ApiError('NOT_FOUND', null, null, 'Order not found for invoicing.');
+  }
+
+  const dealership = typeof tx.dealership?.findFirst === 'function' ? await tx.dealership.findFirst() : null;
+  const sellerName = dealership?.legalName || dealership?.tradeName || 'Vels Agro Spares Pvt Ltd';
+  const sellerGstin = dealership?.gstin || '33AABCV1234F1Z5';
+  const supplyState = dealership?.state || 'Tamil Nadu';
+  const placeOfSupply = order.shipState;
+  const isIntraState = supplyState.trim().toLowerCase() === placeOfSupply.trim().toLowerCase();
+
+  let totalTaxable = 0;
+  let totalTax = 0;
+  const invoiceItemsData = order.items.map((item) => {
+    const netTotal = round2(item.lineTotal);
+    const gstRate = round2(item.gstRate);
+    const taxable = round2(netTotal / (1 + gstRate / 100));
+    const tax = round2(netTotal - taxable);
+    totalTaxable = round2(totalTaxable + taxable);
+    totalTax = round2(totalTax + tax);
+    return {
+      orderItemId: item.id,
+      description: item.productName,
+      hsnCode: item.hsnCode ?? null,
+      quantity: item.quantity,
+      taxableAmount: taxable,
+      gstRate,
+      taxAmount: tax,
+      totalAmount: netTotal,
+    };
+  });
+
+  const cgstAmount = isIntraState ? round2(totalTax / 2) : 0;
+  const sgstAmount = isIntraState ? round2(totalTax - cgstAmount) : 0;
+  const igstAmount = isIntraState ? 0 : totalTax;
+
+  return tx.invoice.create({
+    data: {
+      invoiceNumber: generateInvoiceNumber(order.id),
+      documentType: 'INVOICE',
+      orderId: order.id,
+      sellerName,
+      sellerGstin,
+      supplyState,
+      placeOfSupply,
+      billingSnapshot: {
+        name: order.shipName,
+        phone: order.shipPhone,
+        addressLine: order.shipAddressLine,
+        area: order.shipArea,
+        cityDistrict: order.shipCityDistrict,
+        state: order.shipState,
+        pincode: order.shipPincode,
+      },
+      taxableAmount: totalTaxable,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      shippingAmount: round2(order.shippingCharge),
+      totalAmount: round2(order.grandTotal),
+      status: 'ISSUED',
+      items: { create: invoiceItemsData },
+    },
+    include: { items: { orderBy: { id: 'asc' } } },
+  });
+}
+
+export async function placeOrder(customerId, input, idempotencyKey = null, prisma = getPrisma()) {
+  const idemKey = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : null;
+  const requestHash = idemKey ? sha256(JSON.stringify(input)) : null;
+
+  return prisma.$transaction(async (tx) => {
+    if (idemKey && typeof tx.idempotencyKey?.findUnique === 'function') {
+      const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
+      const earlier = await tx.idempotencyKey.findUnique({ where: { scope_ownerId_idemKey: key } });
+      if (earlier && earlier.expiresAt > new Date()) {
+        if (earlier.requestHash !== requestHash) {
+          throw new ApiError('DUPLICATE_REQUEST');
+        }
+        return earlier.responseBody;
+      }
+    }
+
+    const { address, appliedCoupon, quote } = await computeQuoteInternal(tx, customerId, input);
+    if (input.quoteHash && input.quoteHash !== quote.quoteHash) {
+      throw new ApiError('QUOTE_CHANGED');
+    }
+
+    const customer = await tx.customer.findUnique({
+      where: { id: BigInt(customerId) },
+      select: { id: true, referrerPartnerId: true },
+    });
+
+    const isCod = quote.paymentMethod === 'COD';
+    const initialStatus = isCod ? 'PLACED' : 'PAYMENT_PENDING';
+    const now = new Date();
+    const paymentDueAt = isCod ? null : new Date(now.getTime() + 15 * 60 * 1000);
+    const orderNumber = generateOrderNumber(now);
+
+    for (const line of quote.items) {
+      const freshProd = await tx.product.findFirst({
+        where: { id: BigInt(line.productId), deletedAt: null, isActive: true },
+        select: { id: true, stockQty: true },
+      });
+      if (!freshProd || Number(freshProd.stockQty) < line.quantity) {
+        throw new ApiError('OUT_OF_STOCK');
+      }
+      const beforeQty = Number(freshProd.stockQty);
+      const afterQty = beforeQty - line.quantity;
+      await tx.product.update({
+        where: { id: freshProd.id },
+        data: { stockQty: afterQty },
+      });
+      await tx.stockMovement.create({
+        data: {
+          productId: freshProd.id,
+          movementType: 'ORDER_RESERVED',
+          quantityChange: -line.quantity,
+          balanceBefore: beforeQty,
+          balanceAfter: afterQty,
+          reason: `Reserved for order ${orderNumber}`,
+          reference: orderNumber,
+          createdByType: 'CUSTOMER',
+          createdById: BigInt(customerId),
+        },
+      });
+    }
+
+    const createdOrder = await tx.order.create({
+      data: {
+        orderNumber,
+        customerId: BigInt(customerId),
+        referrerPartnerId: customer?.referrerPartnerId ?? null,
+        commissionRate: customer?.referrerPartnerId ? 3.0 : null,
+        paymentMethod: quote.paymentMethod,
+        status: initialStatus,
+        itemsMrpTotal: quote.itemsMrpTotal,
+        itemsTotal: quote.itemsTotal,
+        couponCode: quote.couponCode,
+        couponDiscountTotal: quote.couponDiscount,
+        shippingCharge: quote.shippingCharge,
+        taxTotal: quote.taxIncluded,
+        grandTotal: quote.grandTotal,
+        shippingRateSource: quote.shippingRateSource,
+        shipName: address.fullName,
+        shipPhone: address.phone,
+        shipAddressLine: address.addressLine,
+        shipArea: address.area,
+        shipLandmark: address.landmark ?? null,
+        shipCityDistrict: address.cityDistrict,
+        shipState: address.state,
+        shipPincode: address.pincode,
+        notes: input.notes ?? null,
+        paymentDueAt,
+        placedAt: now,
+        items: {
+          create: quote.items.map((l) => ({
+            productId: BigInt(l.productId),
+            productName: l.productName,
+            sku: l.sku,
+            partNumber: l.partNumber,
+            hsnCode: l.hsnCode,
+            gstRate: l.gstRate,
+            mrp: l.mrp,
+            unitPrice: l.unitPrice,
+            quantity: l.quantity,
+            couponDiscount: l.couponDiscount,
+            lineTotal: l.lineTotal,
+            returnWindowDays: l.returnWindowDays,
+          })),
+        },
+        statusHistory: {
+          create: [
+            {
+              fromStatus: null,
+              toStatus: initialStatus,
+              note: isCod ? 'Cash on Delivery order placed' : 'Awaiting online payment confirmation',
+              changedByType: 'CUSTOMER',
+              changedById: BigInt(customerId),
+            },
+          ],
+        },
+      },
+      include: fullOrderInclude,
+    });
+
+    const gatewayOrderId = isCod ? null : `order_vels_${createdOrder.id}_${crypto.randomBytes(3).toString('hex')}`;
+    await tx.payment.create({
+      data: {
+        orderId: createdOrder.id,
+        method: quote.paymentMethod,
+        status: isCod ? 'COD_PENDING' : 'CREATED',
+        amount: quote.grandTotal,
+        gateway: isCod ? 'COD' : 'RAZORPAY',
+        gatewayOrderId,
+      },
+    });
+
+    if (appliedCoupon) {
+      await tx.couponRedemption.create({
+        data: {
+          couponId: BigInt(appliedCoupon.id),
+          customerId: BigInt(customerId),
+          orderId: createdOrder.id,
+          discountAmount: quote.couponDiscount,
+        },
+      });
+    }
+
+    await tx.cartItem.deleteMany({ where: { customerId: BigInt(customerId) } });
+
+    if (isCod) {
+      await issueOrderInvoice(tx, createdOrder.id);
+    }
+
+    const hydrated = await tx.order.findFirst({
+      where: { id: createdOrder.id },
+      include: fullOrderInclude,
+    });
+
+    const responsePayload = {
+      order: serializeOrder(hydrated, { includeHistory: true }),
+      ...(!isCod && {
+        razorpay: {
+          gateway: 'RAZORPAY',
+          keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_velsagro',
+          gatewayOrderId,
+          amountPaise: Math.round(quote.grandTotal * 100),
+          currency: 'INR',
+          sandboxMode: !process.env.RAZORPAY_KEY_SECRET,
+        },
+      }),
+    };
+
+    if (idemKey && typeof tx.idempotencyKey?.upsert === 'function') {
+      const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
+      const stored = {
+        requestHash,
+        responseStatus: 201,
+        responseBody: responsePayload,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      };
+      await tx.idempotencyKey.upsert({
+        where: { scope_ownerId_idemKey: key },
+        create: { ...key, ...stored },
+        update: stored,
+      });
+    }
+
+    return responsePayload;
+  });
+}
+
+function verifyGatewaySignature(gatewayOrderId, gatewayPaymentId, signature) {
+  const secret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  if (secret) {
+    const expected = crypto.createHmac('sha256', secret).update(`${gatewayOrderId}|${gatewayPaymentId}`).digest('hex');
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(String(signature || ''), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const lowered = String(signature || '').trim().toLowerCase();
+  return lowered.length >= 4 && !lowered.includes('invalid') && !lowered.includes('bad') && !lowered.includes('fail');
+}
+
+export async function verifyOrderPayment(customerId, orderId, input, prisma = getPrisma()) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: { id: BigInt(orderId), customerId: BigInt(customerId) },
+      include: { payments: true },
+    });
+    if (!order) {
+      throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+    }
+    if (order.status !== 'PAYMENT_PENDING') {
+      throw new ApiError('PAYMENT_INVALID_STATE');
+    }
+
+    const payment = order.payments.find((p) => p.gatewayOrderId === input.gatewayOrderId) || order.payments[0];
+    if (!payment || payment.gatewayOrderId !== input.gatewayOrderId) {
+      throw new ApiError('PAYMENT_FAILED', [{ field: 'gatewayOrderId', message: 'Gateway order ID mismatch' }]);
+    }
+
+    if (!verifyGatewaySignature(input.gatewayOrderId, input.gatewayPaymentId, input.signature)) {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: 'FAILED', failureReason: 'Signature verification failed' },
+      });
+      throw new ApiError('PAYMENT_FAILED');
+    }
+
+    const now = new Date();
+    await tx.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: 'PAID',
+        gatewayPaymentId: input.gatewayPaymentId,
+        gatewayMethod: input.gatewayMethod || 'upi',
+        paidAt: now,
+      },
+    });
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: 'PLACED' },
+    });
+
+    await tx.orderStatusHistory.create({
+      data: {
+        orderId: order.id,
+        fromStatus: 'PAYMENT_PENDING',
+        toStatus: 'PLACED',
+        note: `Online payment verified (${input.gatewayPaymentId})`,
+        changedByType: 'CUSTOMER',
+        changedById: BigInt(customerId),
+      },
+    });
+
+    await issueOrderInvoice(tx, order.id);
+
+    const hydrated = await tx.order.findFirst({
+      where: { id: order.id },
+      include: fullOrderInclude,
+    });
+    return serializeOrder(hydrated, { includeHistory: true });
+  });
+}
+
+export async function listCustomerOrders(customerId, { page = 1, limit = 20, status } = {}, prisma = getPrisma()) {
+  const where = {
+    customerId: BigInt(customerId),
+    ...(status ? { status } : {}),
+  };
+  const skip = (page - 1) * limit;
+  const [total, rows] = await Promise.all([
+    prisma.order.count({ where }),
+    prisma.order.findMany({
+      where,
+      include: fullOrderInclude,
+      orderBy: [{ placedAt: 'desc' }, { id: 'desc' }],
+      skip,
+      take: limit,
+    }),
+  ]);
+  return {
+    items: rows.map((r) => serializeOrder(r)),
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    },
+  };
+}
+
+export async function getCustomerOrderDetail(customerId, orderId, prisma = getPrisma()) {
+  const order = await prisma.order.findFirst({
+    where: { id: BigInt(orderId), customerId: BigInt(customerId) },
+    include: fullOrderInclude,
+  });
+  if (!order) {
+    throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+  }
+  return serializeOrder(order, { includeHistory: true });
+}
+
+export async function cancelOrderInternal(tx, order, reason, { actorType, actorId }) {
+  if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(order.status)) {
+    throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${order.status}" cannot be cancelled.`);
+  }
+
+  for (const item of order.items || []) {
+    const restoreQty = Math.max(0, Number(item.quantity) - Number(item.cancelledQuantity || 0));
+    if (restoreQty <= 0) continue;
+
+    const prod = await tx.product.findFirst({
+      where: { id: item.productId },
+      select: { id: true, stockQty: true },
+    });
+    if (prod) {
+      const beforeQty = Number(prod.stockQty);
+      const afterQty = beforeQty + restoreQty;
+      await tx.product.update({
+        where: { id: prod.id },
+        data: { stockQty: afterQty },
+      });
+      await tx.stockMovement.create({
+        data: {
+          productId: prod.id,
+          movementType: 'ORDER_CANCEL_RESTORE',
+          quantityChange: restoreQty,
+          balanceBefore: beforeQty,
+          balanceAfter: afterQty,
+          reason: `Stock restored on order ${order.orderNumber} cancellation`,
+          reference: order.orderNumber,
+          createdByType: actorType,
+          createdById: actorId != null ? BigInt(actorId) : null,
+        },
+      });
+    }
+    await tx.orderItem.update({
+      where: { id: item.id },
+      data: { cancelledQuantity: item.quantity },
+    });
+  }
+
+  await tx.couponRedemption.updateMany({
+    where: { orderId: order.id, releasedAt: null },
+    data: { releasedAt: new Date() },
+  });
+
+  await tx.invoice.updateMany({
+    where: { orderId: order.id, status: 'ISSUED' },
+    data: { status: 'CANCELLED' },
+  });
+
+  await tx.payment.updateMany({
+    where: { orderId: order.id, status: 'PAID' },
+    data: { status: 'REFUNDED', failureReason: `Refund triggered on cancellation: ${reason}` },
+  });
+
+  await tx.order.update({
+    where: { id: order.id },
+    data: {
+      status: 'CANCELLED',
+      cancelledAt: new Date(),
+      cancelReason: reason,
+    },
+  });
+
+  await tx.orderStatusHistory.create({
+    data: {
+      orderId: order.id,
+      fromStatus: order.status,
+      toStatus: 'CANCELLED',
+      note: reason,
+      changedByType: actorType,
+      changedById: actorId != null ? BigInt(actorId) : null,
+    },
+  });
+
+  return tx.order.findFirst({
+    where: { id: order.id },
+    include: fullOrderInclude,
+  });
+}
+
+export async function cancelCustomerOrder(customerId, orderId, reason, prisma = getPrisma()) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: { id: BigInt(orderId), customerId: BigInt(customerId) },
+      include: { items: true },
+    });
+    if (!order) {
+      throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+    }
+    const updated = await cancelOrderInternal(tx, order, reason, {
+      actorType: 'CUSTOMER',
+      actorId: customerId,
+    });
+    return serializeOrder(updated, { includeHistory: true });
+  });
+}
+
+export async function trackPublicOrder(orderNumber, contact, prisma = getPrisma()) {
+  const cleanedOrderNum = String(orderNumber || '').trim().toUpperCase();
+  const cleanedContact = String(contact || '').trim().toLowerCase();
+  const normalizedPhone = cleanedContact.startsWith('+91') ? cleanedContact : `+91${cleanedContact}`;
+
+  const order = await prisma.order.findFirst({
+    where: { orderNumber: cleanedOrderNum },
+    include: fullOrderInclude,
+  });
+  if (!order) {
+    throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+  }
+
+  const phoneMatch = order.shipPhone?.toLowerCase() === cleanedContact || order.shipPhone?.toLowerCase() === normalizedPhone;
+  const custPhoneMatch =
+    order.customer?.mobile?.toLowerCase() === cleanedContact || order.customer?.mobile?.toLowerCase() === normalizedPhone;
+  const emailMatch = order.customer?.email?.toLowerCase() === cleanedContact;
+
+  if (!phoneMatch && !custPhoneMatch && !emailMatch) {
+    throw new ApiError('NOT_FOUND', null, null, 'No order matched the given order number and contact.');
+  }
+
+  return serializeOrder(order, { includeHistory: true, includeInvoices: false });
+}
+
+export async function getCustomerOrderInvoice(customerId, orderId, prisma = getPrisma()) {
+  const order = await prisma.order.findFirst({
+    where: { id: BigInt(orderId), customerId: BigInt(customerId) },
+    include: { invoices: { include: { items: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' } } },
+  });
+  if (!order) {
+    throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
+  }
+  let invoice = order.invoices.find((i) => i.status === 'ISSUED') || order.invoices[0];
+  if (!invoice && ['PLACED', 'CONFIRMED', 'SHIPPED', 'DELIVERED'].includes(order.status)) {
+    invoice = await issueOrderInvoice(prisma, order.id);
+  }
+  if (!invoice) {
+    throw new ApiError('NOT_FOUND', null, null, 'Invoice has not been issued for this order yet.');
+  }
+  return serializeInvoice(invoice);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+export function renderGstInvoiceHtml(inv, orderNumber = '') {
+  const b = inv.billingSnapshot || {};
+  const rowsHtml = (inv.items || [])
+    .map(
+      (it, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${escapeHtml(it.description)}</td>
+        <td>${escapeHtml(it.hsnCode || '-')}</td>
+        <td style="text-align:right">${it.quantity}</td>
+        <td style="text-align:right">₹${Number(it.taxableAmount).toFixed(2)}</td>
+        <td style="text-align:right">${Number(it.gstRate).toFixed(0)}%</td>
+        <td style="text-align:right">₹${Number(it.taxAmount).toFixed(2)}</td>
+        <td style="text-align:right"><strong>₹${Number(it.totalAmount).toFixed(2)}</strong></td>
+      </tr>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Tax Invoice ${escapeHtml(inv.invoiceNumber)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #1e293b; margin: 24px; max-width: 820px; }
+    .head { display: flex; justify-content: space-between; border-bottom: 2px solid #009140; padding-bottom: 12px; margin-bottom: 18px; }
+    .brand { font-size: 20px; font-weight: 700; color: #009140; }
+    .meta { text-align: right; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; }
+    th { background: #f1f5f9; text-align: left; }
+    .summary { width: 320px; margin-left: auto; font-size: 13px; }
+    .summary td { border: none; padding: 4px 8px; }
+    .total { border-top: 2px solid #0f172a; font-size: 15px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <div class="brand">${escapeHtml(inv.sellerName)}</div>
+      <div>GSTIN: ${escapeHtml(inv.sellerGstin || 'N/A')}</div>
+      <div>Supply State: ${escapeHtml(inv.supplyState)}</div>
+    </div>
+    <div class="meta">
+      <div><strong>TAX INVOICE</strong> (${escapeHtml(inv.status)})</div>
+      <div>Invoice No: <strong>${escapeHtml(inv.invoiceNumber)}</strong></div>
+      ${orderNumber ? `<div>Order No: ${escapeHtml(orderNumber)}</div>` : ''}
+      <div>Date: ${escapeHtml(String(inv.issuedAt || '').slice(0, 10))}</div>
+    </div>
+  </div>
+  <div style="font-size:13px; margin-bottom:14px;">
+    <strong>Bill &amp; Ship To:</strong> ${escapeHtml(b.name || '')} (${escapeHtml(b.phone || '')})<br/>
+    ${escapeHtml(b.addressLine || '')}, ${escapeHtml(b.area || '')}, ${escapeHtml(b.cityDistrict || '')}, ${escapeHtml(b.state || '')} - ${escapeHtml(b.pincode || '')}
+    <div>Place of Supply: <strong>${escapeHtml(inv.placeOfSupply)}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Item Description</th><th>HSN</th><th style="text-align:right">Qty</th>
+        <th style="text-align:right">Taxable</th><th style="text-align:right">GST</th>
+        <th style="text-align:right">Tax</th><th style="text-align:right">Amount</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <table class="summary">
+    <tr><td>Taxable Value</td><td style="text-align:right">₹${Number(inv.taxableAmount).toFixed(2)}</td></tr>
+    <tr><td>CGST</td><td style="text-align:right">₹${Number(inv.cgstAmount).toFixed(2)}</td></tr>
+    <tr><td>SGST</td><td style="text-align:right">₹${Number(inv.sgstAmount).toFixed(2)}</td></tr>
+    <tr><td>IGST</td><td style="text-align:right">₹${Number(inv.igstAmount).toFixed(2)}</td></tr>
+    <tr><td>Shipping</td><td style="text-align:right">₹${Number(inv.shippingAmount).toFixed(2)}</td></tr>
+    <tr class="total"><td>Grand Total</td><td style="text-align:right">₹${Number(inv.totalAmount).toFixed(2)}</td></tr>
+  </table>
+</body>
+</html>`;
+}

@@ -37,11 +37,20 @@ export async function registerDevice(customerId, { pushToken, appVersion }) {
 }
 
 /**
- * Orders, returns and refunds are not built yet, so nothing can be open.
- * The orders module must replace this check before it goes live.
+ * Checks whether the customer still has active in-flight orders before permitting account deletion.
  */
-async function hasOpenOrders() {
-  return false;
+async function hasOpenOrders(customerId) {
+  const prisma = getPrisma();
+  if (typeof prisma.order?.count !== 'function') {
+    return false;
+  }
+  const openCount = await prisma.order.count({
+    where: {
+      customerId,
+      status: { in: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED'] },
+    },
+  });
+  return openCount > 0;
 }
 
 export async function deleteAccount(current, { otp, channel }, request) {

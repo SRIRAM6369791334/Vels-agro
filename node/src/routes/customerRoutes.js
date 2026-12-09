@@ -4,10 +4,12 @@ import { customerErrorMiddleware, customerLimit, limit, validate } from '../midd
 import * as auth from '../services/customerAuthService.js';
 import * as account from '../services/customerAccountService.js';
 import * as cartWishlist from '../services/cartWishlistService.js';
+import * as orderService from '../services/orderService.js';
 import { listPublicCoupons, validatePublicCoupon } from '../controllers/couponController.js';
 import { ApiError, fail, ok } from '../utils/customerResponse.js';
 import * as schema from '../validators/customerValidator.js';
 import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
+import * as orderSchema from '../validators/orderInvoiceValidator.js';
 
 // Express 5 forwards rejected promises to the error middleware.
 const router = express.Router();
@@ -87,6 +89,37 @@ router.delete('/wishlist', actorSession, async (req, res) => ok(res, await cartW
 
 // Customer Coupons
 router.get('/coupons', resolveCustomerOrGuest({ allowAnonymous: true }), listPublicCoupons);
+
+// Checkout, Orders, Payments & Invoices (API-C038 to C047)
+router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchema), async (req, res) =>
+  ok(res, await orderService.getCheckoutQuote(req.customer.id, body(req))));
+router.post('/orders', signedIn, validate(orderSchema.placeOrderSchema), async (req, res) =>
+  ok(res, await orderService.placeOrder(req.customer.id, body(req), req.get('Idempotency-Key')), 201));
+router.post(
+  '/orders/:id/verify-payment',
+  signedIn,
+  validate(orderSchema.orderIdParamSchema, 'params'),
+  validate(orderSchema.verifyPaymentSchema),
+  async (req, res) => ok(res, await orderService.verifyOrderPayment(req.customer.id, id(req), body(req)))
+);
+router.get('/orders', signedIn, validate(orderSchema.customerOrdersQuerySchema, 'query'), async (req, res) =>
+  ok(res, await orderService.listCustomerOrders(req.customer.id, req.valid.query)));
+router.get('/orders/:id', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await orderService.getCustomerOrderDetail(req.customer.id, id(req))));
+router.post(
+  '/orders/:id/cancel',
+  signedIn,
+  validate(orderSchema.orderIdParamSchema, 'params'),
+  validate(orderSchema.cancelOrderSchema),
+  async (req, res) => ok(res, await orderService.cancelCustomerOrder(req.customer.id, id(req), body(req).reason))
+);
+router.get('/orders/:id/invoice', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await orderService.getCustomerOrderInvoice(req.customer.id, id(req))));
+router.get('/orders/:id/invoice/html', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) => {
+  const inv = await orderService.getCustomerOrderInvoice(req.customer.id, id(req));
+  res.type('text/html; charset=utf-8');
+  return res.status(200).send(orderService.renderGstInvoiceHtml(inv));
+});
 
 // Unknown customer URLs end here instead of reaching the other routers.
 router.use((req, res) => fail(res, new ApiError('NOT_FOUND')));

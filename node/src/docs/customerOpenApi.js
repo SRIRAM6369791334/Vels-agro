@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import * as schema from '../validators/customerValidator.js';
 import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
+import * as orderSchema from '../validators/orderInvoiceValidator.js';
 
 const body = (validator, exampleOrExamples) => {
   const hasMultiple =
@@ -59,6 +60,7 @@ const ACCOUNT = 'My account';
 const ADDRESS = 'Address';
 const CART_WISHLIST = 'Cart & Wishlist';
 const COUPONS = 'Coupons';
+const ORDERS = 'Checkout, Orders & Invoices';
 
 const address = {
   fullName: 'Ravi Kumar',
@@ -91,7 +93,7 @@ export const customerOpenApi = {
     ].join('\n'),
   },
   servers: [{ url: '/api/v1/customer' }],
-  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }, { name: CART_WISHLIST }, { name: COUPONS }],
+  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }, { name: CART_WISHLIST }, { name: COUPONS }, { name: ORDERS }],
   components: {
     securitySchemes: {
       accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'From OTP verify. 15 minutes' },
@@ -306,6 +308,83 @@ export const customerOpenApi = {
     },
     '/coupons': {
       get: operation(COUPONS, 'API-C037', 'List active customer coupons', PUBLIC),
+    },
+    '/checkout/quote': {
+      post: operation(ORDERS, 'API-C038', 'Calculate checkout quote with GST & shipping', ACCESS, {
+        requestBody: body(orderSchema.checkoutQuoteSchema, { addressId: 1, couponCode: 'VELS100', paymentMethod: 'ONLINE' }),
+        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '422 COUPON_INVALID'],
+      }),
+    },
+    '/orders': {
+      get: operation(ORDERS, 'API-C042', 'List my orders', ACCESS, {
+        parameters: [
+          { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+          { name: 'status', in: 'query', required: false, schema: { type: 'string' } },
+        ],
+      }),
+      post: operation(ORDERS, 'API-C039', 'Place order (ONLINE or COD) and reserve stock', ACCESS, {
+        parameters: [
+          {
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: false,
+            schema: { type: 'string', maxLength: 80 },
+            description: 'Optional unique idempotency token per checkout submit',
+          },
+        ],
+        requestBody: body(orderSchema.placeOrderSchema, { addressId: 1, couponCode: 'VELS100', paymentMethod: 'ONLINE' }),
+        success: 201,
+        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '409 QUOTE_CHANGED', '422 COUPON_INVALID'],
+      }),
+    },
+    '/orders/{id}/verify-payment': {
+      post: operation(ORDERS, 'API-C041', 'Verify Razorpay payment signature & issue GST invoice', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['gatewayOrderId', 'gatewayPaymentId', 'signature'],
+                properties: {
+                  gatewayOrderId: { type: 'string', example: 'order_vels_1' },
+                  gatewayPaymentId: { type: 'string', example: 'pay_vels_123456' },
+                  signature: { type: 'string', example: 'sandbox_valid_sig' },
+                  gatewayMethod: { type: 'string', example: 'upi' },
+                },
+              },
+            },
+          },
+        },
+        errors: ['400 PAYMENT_FAILED', '404 NOT_FOUND', '409 PAYMENT_INVALID_STATE'],
+      }),
+    },
+    '/orders/{id}': {
+      get: operation(ORDERS, 'API-C043', 'Get order detail, items, payments & status history', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/orders/{id}/cancel': {
+      post: operation(ORDERS, 'API-C045', 'Cancel order before shipping & restore stock', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: body(orderSchema.cancelOrderSchema, { reason: 'Ordered wrong part' }),
+        errors: ['404 NOT_FOUND', '409 NOT_CANCELLABLE', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/orders/{id}/invoice': {
+      get: operation(ORDERS, 'API-C046', 'Get GST Tax Invoice JSON (CGST+SGST / IGST)', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/orders/{id}/invoice/html': {
+      get: operation(ORDERS, 'API-C047', 'Download/view printable GST Tax Invoice HTML', ACCESS, {
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        errors: ['404 NOT_FOUND'],
+      }),
     },
   },
 };

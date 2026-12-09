@@ -21,6 +21,11 @@ const ERRORS = {
   OUT_OF_STOCK: [422, 'Product is out of stock'],
   INSUFFICIENT_STOCK: [422, 'Requested quantity exceeds available stock'],
   COUPON_INVALID: [422, 'Coupon cannot be applied'],
+  CART_EMPTY: [409, 'The cart is empty'],
+  QUOTE_CHANGED: [409, 'Cart totals, stock or coupon changed since the quote'],
+  NOT_CANCELLABLE: [409, 'Order can no longer be cancelled'],
+  PAYMENT_FAILED: [400, 'Payment signature verification failed'],
+  PAYMENT_INVALID_STATE: [409, 'Order is not awaiting payment'],
 };
 
 export class ApiError extends Error {

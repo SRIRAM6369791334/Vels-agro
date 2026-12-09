@@ -60,6 +60,10 @@ export const appOpenApi = {
       name: 'Storefront',
       description: 'Combined storefront home feed & anonymous X-Guest-Session bootstrap',
     },
+    {
+      name: 'Order Tracking',
+      description: 'Public order tracking by Order Number + customer mobile/email',
+    },
   ],
   components: {
     securitySchemes: {
@@ -483,7 +487,22 @@ export const appOpenApi = {
         responses: { 200: { description: 'Coupon is valid' }, 422: { description: 'Coupon invalid or ineligible' } },
       },
     },
-    // Checkout & Orders (/api/v1/orders) will plug in here next.
+    // --- Public Order Tracking (/api/v1/orders/track) ---
+    '/api/v1/orders/track': {
+      get: {
+        tags: ['Order Tracking'],
+        summary: 'Track an order publicly using orderNumber + mobile or email',
+        security: PUBLIC,
+        parameters: [
+          { name: 'orderNumber', in: 'query', required: true, schema: { type: 'string', example: 'ORD-2612-A1B2C3' } },
+          { name: 'contact', in: 'query', required: true, schema: { type: 'string', example: '+919800000099' } },
+        ],
+        responses: {
+          200: { description: 'Order status and timeline returned' },
+          404: { description: 'Order or contact mismatch' },
+        },
+      },
+    },
   },
 };
 

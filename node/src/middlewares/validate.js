@@ -28,8 +28,11 @@ export const validate = (schema, target = 'body') => {
         });
       }
 
-      // Replace with validated and sanitized data
-      req[target] = result.data;
+      // Store sanitized input in req.valid; Express 5 makes req.query read-only
+      req.valid = { ...req.valid, [target]: result.data };
+      if (target !== 'query') {
+        req[target] = result.data;
+      }
       next();
     } catch (err) {
       console.error('Validation Middleware Error:', err);
