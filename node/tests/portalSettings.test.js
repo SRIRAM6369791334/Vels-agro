@@ -256,6 +256,9 @@ describe('portal dealership and settlement module', () => {
 
     assert.equal(write.status, 403);
     assert.equal(write.body.success, false);
+
+    const readSettlement = await api('/api/v1/settlement-accounts/1', { role: 'mechanic' });
+    assert.equal(readSettlement.status, 403);
   });
 
   it('lists sales targets scoped to the current user', async () => {

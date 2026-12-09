@@ -998,7 +998,33 @@ export async function trackPublicOrder(orderNumber, contact, prisma = getPrisma(
     throw new ApiError('NOT_FOUND', null, null, 'No order matched the given order number and contact.');
   }
 
-  return serializeOrder(order, { includeHistory: true, includeInvoices: false });
+  return {
+    orderNumber: order.orderNumber,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    placedAt: order.placedAt ? new Date(order.placedAt).toISOString() : null,
+    confirmedAt: order.confirmedAt ? new Date(order.confirmedAt).toISOString() : null,
+    shippedAt: order.shippedAt ? new Date(order.shippedAt).toISOString() : null,
+    deliveredAt: order.deliveredAt ? new Date(order.deliveredAt).toISOString() : null,
+    cancelledAt: order.cancelledAt ? new Date(order.cancelledAt).toISOString() : null,
+    tracking: {
+      courierName: order.courierName ?? null,
+      trackingNumber: order.trackingNumber ?? null,
+      trackingUrl: order.trackingUrl ?? null,
+    },
+    destination: {
+      cityDistrict: order.shipCityDistrict,
+      state: order.shipState,
+      pincode: order.shipPincode,
+    },
+    itemCount: Array.isArray(order.items) ? order.items.reduce((s, it) => s + Number(it.quantity || 0), 0) : 0,
+    statusHistory: (order.statusHistory || []).map((h) => ({
+      fromStatus: h.fromStatus ?? null,
+      toStatus: h.toStatus,
+      note: h.note ?? null,
+      createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
+    })),
+  };
 }
 
 export async function getCustomerOrderInvoice(customerId, orderId, prisma = getPrisma()) {

@@ -113,7 +113,7 @@ export async function evaluateCoupon(
   }
 
   if (coupon.customerId && (!customerId || BigInt(customerId) !== coupon.customerId)) {
-    return { valid: false, statusCode: 422, message: 'This coupon is assigned to another customer account.' };
+    return { valid: false, statusCode: 422, message: 'Coupon code is not valid for your account.' };
   }
 
   if (coupon.audience === 'CUSTOMER' && !customerId) {
@@ -229,6 +229,14 @@ export async function listPublicCoupons(req, res) {
     const prisma = getPrisma();
     const now = new Date();
     const customerId = req.customer?.id ? BigInt(req.customer.id) : null;
+    let referrerPartnerId = null;
+    if (customerId && typeof prisma.customer?.findUnique === 'function') {
+      const cust = await prisma.customer.findUnique({
+        where: { id: customerId },
+        select: { referrerPartnerId: true },
+      });
+      referrerPartnerId = cust?.referrerPartnerId ?? null;
+    }
 
     const where = {
       deletedAt: null,
@@ -247,11 +255,21 @@ export async function listPublicCoupons(req, res) {
       orderBy: [{ discountValue: 'desc' }, { id: 'desc' }],
     });
 
+    const visible = rows.filter((r) => {
+      if (r.customerId && (!customerId || BigInt(r.customerId) !== customerId)) return false;
+      if (r.audience === 'CUSTOMER' && !customerId) return false;
+      if (r.audience === 'PARTNER_REFERRALS') {
+        if (!customerId || !referrerPartnerId) return false;
+        if (r.partnerId && BigInt(r.partnerId) !== BigInt(referrerPartnerId)) return false;
+      }
+      return true;
+    });
+
     return sendSuccess(
       res,
       200,
       'Active coupons fetched successfully.',
-      rows.map((r) => serializeCoupon(r))
+      visible.map((r) => serializeCoupon(r))
     );
   } catch (err) {
     console.error('listPublicCoupons error:', err);

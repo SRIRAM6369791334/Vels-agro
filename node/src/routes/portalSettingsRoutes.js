@@ -31,6 +31,7 @@ router.patch(
 router.get(
   '/settlement-accounts/:id',
   portalAuthenticate,
+  portalAuthorize('dealer', 'super_admin'),
   portalValidate(settlementIdParamSchema, 'params'),
   portalSettingsController.getSettlementAccount,
 );

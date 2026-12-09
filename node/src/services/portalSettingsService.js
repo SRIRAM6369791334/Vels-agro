@@ -63,11 +63,7 @@ function assertSettlementAccess(account, req) {
     return;
   }
 
-  const sameOwner = account.userId === req.user.id;
-  const sameDealership =
-    account.dealershipId !== null && account.dealershipId === req.currentUser?.dealershipId;
-
-  if (!sameOwner && !sameDealership) {
+  if (account.userId !== req.user.id) {
     throw portalForbidden('You cannot access this settlement account');
   }
 }
