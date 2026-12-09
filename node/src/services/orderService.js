@@ -26,7 +26,7 @@ function getFinancialYearCode(date = new Date()) {
 function generateOrderNumber(now = new Date()) {
   const yy = String(now.getUTCFullYear()).slice(-2);
   const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const suffix = crypto.randomBytes(5).toString('hex').toUpperCase();
   return `ORD-${yy}${mm}-${suffix}`;
 }
 
@@ -85,7 +85,11 @@ export function serializeInvoice(inv) {
 }
 
 export function serializeOrder(order, { includeHistory = false, includeInvoices = true } = {}) {
-  const latestPayment = Array.isArray(order.payments) && order.payments.length > 0 ? order.payments[order.payments.length - 1] : null;
+  const latestPayment = Array.isArray(order.payments) && order.payments.length > 0
+    ? order.payments.find((p) => p.status === 'PAID') ||
+      order.payments.find((p) => p.status === 'REFUNDED') ||
+      order.payments[order.payments.length - 1]
+    : null;
   const activeInvoice = Array.isArray(order.invoices)
     ? order.invoices.find((i) => i.status === 'ISSUED') || order.invoices[0] || null
     : null;
@@ -405,62 +409,121 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
   const idemKey = idempotencyKey ? String(idempotencyKey).trim().slice(0, 80) : null;
   const requestHash = idemKey ? sha256(JSON.stringify(input)) : null;
 
-  const txResult = await prisma.$transaction(async (tx) => {
-    if (idemKey && typeof tx.idempotencyKey?.findUnique === 'function') {
-      const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
-      const earlier = await tx.idempotencyKey.findUnique({ where: { scope_ownerId_idemKey: key } });
-      if (earlier && earlier.expiresAt > new Date()) {
-        if (earlier.requestHash !== requestHash) {
-          throw new ApiError('DUPLICATE_REQUEST');
+  let txResult;
+  try {
+    txResult = await prisma.$transaction(async (tx) => {
+      if (idemKey && typeof tx.idempotencyKey?.findUnique === 'function') {
+        const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
+        const earlier = await tx.idempotencyKey.findUnique({ where: { scope_ownerId_idemKey: key } });
+        if (earlier && earlier.expiresAt > new Date()) {
+          if (earlier.requestHash !== requestHash || earlier.responseStatus === 0) {
+            throw new ApiError('DUPLICATE_REQUEST');
+          }
+          return { replayed: true, payload: earlier.responseBody };
         }
-        return { replayed: true, payload: earlier.responseBody };
+        const pendingRecord = {
+          requestHash,
+          responseStatus: 0,
+          responseBody: { status: 'PENDING' },
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        };
+        if (earlier && typeof tx.idempotencyKey.update === 'function') {
+          await tx.idempotencyKey.update({
+            where: { scope_ownerId_idemKey: key },
+            data: pendingRecord,
+          });
+        } else if (typeof tx.idempotencyKey.create === 'function') {
+          await tx.idempotencyKey.create({ data: { ...key, ...pendingRecord } });
+        }
       }
-    }
 
-    const { address, appliedCoupon, quote } = await computeQuoteInternal(tx, customerId, input);
-    if (input.quoteHash && input.quoteHash !== quote.quoteHash) {
-      throw new ApiError('QUOTE_CHANGED');
-    }
-
-    const customer = await tx.customer.findUnique({
-      where: { id: BigInt(customerId) },
-      select: { id: true, referrerPartnerId: true },
-    });
-
-    const isCod = quote.paymentMethod === 'COD';
-    const initialStatus = isCod ? 'PLACED' : 'PAYMENT_PENDING';
-    const now = new Date();
-    const paymentDueAt = isCod ? null : new Date(now.getTime() + 15 * 60 * 1000);
-    const orderNumber = generateOrderNumber(now);
-
-    for (const line of quote.items) {
-      const freshProd = await tx.product.findFirst({
-        where: { id: BigInt(line.productId), deletedAt: null, isActive: true },
-        select: { id: true, stockQty: true },
-      });
-      if (!freshProd || Number(freshProd.stockQty) < line.quantity) {
-        throw new ApiError('OUT_OF_STOCK');
+      const { address, appliedCoupon, quote } = await computeQuoteInternal(tx, customerId, input);
+      if (input.quoteHash && input.quoteHash !== quote.quoteHash) {
+        throw new ApiError('QUOTE_CHANGED');
       }
-      const beforeQty = Number(freshProd.stockQty);
-      const afterQty = beforeQty - line.quantity;
-      await tx.product.update({
-        where: { id: freshProd.id },
-        data: { stockQty: afterQty },
+
+      if (appliedCoupon && typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM coupons WHERE id = ${BigInt(appliedCoupon.id)} FOR UPDATE`;
+        if (appliedCoupon.usageLimit && tx.couponRedemption?.count) {
+          const totalUsed = await tx.couponRedemption.count({
+            where: { couponId: BigInt(appliedCoupon.id), releasedAt: null },
+          });
+          if (totalUsed >= appliedCoupon.usageLimit) {
+            throw new ApiError('COUPON_USAGE_LIMIT');
+          }
+        }
+        if (appliedCoupon.perUserLimit && tx.couponRedemption?.count) {
+          const userUsed = await tx.couponRedemption.count({
+            where: { couponId: BigInt(appliedCoupon.id), customerId: BigInt(customerId), releasedAt: null },
+          });
+          if (userUsed >= appliedCoupon.perUserLimit) {
+            throw new ApiError('COUPON_USER_LIMIT');
+          }
+        }
+      }
+
+      const customer = await tx.customer.findUnique({
+        where: { id: BigInt(customerId) },
+        select: { id: true, referrerPartnerId: true },
       });
-      await tx.stockMovement.create({
-        data: {
-          productId: freshProd.id,
-          movementType: 'ORDER_RESERVED',
-          quantityChange: -line.quantity,
-          balanceBefore: beforeQty,
-          balanceAfter: afterQty,
-          reason: `Reserved for order ${orderNumber}`,
-          reference: orderNumber,
-          createdByType: 'CUSTOMER',
-          createdById: BigInt(customerId),
-        },
-      });
-    }
+
+      const isCod = quote.paymentMethod === 'COD';
+      const initialStatus = isCod ? 'PLACED' : 'PAYMENT_PENDING';
+      const now = new Date();
+      const paymentDueAt = isCod ? null : new Date(now.getTime() + 15 * 60 * 1000);
+      const orderNumber = generateOrderNumber(now);
+
+      for (const line of quote.items) {
+        let beforeQty;
+        let afterQty;
+        if (typeof tx.product.updateMany === 'function') {
+          const dec = await tx.product.updateMany({
+            where: {
+              id: BigInt(line.productId),
+              deletedAt: null,
+              isActive: true,
+              stockQty: { gte: line.quantity },
+            },
+            data: { stockQty: { decrement: line.quantity } },
+          });
+          if (dec.count === 0) {
+            throw new ApiError('OUT_OF_STOCK');
+          }
+          const afterProd = await tx.product.findFirst({
+            where: { id: BigInt(line.productId) },
+            select: { id: true, stockQty: true },
+          });
+          afterQty = Number(afterProd?.stockQty ?? 0);
+          beforeQty = afterQty + line.quantity;
+        } else {
+          const freshProd = await tx.product.findFirst({
+            where: { id: BigInt(line.productId), deletedAt: null, isActive: true },
+            select: { id: true, stockQty: true },
+          });
+          if (!freshProd || Number(freshProd.stockQty) < line.quantity) {
+            throw new ApiError('OUT_OF_STOCK');
+          }
+          beforeQty = Number(freshProd.stockQty);
+          afterQty = beforeQty - line.quantity;
+          await tx.product.update({
+            where: { id: freshProd.id },
+            data: { stockQty: afterQty },
+          });
+        }
+        await tx.stockMovement.create({
+          data: {
+            productId: BigInt(line.productId),
+            movementType: 'ORDER_RESERVED',
+            quantityChange: -line.quantity,
+            balanceBefore: beforeQty,
+            balanceAfter: afterQty,
+            reason: `Reserved for order ${orderNumber}`,
+            reference: orderNumber,
+            createdByType: 'CUSTOMER',
+            createdById: BigInt(customerId),
+          },
+        });
+      }
 
     const createdOrder = await tx.order.create({
       data: {
@@ -563,6 +626,12 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       order: serializeOrder(hydrated, { includeHistory: true }),
     };
   });
+  } catch (err) {
+    if (err?.code === 'P2002' && idemKey) {
+      throw new ApiError('DUPLICATE_REQUEST');
+    }
+    throw err;
+  }
 
   if (txResult.replayed) {
     return txResult.payload;
@@ -707,12 +776,13 @@ export async function retryOrderPayment(customerId, orderId, prisma = getPrisma(
     },
   });
 
-  const latestPayment = order.payments[order.payments.length - 1];
-  if (latestPayment && latestPayment.status !== 'PAID') {
+  const matchingPayment = order.payments.find(
+    (p) => p.gatewayOrderId === gwOrder.gatewayOrderId && p.status !== 'PAID'
+  );
+  if (matchingPayment) {
     await prisma.payment.update({
-      where: { id: latestPayment.id },
+      where: { id: matchingPayment.id },
       data: {
-        gatewayOrderId: gwOrder.gatewayOrderId,
         status: 'CREATED',
         failureReason: null,
       },
@@ -747,6 +817,9 @@ export async function retryOrderPayment(customerId, orderId, prisma = getPrisma(
 
 export async function verifyOrderPayment(customerId, orderId, input, prisma = getPrisma()) {
   return prisma.$transaction(async (tx) => {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM orders WHERE id = ${BigInt(orderId)} FOR UPDATE`;
+    }
     const order = await tx.order.findFirst({
       where: { id: BigInt(orderId), customerId: BigInt(customerId) },
       include: { payments: true },
@@ -815,7 +888,14 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
 
   if (eventName === 'payment.captured' || eventName === 'order.paid') {
     await prisma.$transaction(async (tx) => {
-      await markPaymentCaptured(tx, payment.order, payment, {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM orders WHERE id = ${payment.order.id} FOR UPDATE`;
+      }
+      const [freshOrder, freshPayment] = await Promise.all([
+        tx.order.findFirst({ where: { id: payment.order.id } }),
+        tx.payment.findFirst({ where: { id: payment.id } }),
+      ]);
+      await markPaymentCaptured(tx, freshOrder || payment.order, freshPayment || payment, {
         gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId || `wh_${gatewayOrderId}`,
         gatewayMethod: paymentEntity?.method || 'online',
         actorType: 'SYSTEM',
@@ -827,13 +907,26 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
   }
 
   if (eventName === 'payment.failed') {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'FAILED',
-        failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
-      },
-    });
+    if (typeof prisma.payment.updateMany === 'function') {
+      const updated = await prisma.payment.updateMany({
+        where: { id: payment.id, status: { not: 'PAID' } },
+        data: {
+          status: 'FAILED',
+          failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
+        },
+      });
+      if (updated.count === 0) {
+        return { handled: true, event: eventName, status: payment.status, ignored: true };
+      }
+    } else if (payment.status !== 'PAID') {
+      await prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'FAILED',
+          failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
+        },
+      });
+    }
     return { handled: true, event: eventName, status: 'FAILED' };
   }
 
@@ -879,8 +972,16 @@ export async function getCustomerOrderDetail(customerId, orderId, prisma = getPr
 }
 
 export async function cancelOrderInternal(tx, order, reason, { actorType, actorId }) {
-  if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(order.status)) {
-    throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${order.status}" cannot be cancelled.`);
+  if (typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id} FOR UPDATE`;
+  }
+  const latestOrder = await tx.order.findFirst({
+    where: { id: order.id },
+    select: { status: true },
+  });
+  const currentStatus = latestOrder?.status ?? order.status;
+  if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(currentStatus)) {
+    throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${currentStatus}" cannot be cancelled.`);
   }
 
   for (const item of order.items || []) {

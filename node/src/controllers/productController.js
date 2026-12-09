@@ -590,54 +590,68 @@ export async function adjustProductStock(req, res) {
     const prisma = getPrisma();
     const id = BigInt(req.params.id);
     const { delta, reason, reference } = req.body;
+    const actor = getActorMeta(req);
 
-    const existing = await prisma.product.findFirst({
-      where: { id, deletedAt: null },
-      select: { id: true, name: true, sku: true, stockQty: true, lowStockThreshold: true },
-    });
-    if (!existing) return sendError(res, 404, 'Product not found.');
+    const runTx = typeof prisma.$transaction === 'function'
+      ? (fn) => prisma.$transaction(fn)
+      : (fn) => fn(prisma);
 
-    const balanceBefore = Number(existing.stockQty ?? 0);
-    const balanceAfter = balanceBefore + Number(delta);
-    if (balanceAfter < 0) {
-      return sendError(
-        res,
-        422,
-        `Insufficient stock. Current stock is ${balanceBefore}, cannot adjust by ${delta}.`
-      );
-    }
-
-    const updated = await prisma.product.update({
-      where: { id },
-      data: { stockQty: balanceAfter },
-      select: productMetadataSelect,
-    });
-
-    if (prisma.stockMovement?.create) {
-      const actor = getActorMeta(req);
-      await prisma.stockMovement.create({
-        data: {
-          productId: id,
-          movementType: delta > 0 ? 'STOCK_IN' : 'ADJUSTMENT',
-          quantityChange: delta,
-          balanceBefore,
-          balanceAfter,
-          reason,
-          reference: reference ?? null,
-          createdByType: actor.actorType,
-          createdById: actor.actorId ? BigInt(actor.actorId) : null,
-        },
+    const txOutcome = await runTx(async (tx) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM products WHERE id = ${id} FOR UPDATE`;
+      }
+      const existing = await tx.product.findFirst({
+        where: { id, deletedAt: null },
+        select: { id: true, name: true, sku: true, stockQty: true, lowStockThreshold: true },
       });
+      if (!existing) return { errorStatus: 404, errorMessage: 'Product not found.' };
+
+      const balanceBefore = Number(existing.stockQty ?? 0);
+      const balanceAfter = balanceBefore + Number(delta);
+      if (balanceAfter < 0) {
+        return {
+          errorStatus: 422,
+          errorMessage: `Insufficient stock. Current stock is ${balanceBefore}, cannot adjust by ${delta}.`,
+        };
+      }
+
+      const updated = await tx.product.update({
+        where: { id },
+        data: { stockQty: balanceAfter },
+        select: productMetadataSelect,
+      });
+
+      if (tx.stockMovement?.create) {
+        await tx.stockMovement.create({
+          data: {
+            productId: id,
+            movementType: delta > 0 ? 'STOCK_IN' : 'ADJUSTMENT',
+            quantityChange: delta,
+            balanceBefore,
+            balanceAfter,
+            reason,
+            reference: reference ?? null,
+            createdByType: actor.actorType,
+            createdById: actor.actorId ? BigInt(actor.actorId) : null,
+          },
+        });
+      }
+
+      return { balanceBefore, balanceAfter, updated };
+    });
+
+    if (txOutcome.errorStatus) {
+      return sendError(res, txOutcome.errorStatus, txOutcome.errorMessage);
     }
 
-    const after = serializeProduct(updated);
+    const after = serializeProduct(txOutcome.updated);
     await logAudit({
-      ...getActorMeta(req),
+      ...actor,
       action: 'UPDATE',
       resource: 'products',
       resourceId: after.id,
-      payloadBefore: { stockQty: balanceBefore },
-      payloadAfter: { stockQty: balanceAfter, delta, reason, reference: reference ?? null },
+      payloadBefore: { stockQty: txOutcome.balanceBefore },
+      payloadAfter: { stockQty: txOutcome.balanceAfter, delta, reason, reference: reference ?? null },
     });
 
     return sendSuccess(res, 200, 'Product stock adjusted successfully.', after);
