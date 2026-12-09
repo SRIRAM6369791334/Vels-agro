@@ -510,4 +510,66 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       });
     }
   });
+
+  it('sends OTP email via EmailJS HTTPS REST API when MAIL_MAILER=emailjs', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevMailer = process.env.MAIL_MAILER;
+    const prevSvc = process.env.EMAILJS_SERVICE_ID;
+    const prevTpl = process.env.EMAILJS_TEMPLATE_ID;
+    const prevPub = process.env.EMAILJS_PUBLIC_KEY;
+    const prevPriv = process.env.EMAILJS_PRIVATE_KEY;
+    let capturedCall = null;
+
+    setMailSender(null);
+    process.env.MAIL_MAILER = 'emailjs';
+    process.env.EMAILJS_SERVICE_ID = 'service_test_01';
+    process.env.EMAILJS_TEMPLATE_ID = 'template_test_01';
+    process.env.EMAILJS_PUBLIC_KEY = 'pub_test_key';
+    process.env.EMAILJS_PRIVATE_KEY = 'priv_test_key';
+
+    globalThis.fetch = async (url, init) => {
+      capturedCall = {
+        url,
+        method: init.method,
+        headers: init.headers,
+        body: JSON.parse(init.body),
+      };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => 'OK',
+      };
+    };
+
+    try {
+      const result = await sendOtpEmail('buyer@example.com', '6492', 'REGISTER');
+      assert.match(result.messageId, /^emailjs-/);
+      assert.equal(capturedCall.url, 'https://api.emailjs.com/api/v1.0/email/send');
+      assert.equal(capturedCall.method, 'POST');
+      assert.equal(capturedCall.body.service_id, 'service_test_01');
+      assert.equal(capturedCall.body.template_id, 'template_test_01');
+      assert.equal(capturedCall.body.user_id, 'pub_test_key');
+      assert.equal(capturedCall.body.accessToken, 'priv_test_key');
+      assert.equal(capturedCall.body.template_params.to_email, 'buyer@example.com');
+      assert.equal(capturedCall.body.template_params.otp, '6492');
+      assert.match(capturedCall.body.template_params.subject, /6492/);
+      assert.match(capturedCall.body.template_params.html_body, /6492/);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevMailer === undefined) delete process.env.MAIL_MAILER;
+      else process.env.MAIL_MAILER = prevMailer;
+      if (prevSvc === undefined) delete process.env.EMAILJS_SERVICE_ID;
+      else process.env.EMAILJS_SERVICE_ID = prevSvc;
+      if (prevTpl === undefined) delete process.env.EMAILJS_TEMPLATE_ID;
+      else process.env.EMAILJS_TEMPLATE_ID = prevTpl;
+      if (prevPub === undefined) delete process.env.EMAILJS_PUBLIC_KEY;
+      else process.env.EMAILJS_PUBLIC_KEY = prevPub;
+      if (prevPriv === undefined) delete process.env.EMAILJS_PRIVATE_KEY;
+      else process.env.EMAILJS_PRIVATE_KEY = prevPriv;
+      setMailSender(async (email, otp, purpose) => {
+        sentEmails.push({ email, otp, purpose });
+        return { messageId: `msg-${sentEmails.length}` };
+      });
+    }
+  });
 });

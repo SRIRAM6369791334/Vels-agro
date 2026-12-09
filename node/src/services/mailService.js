@@ -125,6 +125,37 @@ export async function sendOtpEmail(email, otp, purpose = 'LOGIN') {
       </div>
     `;
 
+  if (mail.mailer === 'emailjs') {
+    const response = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        service_id: mail.emailjsServiceId,
+        template_id: mail.emailjsTemplateId,
+        user_id: mail.emailjsPublicKey,
+        accessToken: mail.emailjsPrivateKey,
+        template_params: {
+          to_email: email,
+          subject,
+          otp,
+          message: text,
+          html_body: html,
+          from_name: (mail.fromName || 'Vels Agro').replace(/"/g, ''),
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const respText = await response.text().catch(() => '');
+    if (!response.ok) {
+      console.error(`EmailJS failed (${response.status}): ${respText.slice(0, 200) || response.statusText}`);
+      throw new Error(`EmailJS error: ${response.status}`);
+    }
+    return { messageId: `emailjs-${Date.now()}` };
+  }
+
   if (mail.mailer === 'gmail_api') {
     const raw = buildGmailRawMime({
       from: mail.fromAddress ? from : '',

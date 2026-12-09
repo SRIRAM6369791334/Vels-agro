@@ -88,6 +88,10 @@ const customerEnv = {
     const gmailClientId = clean(process.env.GMAIL_CLIENT_ID);
     const gmailClientSecret = clean(process.env.GMAIL_CLIENT_SECRET);
     const gmailRefreshToken = clean(process.env.GMAIL_REFRESH_TOKEN);
+    const emailjsServiceId = clean(process.env.EMAILJS_SERVICE_ID);
+    const emailjsTemplateId = clean(process.env.EMAILJS_TEMPLATE_ID);
+    const emailjsPublicKey = clean(process.env.EMAILJS_PUBLIC_KEY);
+    const emailjsPrivateKey = clean(process.env.EMAILJS_PRIVATE_KEY);
     const fromAddress =
       clean(process.env.MAIL_FROM_ADDRESS) ||
       (mailer === 'resend' ? 'onboarding@resend.dev' : username);
@@ -107,9 +111,14 @@ const customerEnv = {
       gmailClientId,
       gmailClientSecret,
       gmailRefreshToken,
+      emailjsServiceId,
+      emailjsTemplateId,
+      emailjsPublicKey,
+      emailjsPrivateKey,
       fromAddress,
       fromName,
       isConfigured:
+        (mailer === 'emailjs' && Boolean(emailjsServiceId && emailjsTemplateId && emailjsPublicKey && emailjsPrivateKey)) ||
         (mailer === 'gmail_api' && Boolean(gmailClientId && gmailClientSecret && gmailRefreshToken)) ||
         ((mailer === 'gas' || mailer === 'webhook') &&
           Boolean(webhookUrl && webhookUrl.startsWith('https://') && webhookSecret)) ||
@@ -161,7 +170,7 @@ export function productionWarnings() {
     warnings.push('No real SMS provider: SMS OTP login will use console/dev OTP');
   }
   if (!customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'console') {
-    warnings.push('Email mail provider (MAIL_MAILER=gmail_api, gas, brevo, resend, or smtp) is not fully configured: email OTP delivery will fail');
+    warnings.push('Email mail provider (MAIL_MAILER=emailjs, gmail_api, gas, brevo, resend, or smtp) is not fully configured: email OTP delivery will fail');
   }
   if (customerEnv.devDefaultOtp) {
     warnings.push('DEV_DEFAULT_OTP is enabled for testing: disable it and configure a real SMS_PROVIDER before live production launch');
