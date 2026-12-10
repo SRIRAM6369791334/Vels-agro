@@ -10,6 +10,7 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "migrate": "node src/scripts/migrate.js",
+    "test": "node --test tests/*.test.js",
     "test:api": "node src/scripts/test_apis.js",
     "test:playwright": "node tests/playwright_api_chaos.cjs",
     "test:benchmark": "node tests/benchmark_speed.cjs",
