@@ -726,12 +726,17 @@ function openBannerModal(existing?: BannerItem): void {
     });
   });
 
+  let lastPickedFile: File | null = null;
+  const autoFitCheckbox = modal.querySelector<HTMLInputElement>('#ban-autofit');
+
   const handleSelectedFile = async (file: File) => {
-    const autoFit = Boolean(modal.querySelector<HTMLInputElement>('#ban-autofit')?.checked ?? true);
+    lastPickedFile = file;
+    const autoFit = Boolean(autoFitCheckbox?.checked ?? true);
     setValidationUi(false, 'Checking image size and 1200×400 px dimensions…');
     const result = await validateBannerImageFile(file, { autoFit });
     if (!result.valid || !result.dataUrl) {
       pendingDataUrl = undefined;
+      fileInput.value = '';
       setValidationUi(false, result.error || 'Invalid banner image.');
       return;
     }
@@ -747,6 +752,12 @@ function openBannerModal(existing?: BannerItem): void {
       result.dataUrl
     );
   };
+
+  autoFitCheckbox?.addEventListener('change', () => {
+    if (lastPickedFile) {
+      void handleSelectedFile(lastPickedFile);
+    }
+  });
 
   dropzone.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
