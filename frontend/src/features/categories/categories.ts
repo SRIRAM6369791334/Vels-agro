@@ -580,14 +580,32 @@ function updateMainCategoriesGrid(animate = false): void {
 
   // Render cards
   if (filtered.length === 0) {
+    const activeBrandObj =
+      catBrandFilter !== 'all' ? liveBrands.find((b) => String(b.id) === String(catBrandFilter)) : null;
     grid.innerHTML = `
       <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
         <div style="font-size: 32px; margin-bottom: 8px;">🚜</div>
-        <p class="empty__title" style="font-weight:700; font-size:16px;">No categories match</p>
-        <p class="empty__text" style="color:var(--muted); font-size:13px; margin-bottom:14px;">Try another filter or clear your search query.</p>
-        <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-cat-filters">Clear filters</button>
+        <p class="empty__title" style="font-weight:700; font-size:16px;">${
+          activeBrandObj ? `No categories under "${escapeHtml(activeBrandObj.name)}" yet` : 'No categories match'
+        }</p>
+        <p class="empty__text" style="color:var(--muted); font-size:13px; margin-bottom:14px;">${
+          activeBrandObj
+            ? 'Create the first machinery category for this brand or switch back to view all brands.'
+            : 'Try another filter or clear your search query.'
+        }</p>
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          ${
+            activeBrandObj
+              ? `<button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-cat-for-brand">${renderIcon('plus')}<span>Add Category</span></button>`
+              : ''
+          }
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-cat-filters">Clear filters</button>
+        </div>
       </div>
     `;
+    queryOne('#btn-empty-add-cat-for-brand', grid)?.addEventListener('click', () => {
+      showAddEditCategoryDialog();
+    });
     queryOne('#btn-clear-cat-filters', grid)?.addEventListener('click', () => {
       catFilter = 'all';
       catBrandFilter = 'all';
@@ -1141,14 +1159,32 @@ function updateSubCategoriesTable(animate = false): void {
 
   // Render cards
   if (filtered.length === 0) {
+    const parentCatObj =
+      subParentFilter !== 'all' ? cats.find((c) => String(c.id) === String(subParentFilter)) : null;
     grid.innerHTML = `
       <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
         <div style="font-size: 32px; margin-bottom: 8px;">⚙️</div>
-        <p class="empty__title" style="font-weight:700; font-size:16px;">No sub-categories match</p>
-        <p class="empty__text" style="color:var(--muted); font-size:13px; margin-bottom:14px;">Try another parent category filter or clear your search.</p>
-        <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-sub-filters">Clear filters</button>
+        <p class="empty__title" style="font-weight:700; font-size:16px;">${
+          parentCatObj ? `No sub-categories under "${escapeHtml(parentCatObj.name)}" yet` : 'No sub-categories match'
+        }</p>
+        <p class="empty__text" style="color:var(--muted); font-size:13px; margin-bottom:14px;">${
+          parentCatObj
+            ? 'Add the first sub-category / implement type under this category, or view all sub-categories.'
+            : 'Try another parent category filter or clear your search.'
+        }</p>
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+          ${
+            parentCatObj
+              ? `<button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-sub-for-cat">${renderIcon('plus')}<span>Add Sub-Category</span></button>`
+              : ''
+          }
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-sub-filters">Clear filters</button>
+        </div>
       </div>
     `;
+    queryOne('#btn-empty-add-sub-for-cat', grid)?.addEventListener('click', () => {
+      showAddEditSubCategoryDialog();
+    });
     queryOne('#btn-clear-sub-filters', grid)?.addEventListener('click', () => {
       subParentFilter = 'all';
       subActiveOnly = false;
@@ -2633,6 +2669,12 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
         showToast('Category updated successfully!', { ico: 'check' });
       } else {
         const created = await createAdminCategory(payload as any);
+        catFilter = 'all';
+        catFeaturedOnly = false;
+        searchCategoryQuery = '';
+        if (catBrandFilter !== 'all' && String(created.brandId || '') !== String(catBrandFilter)) {
+          catBrandFilter = 'all';
+        }
         showToast(`Category "${created.name}" created!`, { ico: 'check' });
       }
       closeModal();
@@ -2651,7 +2693,8 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
   rescueToastBeforeModalRender();
   const isEdit = !!subToEdit;
   const cats = getStoredCategories();
-  const initialParent = cats.find((c) => c.id === subToEdit?.parentId);
+  const defaultParentId = subToEdit?.parentId || (subParentFilter !== 'all' ? subParentFilter : '');
+  const initialParent = cats.find((c) => c.id === defaultParentId);
   const initialBrandFilter = initialParent?.brandId ? String(initialParent.brandId) : '';
   const visibleCats = initialBrandFilter
     ? cats.filter((c) => String(c.brandId || '') === initialBrandFilter)
@@ -2678,7 +2721,7 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
         <div class="cat-form-group">
           <label for="sub-in-parent">Parent Category *</label>
           <select id="sub-in-parent">
-            ${(visibleCats.length ? visibleCats : cats).map((c) => `<option value="${c.id}" ${subToEdit?.parentId === c.id ? 'selected' : ''}>${escapeHtml(c.name)} (${c.code})</option>`).join('')}
+            ${(visibleCats.length ? visibleCats : cats).map((c) => `<option value="${c.id}" ${c.id === defaultParentId ? 'selected' : ''}>${escapeHtml(c.name)} (${c.code})</option>`).join('')}
           </select>
         </div>
 
@@ -3177,7 +3220,7 @@ export const page = {
     const parentParam = qs.get('parent');
     if (parentParam) {
       subParentFilter = parentParam;
-    } else if (sub === 'sub' && !subParentFilter) {
+    } else if (sub === 'sub') {
       subParentFilter = 'all';
     }
     const brandParam = qs.get('brand');
