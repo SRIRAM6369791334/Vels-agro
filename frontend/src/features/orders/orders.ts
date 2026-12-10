@@ -76,8 +76,113 @@ import { openGstInvoiceModal } from "./invoice-modal";
 import { openCancelOrderModal, openEditLogisticsModal, openReturnReplacementModal, openUpdateStatusModal } from "./order-actions-modal";
 import { renderPaymentsSubtab } from "./subtabs/payments-subtab";
 import { renderShipmentsSubtab } from "./subtabs/shipments-subtab";
+import { listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
 import "./invoice.css";
 import "./payments-shipments.css";
+
+const liveCustomerRegistry = new Map<string, any>();
+let activeOrdersSyncPromise: Promise<void> | null = null;
+
+function mapApiStatusToUi(status: ApiOrderItem['status']): string {
+  switch (status) {
+    case 'CONFIRMED':
+      return 'picking';
+    case 'SHIPPED':
+      return 'shipped';
+    case 'DELIVERED':
+      return 'delivered';
+    case 'CANCELLED':
+      return 'cancelled';
+    case 'PAYMENT_PENDING':
+    case 'PLACED':
+    default:
+      return 'new';
+  }
+}
+
+function mapApiOrderToStore(o: ApiOrderItem) {
+  const custKey = `cust-${o.customerId}`;
+  liveCustomerRegistry.set(custKey, {
+    id: custKey,
+    name: o.customer?.fullName || o.shippingAddress.fullName || `Customer #${o.customerId}`,
+    kind: 'shopper' as const,
+    contact: o.shippingAddress.fullName,
+    email: o.customer?.email || '',
+    phone: o.customer?.mobile || o.shippingAddress.phone || '',
+    city: o.shippingAddress.cityDistrict || '',
+    region: `${o.shippingAddress.state || ''} ${o.shippingAddress.pincode || ''}`.trim(),
+    tags: ['Customer App'],
+  });
+  const createdTs = new Date(o.placedAt || o.createdAt || Date.now()).getTime();
+  const uiStatus = mapApiStatusToUi(o.status);
+  const paid = Boolean(o.payment && (o.payment.status === 'PAID' || o.payment.status === 'COD_COLLECTED'));
+
+  return {
+    id: `api-${o.id}`,
+    _liveOrderId: o.id,
+    _apiStatus: o.status,
+    _invoiceId: o.invoice?.id ?? null,
+    _liveCustomer: liveCustomerRegistry.get(custKey),
+    _shipAddress: o.shippingAddress,
+    _liveGrandTotal: o.totals.grandTotal,
+    number: o.orderNumber,
+    customerId: custKey,
+    channel: 'online',
+    orderType: 'retail_farmer',
+    status: uiStatus,
+    paid,
+    paymentMethod: o.paymentMethod,
+    paymentMode: o.paymentMethod === 'COD' ? 'Cash on Delivery' : (o.payment?.gatewayMethod || 'Razorpay / Online'),
+    invoiceNumber: o.invoice?.invoiceNumber || undefined,
+    transporterName: o.tracking.courierName || undefined,
+    carrier: o.tracking.courierName || undefined,
+    lrNumber: o.tracking.trackingNumber || undefined,
+    tracking: o.tracking.trackingNumber || undefined,
+    lines: o.items.map((it) => ({
+      productId: String(it.productId),
+      name: it.productName,
+      sku: it.sku,
+      hsn: it.hsnCode || '84329090',
+      gstRate: it.gstRate,
+      qty: it.quantity,
+      price: it.unitPrice,
+    })),
+    createdAt: createdTs,
+    shipBy: createdTs + 2 * ONE_DAY_MS,
+    history: o.statusHistory?.length
+      ? o.statusHistory.map((h) => ({
+          at: new Date(h.createdAt).getTime(),
+          to: mapApiStatusToUi(h.toStatus as ApiOrderItem['status']),
+          by: h.changedByType || 'System',
+        }))
+      : [{ at: createdTs, to: uiStatus, by: 'Customer Checkout' }],
+  };
+}
+
+async function syncOrdersFromApi(): Promise<void> {
+  if (activeOrdersSyncPromise) return activeOrdersSyncPromise;
+  activeOrdersSyncPromise = (async () => {
+    try {
+      const res = await listAdminOrders({ limit: 50 });
+      const liveMapped = (res.items || []).map(mapApiOrderToStore);
+      const localOrders = (store.orders || []).filter((o: any) => !String(o.id).startsWith('api-'));
+      store.orders = [...liveMapped, ...localOrders];
+      if (N && !N.hidden) {
+        if (I('all')) {
+          gt();
+          q(false);
+        } else if (I('board')) {
+          Mt(false);
+        }
+      }
+    } catch {
+      // Retain local reference orders cleanly if offline
+    } finally {
+      activeOrdersSyncPromise = null;
+    }
+  })();
+  return activeOrdersSyncPromise;
+}
 
 export function ensureAgroOrders() {
   if (!store.orders || !store.orders.some((o: any) => o.id?.startsWith('so-agro-'))) {
@@ -89,6 +194,7 @@ export function ensureAgroOrders() {
 }
 
 export function resolveCustomerOrDealer(id: string) {
+  if (liveCustomerRegistry.has(id)) return liveCustomerRegistry.get(id);
   let cust = findCustomerById(id);
   if (cust) return cust;
   let farmer = AGRO_FARMER_CUSTOMERS.find(f => f.id === id);
@@ -164,8 +270,11 @@ const Ke = (shipBy) => {
   }
   return t;
 };
-function qe(e, t = 3) {
-  let n = e.lines.map((e) => findProductById(e.productId)).filter((e) => !!e);
+function qe(e: any, t = 3) {
+  let n = e.lines.map((line: any) => findProductById(line.productId)).filter((e: any) => !!e);
+  if (!n.length && e.lines.length) {
+    return `<span class="o-thumbs"><span class="thumb thumb--sm" style="display:grid;place-items:center;background:#f1f5f9;font-size:10px;font-weight:700;color:#475569;">${escapeHtml((e.lines[0].sku || 'SKU').slice(0, 4))}</span></span>`;
+  }
   return `<span class="o-thumbs">${n
     .slice(0, t)
     .map((e) => renderProductThumb(e, `sm`))
@@ -280,10 +389,13 @@ function at(e: any) {
   let n = resolveCustomerOrDealer(e.customerId);
   let isDealer = e.orderType === 'dealer_wholesale' || e.channel === 'wholesale' || e.customerId?.startsWith('dlr-');
   let r = e.lines
-    .map((e: any) => {
-      let n = findProductById(e.productId);
-      if (n) {
-        return `<div class="row od-line">${renderProductThumb(n, `md`)}<span class="row__txt"><b>${escapeHtml(n.name)}</b><small>${escapeHtml(n.size || '')} • <span class="mono">${escapeHtml(n.sku)}</span></small></span><span class="od-line__q">${formatInt(e.qty)} × ${formatMoney(e.price)}</span><b class="od-line__sub">${formatMoney(e.qty * e.price)}</b></div>`;
+    .map((line: any) => {
+      let prod = findProductById(line.productId);
+      if (prod) {
+        return `<div class="row od-line">${renderProductThumb(prod, `md`)}<span class="row__txt"><b>${escapeHtml(prod.name)}</b><small>${escapeHtml(prod.size || '')} • <span class="mono">${escapeHtml(prod.sku)}</span></small></span><span class="od-line__q">${formatInt(line.qty)} × ${formatMoney(line.price)}</span><b class="od-line__sub">${formatMoney(line.qty * line.price)}</b></div>`;
+      }
+      if (line.name || line.sku) {
+        return `<div class="row od-line"><span class="thumb thumb--md" style="display:grid;place-items:center;background:#f1f5f9;font-size:11px;font-weight:700;color:#475569;">${escapeHtml((line.sku || 'SKU').slice(0, 5))}</span><span class="row__txt"><b>${escapeHtml(line.name || line.sku)}</b><small><span class="mono">${escapeHtml(line.sku || '')}</span> • HSN ${escapeHtml(line.hsn || '—')}</small></span><span class="od-line__q">${formatInt(line.qty)} × ${formatMoney(line.price)}</span><b class="od-line__sub">${formatMoney(line.qty * line.price)}</b></div>`;
       }
       return ``;
     })
@@ -457,6 +569,33 @@ function ct(e, t) {
       q(true);
     });
   } else if (i === `advance`) {
+    if ((r as any)._liveOrderId) {
+      const nextApiStatus =
+        r.status === 'new'
+          ? 'CONFIRMED'
+          : r.status === 'picking' || r.status === 'packed'
+            ? 'SHIPPED'
+            : r.status === 'shipped'
+              ? 'DELIVERED'
+              : null;
+      if (!nextApiStatus) return;
+      void transitionAdminOrder((r as any)._liveOrderId, {
+        status: nextApiStatus,
+        note: `Advanced from Admin Drawer to ${nextApiStatus}`,
+      })
+        .then(async () => {
+          showToast(`Order ${r.number} moved to ${nextApiStatus}.`, { ico: 'check' });
+          await syncOrdersFromApi();
+          const refreshed = findOrderById(t);
+          if (refreshed && B?.el) B.el.innerHTML = at(refreshed);
+        })
+        .catch((err: any) => {
+          const msg = err?.message || 'Status advance failed';
+          showToast(msg, { ico: 'alert' });
+          lt(msg);
+        });
+      return;
+    }
     let e = advanceOrderStatus(t);
     if (e) {
       showToast(e, {
@@ -472,12 +611,27 @@ function ct(e, t) {
       openCancelOrderModal(r, () => {
         if (B?.el) B.el.innerHTML = at(r);
         q(true);
+        if ((r as any)._liveOrderId) void syncOrdersFromApi();
       });
     } else if (i === `paid`) {
       if (r.paid) {
         showToast(`Paid is final here — refunds go through Returns`, {
           ico: `info`,
         });
+      } else if ((r as any)._liveOrderId) {
+        const payStatus = (r as any).paymentMethod === 'COD' ? 'COD_COLLECTED' : 'PAID';
+        void updateAdminOrderPayment((r as any)._liveOrderId, {
+          status: payStatus,
+          gatewayMethod: 'manual_admin',
+          note: 'Marked paid in Admin Panel',
+        })
+          .then(async () => {
+            showToast(`Payment recorded for ${r.number}.`, { ico: 'check' });
+            await syncOrdersFromApi();
+            const refreshed = findOrderById(t);
+            if (refreshed && B?.el) B.el.innerHTML = at(refreshed);
+          })
+          .catch((err: any) => showToast(err?.message || 'Failed to record payment', { ico: 'alert' }));
       } else {
         markOrderPaid(t);
         if (B?.el) B.el.innerHTML = at(r);
@@ -1963,6 +2117,7 @@ export const page = {
         q(true);
       }
     });
+    void syncOrdersFromApi();
   },
   enter({ params, same }) {
     let n = Le.includes(params[0]) ? params[0] : `all`;
@@ -1970,6 +2125,7 @@ export const page = {
       sn(n);
     }
     cn(n, params[1]);
+    void syncOrdersFromApi();
   },
   leave() {
     It();

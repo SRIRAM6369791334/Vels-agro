@@ -2,14 +2,60 @@
 // View Transactions, Payment Status, Gateway IDs, Refunds & Bank Reconciliation
 
 import { formatMoney, showToast, escapeHtml } from '../../../main';
+import { listAdminOrders, ApiOrderItem } from '../../../core/api/orderService';
 import { INITIAL_TRANSACTIONS, INITIAL_REFUNDS, PaymentTransaction, RefundRecord } from '../payments-data';
 import '../payments-shipments.css';
 
+let liveTransactions: PaymentTransaction[] = [];
 let transactions: PaymentTransaction[] = [...INITIAL_TRANSACTIONS];
 let refunds: RefundRecord[] = [...INITIAL_REFUNDS];
 let activeFilter: 'all' | 'successful' | 'pending' | 'failed' | 'refunds' = 'all';
 let searchQuery = '';
 let activeContainer: HTMLElement | null = null;
+let syncingPaymentsPromise: Promise<void> | null = null;
+
+function mapApiOrderToPaymentTxn(o: ApiOrderItem): PaymentTransaction {
+  const payStatus = o.payment?.status || (o.status === 'CANCELLED' ? 'FAILED' : 'PENDING');
+  let uiStatus: PaymentTransaction['status'] = 'pending';
+  if (payStatus === 'PAID' || payStatus === 'COD_COLLECTED') uiStatus = 'successful';
+  else if (payStatus === 'REFUNDED') uiStatus = 'refunded';
+  else if (payStatus === 'FAILED') uiStatus = 'failed';
+
+  return {
+    id: `api-pay-${o.id}`,
+    txnNumber: o.payment?.gatewayPaymentId || o.payment?.gatewayOrderId || `TXN-${o.orderNumber}`,
+    orderId: `api-${o.id}`,
+    orderNumber: o.orderNumber,
+    customerId: `cust-${o.customerId}`,
+    customerName: o.customer?.fullName || o.shippingAddress.fullName || 'Customer',
+    customerType: 'farmer',
+    amount: o.payment?.amount ?? o.totals.grandTotal,
+    paymentMode: o.paymentMethod === 'COD' ? 'Cash on Delivery' : (o.payment?.gatewayMethod || 'Razorpay / Online'),
+    gateway: o.payment?.gateway || (o.paymentMethod === 'COD' ? 'Cash / Logistics' : 'Razorpay'),
+    bankRef: o.payment?.gatewayPaymentId || o.payment?.gatewayOrderId || o.orderNumber,
+    status: uiStatus,
+    createdAt: new Date(o.payment?.paidAt || o.placedAt || o.createdAt || Date.now()).getTime(),
+    isReconciled: uiStatus === 'successful',
+  };
+}
+
+async function syncPaymentsFromApi(): Promise<void> {
+  if (syncingPaymentsPromise) return syncingPaymentsPromise;
+  syncingPaymentsPromise = (async () => {
+    try {
+      const res = await listAdminOrders({ limit: 50 });
+      liveTransactions = (res.items || []).map(mapApiOrderToPaymentTxn);
+      const existingLocal = transactions.filter((t) => !t.id.startsWith('api-pay-'));
+      transactions = [...liveTransactions, ...existingLocal];
+      if (activeContainer) paintPaymentsUi(activeContainer);
+    } catch {
+      // Keep fallback ledger if offline or unauthorized
+    } finally {
+      syncingPaymentsPromise = null;
+    }
+  })();
+  return syncingPaymentsPromise;
+}
 
 function formatTimestamp(ts: number): string {
   const d = new Date(ts);
@@ -52,6 +98,11 @@ function calculateKPIs() {
 
 export function renderPaymentsSubtab(container: HTMLElement): void {
   activeContainer = container;
+  paintPaymentsUi(container);
+  void syncPaymentsFromApi();
+}
+
+function paintPaymentsUi(container: HTMLElement): void {
   container.innerHTML = `
     <div class="ps-container">
       <!-- Sub-header -->

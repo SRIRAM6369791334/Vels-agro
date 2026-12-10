@@ -14,10 +14,10 @@
 | **C** | Catalog Hierarchy: Brands, Categories & Subcategories | `TC-106` – `TC-185` | 80 | Playwright UI + Node API | **Pass** — `GroupC_BrandCategorySubcategoryCrud` + `brandApi.test.js` + `categoryApi.test.js` |
 | **D** | Direct Products Catalog, Stock Adjust & 1:1 Gallery | `TC-186` – `TC-275` | 90 | Playwright UI + Node API | **Pass** — `GroupD_ProductsFullCrudAndLayouts` + `productApi.test.js` |
 | **E** | Promotional Banners & Deep-Link Offers | `TC-276` – `TC-320` | 45 | Playwright UI + Node API | **Pass** — `GroupE_BannersOffersAndAutoFit` (incl. `fileInput.value` + auto-fit fix) + `bannerApi.test.js` |
-| **F** | Customer App Auth (SMS/Email OTP), Addresses, Cart, Wishlist, Orders & Razorpay | `TC-321` – `TC-420` | 100 | Node API + DB + HMAC/Crypto | **Pass** — `devDefaultOtp`, `emailOtp`, `customerAccount`, `storefrontCartCouponApi`, `orderInvoiceApi` (`536/536`) |
+| **F** | Customer App Auth (SMS/Email OTP), Addresses, Cart, Wishlist, Live Admin Coupons/Orders/Payments & Razorpay | `TC-321` – `TC-420` | 100 | Playwright UI + Node API + DB + HMAC/Crypto | **Pass** — `GroupF_LiveCouponsAndOrdersWiring` + `devDefaultOtp`, `emailOtp`, `customerAccount`, `storefrontCartCouponApi`, `orderInvoiceApi` (`536/536`) |
 | **G** | All Admin SPA Views, Theme, Search & Mobile Responsive Checks | `TC-421` – `TC-485` | 65 | Playwright UI (`1366×820` & `390×844`) | **Pass** — `GroupG_All43DesktopRoutesAndDarkTheme` (43 routes) + `GroupG_MobileResponsiveAndModals` (9 views) |
 | **H** | Deny-by-Default Auth (105 Routes), Zod Validation Boundaries, Rate Limit & Headers | `TC-486` – `TC-555` | 70 | Node Route Matrix + Schema Fuzzing | **Pass** — `securityAudit.test.js` + `validatorsComprehensive.test.js` + `unitFunctions.test.js` + `fullSwagger.test.js` |
-| **TOTAL** | **Full Platform Coverage** | **`TC-001` – `TC-555`** | **555** | **Playwright + Automated API Suite** | **Pass** (`7/7` Playwright groups, `0` page/console/5xx errors; `536/536` `npm test`) |
+| **TOTAL** | **Full Platform Coverage** | **`TC-001` – `TC-555`** | **555** | **Playwright + Automated API Suite** | **Pass** (`8/8` Playwright groups, `0` page/console/5xx errors; `536/536` `npm test`) |
 
 ---
 

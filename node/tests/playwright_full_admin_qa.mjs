@@ -368,6 +368,36 @@ try {
     return { strictRejectedAndAutoFitSaved: true };
   });
 
+  // GROUP F: Live Promotions Coupons CRUD (/promotions/coupons) & Live Orders + Payments Sync
+  await check('GroupF_LiveCouponsAndOrdersWiring', async () => {
+    await page.goto(`${BASE_URL}/promotions/coupons`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#promo-new-coupon-btn', { timeout: 10000 });
+    const cCode = `QA${Date.now().toString().slice(-6)}`;
+    await page.click('#promo-new-coupon-btn');
+    await page.waitForSelector('#cf-code', { timeout: 5000 });
+    await page.fill('#cf-code', cCode);
+    await page.fill('#cf-val', '150');
+    await page.fill('#cf-min', '1000');
+    await page.fill('#cf-title', `QA Live Coupon ${cCode}`);
+    await page.click('#cf-save-btn');
+    await page.waitForFunction((code) => document.body.innerText.includes(code), cCode, { timeout: 10000 });
+
+    // Toggle Active off -> Delete disposable coupon cleanly
+    const row = page.locator('tr', { hasText: cCode }).first();
+    await row.locator('.promo-switch').click();
+    await page.waitForTimeout(350);
+    await row.locator('.promo-btn-del-coupon').click();
+    await page.locator('dialog button:has-text("Delete")').last().click();
+    await page.waitForFunction((code) => !document.body.innerText.includes(code), cCode, { timeout: 10000 });
+
+    // Check /orders/all & /orders/payments render cleanly with live API sync
+    await page.goto(`${BASE_URL}/orders/all`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-k="o-body"] tr', { timeout: 10000 });
+    await page.goto(`${BASE_URL}/orders/payments`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#ps-table-container', { timeout: 10000 });
+    return { liveCouponsCrudClean: true, liveOrdersAndPaymentsLoaded: true };
+  });
+
   // GROUP G1: All 43 Admin SPA Routes Desktop (1366x820) Audit + Theme Switch
   await check('GroupG_All43DesktopRoutesAndDarkTheme', async () => {
     const failedRoutes = [];

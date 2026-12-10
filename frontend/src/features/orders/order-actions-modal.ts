@@ -2,6 +2,7 @@
 // Section 14: Status Updates, Cancellation Reason, Warranty Replacement & Logistics
 
 import { escapeHtml, showToast, store, cancelOrder } from '../../main';
+import { transitionAdminOrder } from '../../core/api/orderService';
 import { gsap } from 'gsap';
 import { INITIAL_AGRO_PRODUCTS } from '../products/agro-products-data';
 import type { ReturnOrder } from '../../types/order';
@@ -78,13 +79,26 @@ export function openCancelOrderModal(order: any, onDone: () => void) {
   overlay.querySelector('.btn-cancel-dismiss')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
-  overlay.querySelector('#cancel-order-form')?.addEventListener('submit', (e) => {
+  overlay.querySelector('#cancel-order-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const submitBtn = overlay.querySelector<HTMLButtonElement>('button[type="submit"]');
     let reason = (overlay.querySelector('#cancel-reason-select') as HTMLSelectElement).value;
     let notes = (overlay.querySelector('#cancel-notes') as HTMLTextAreaElement).value.trim();
+    const fullReason = notes ? `${reason}: ${notes}` : reason;
+
+    if (order._liveOrderId) {
+      try {
+        if (submitBtn) submitBtn.disabled = true;
+        await transitionAdminOrder(order._liveOrderId, { status: 'CANCELLED', note: fullReason });
+      } catch (err: any) {
+        if (submitBtn) submitBtn.disabled = false;
+        showToast(err?.message || 'Failed to cancel order on server', { ico: 'alert' });
+        return;
+      }
+    }
 
     order.status = 'cancelled';
-    order.cancellationReason = notes ? `${reason}: ${notes}` : reason;
+    order.cancellationReason = fullReason;
     order.history = order.history || [];
     order.history.push({
       at: Date.now(),
@@ -92,7 +106,6 @@ export function openCancelOrderModal(order: any, onDone: () => void) {
       by: `Admin (${reason})`
     });
 
-    // If order had an advance, flag it
     if (order.paid) {
       order.paid = false;
     }
@@ -196,12 +209,34 @@ export function openEditLogisticsModal(order: any, onDone: () => void) {
   overlay.querySelector('.btn-log-dismiss')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
-  overlay.querySelector('#edit-logistics-form')?.addEventListener('submit', (e) => {
+  overlay.querySelector('#edit-logistics-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    order.transporterName = (overlay.querySelector('#log-transporter') as HTMLSelectElement).value;
-    order.carrier = order.transporterName;
-    order.lrNumber = (overlay.querySelector('#log-lr') as HTMLInputElement).value.trim();
-    order.tracking = order.lrNumber;
+    const submitBtn = overlay.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const courierName = (overlay.querySelector('#log-transporter') as HTMLSelectElement).value;
+    const trackingNumber = (overlay.querySelector('#log-lr') as HTMLInputElement).value.trim();
+
+    if (order._liveOrderId && (order._apiStatus === 'PLACED' || order._apiStatus === 'CONFIRMED')) {
+      try {
+        if (submitBtn) submitBtn.disabled = true;
+        await transitionAdminOrder(order._liveOrderId, {
+          status: 'SHIPPED',
+          courierName,
+          trackingNumber: trackingNumber || undefined,
+          note: `Dispatched via ${courierName}${trackingNumber ? ` (${trackingNumber})` : ''}`,
+        });
+        order.status = 'shipped';
+        order._apiStatus = 'SHIPPED';
+      } catch (err: any) {
+        if (submitBtn) submitBtn.disabled = false;
+        showToast(err?.message || 'Failed to update shipment tracking on server', { ico: 'alert' });
+        return;
+      }
+    }
+
+    order.transporterName = courierName;
+    order.carrier = courierName;
+    order.lrNumber = trackingNumber;
+    order.tracking = trackingNumber;
     order.vehicleNumber = (overlay.querySelector('#log-vehicle') as HTMLInputElement).value.trim();
     order.ewayBillNumber = (overlay.querySelector('#log-eway') as HTMLInputElement).value.trim();
     order.driverPhone = (overlay.querySelector('#log-driver') as HTMLInputElement).value.trim();
@@ -405,10 +440,40 @@ export function openUpdateStatusModal(order: any, onDone: () => void) {
   overlay.querySelector('.btn-status-dismiss')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
-  overlay.querySelector('#update-status-form')?.addEventListener('submit', (e) => {
+  overlay.querySelector('#update-status-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const submitBtn = overlay.querySelector<HTMLButtonElement>('button[type="submit"]');
     let newStatus = (overlay.querySelector('#target-status-select') as HTMLSelectElement).value;
     let by = (overlay.querySelector('#status-by') as HTMLInputElement).value.trim() || 'Admin';
+
+    if (order._liveOrderId) {
+      const apiStatusMap: Record<string, 'CONFIRMED' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | undefined> = {
+        picking: 'CONFIRMED',
+        packed: 'CONFIRMED',
+        shipped: 'SHIPPED',
+        delivered: 'DELIVERED',
+        cancelled: 'CANCELLED',
+      };
+      const targetApi = apiStatusMap[newStatus];
+      if (!targetApi) {
+        showToast('Live API orders start Confirmed/Placed; select PDI (Confirm), Shipped, Delivered, or Cancelled.', { ico: 'info' });
+        return;
+      }
+      try {
+        if (submitBtn) submitBtn.disabled = true;
+        await transitionAdminOrder(order._liveOrderId, {
+          status: targetApi,
+          note: `Updated by ${by}`,
+          ...(targetApi === 'SHIPPED' && order.transporterName ? { courierName: order.transporterName } : {}),
+          ...(targetApi === 'SHIPPED' && order.lrNumber ? { trackingNumber: order.lrNumber } : {}),
+        });
+        order._apiStatus = targetApi;
+      } catch (err: any) {
+        if (submitBtn) submitBtn.disabled = false;
+        showToast(err?.message || 'Status transition rejected by server', { ico: 'alert' });
+        return;
+      }
+    }
 
     order.status = newStatus;
     order.history = order.history || [];
