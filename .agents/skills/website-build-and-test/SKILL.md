@@ -22,6 +22,18 @@ Use the project's rules, user decisions, and existing behavior to establish the 
 | Fixtures, storage, schema compatibility or release verification | [Test data and releases](references/test-data-and-releases.md) |
 | API route matrices, schema fuzzing, RBAC & SPA regression suites | [Automated API and regression](references/automated-api-and-regression.md) |
 
+## Standard Execution Order (Write Cases -> Playwright Test)
+
+Always run QA in two explicit stages:
+
+1. **Stage 1 — Write Test Cases First:** Before launching Playwright, draft a structured table or `.md`/`.spec` list covering every target page and API flow:
+   `Case ID | Role / Viewport | Route / Entry Point | Precondition & Test Data | Exact User Actions | Expected UI + Downstream / DB Result | Cleanup`.
+   Include happy paths, mistyped/empty validation errors, cancel/backtrack safety, reload persistence, and mobile/theme checks.
+2. **Stage 2 — Execute Using Playwright (Human-Style Verification):**
+   - **Prerequisites needed before running:** Target URL (prefer local dev/preview + local test DB over production writes), non-destructive disposable test credentials, installed Playwright + browser binary (`chrome`/`msedge` fallback if Playwright Chromium isn't downloaded), and screenshot/log output folder.
+   - Drive the browser strictly through real UI controls (login form, clicks, typing, modal buttons, filters, reload), capture console/page/4xx-5xx network responses, verify downstream API/DB state and desktop (`1366×820`) + mobile (`390×844`) viewports, take screenshot evidence, and clean up disposable rows.
+   - Update each pre-written Case ID with observed evidence and `Pass` / `Fail` / `Partial` / `Blocked` status. If any step fails, fix and re-run that case plus its nearest normal & downstream checks.
+
 ## Decide what success means
 
 1. Find the visible entry points and downstream consumers. Trace the UI through server validation to the authoritative read or write. Identify the actor, target ID, initial state, allowed transitions and expected effects. For a bug, capture the original failing action and known state before editing when possible.

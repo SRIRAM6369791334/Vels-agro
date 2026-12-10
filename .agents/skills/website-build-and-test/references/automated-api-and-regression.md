@@ -25,3 +25,12 @@ Use when verifying full-stack changes, scaling acceptance suites (500+ targeted 
 Always record executed verification in scenario rows with:
 - **Case ID & Flow**, **Viewport / Role**, **Steps Performed**, **Observed Result & Evidence** (HTTP status, DOM state, DB/API persistence, screenshot path, exact test command counts), and **Disposition** (`Pass` / `Fail` / `Partial` / `Blocked`).
 - Never claim checks passed without running them after the final edit; keep disposable test records cleaned up after verification.
+
+## 4. Playwright Human-Style Testing Prerequisites & Execution Checklist
+
+Before running Stage 2 (Playwright manual-style browser execution):
+1. **Written Test Plan Ready:** Every scenario already has an ID, steps, and expected UI + persisted state BEFORE the script runs.
+2. **Safe Environment & Servers Running:** Local frontend (e.g., `http://localhost:5173`) and local backend + disposable test DB running — never create/delete destructive fixtures on live production unless explicitly requested as read-only smoke QA.
+3. **Browser Launch Fallback:** If Playwright's bundled headless browser is not downloaded locally, fall back cleanly to installed `chrome` or `msedge` channels via `{ channel: 'chrome' | 'msedge', headless: true }` (or `headless: false` when visual interactive debugging/login is needed).
+4. **Evidence Capture:** Record `console` errors, uncaught `pageerror`, unexpected `4xx/5xx` responses, before/after DB or API reads, reload persistence, horizontal overflow (`scrollWidth <= innerWidth`), and screenshots per major view/breakpoint.
+
