@@ -1,0 +1,4 @@
+interface:
+  display_name: "Website Build and Human QA"
+  short_description: "Build website features and test real user journeys"
+  default_prompt: "Use $website-build-and-test to build Add to Cart and verify guest, login, and stock flows locally."
