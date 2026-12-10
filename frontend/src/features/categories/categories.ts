@@ -46,8 +46,6 @@ import {
   SubCategory,
   MachineryModel,
   CompatibilityRule,
-  INITIAL_CATEGORIES,
-  INITIAL_SUBCATEGORIES,
   INITIAL_MACHINERY_MODELS,
   INITIAL_IMPLEMENTS,
   INITIAL_COMPATIBILITY_RULES,
@@ -107,31 +105,17 @@ function formatDistinctChipLabel(name: string, allNames: string[]): string {
   return trimmed.length > 18 ? `${trimmed.slice(0, 17)}…` : trimmed;
 }
 
-async function convertPresetImageToSquareDataUrl(presetPath: string): Promise<string | null> {
-  try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Failed to load preset image'));
-      img.src = presetPath;
-    });
-    const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const srcW = img.naturalWidth || size;
-    const srcH = img.naturalHeight || size;
-    const crop = Math.min(srcW, srcH);
-    const sx = Math.max(0, (srcW - crop) / 2);
-    const sy = Math.max(0, (srcH - crop) / 2);
-    ctx.drawImage(img, sx, sy, crop, crop, 0, 0, size, size);
-    return canvas.toDataURL('image/jpeg', 0.9);
-  } catch {
-    return null;
-  }
+function renderImageOrIconHtml(
+  src: string | null | undefined,
+  alt: string,
+  iconName = 'grid',
+  accentColor = '#64748b',
+  imgStyle = ''
+): string {
+  const safeIcon = renderIcon(iconName || 'grid');
+  const fallbackSpan = `<span class="cat-thumb-fallback" style="display:${src ? 'none' : 'flex'};width:100%;height:100%;align-items:center;justify-content:center;background:#f8fafc;color:${escapeHtml(accentColor || '#64748b')};">${safeIcon}</span>`;
+  if (!src) return fallbackSpan;
+  return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async"${imgStyle ? ` style="${imgStyle}"` : ''} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />${fallbackSpan}`;
 }
 
 import {
@@ -197,7 +181,7 @@ function mapApiCategory(item: ApiCategoryItem): MainCategory {
     productCount: item.productCount || 0,
     featured: item.isFeatured,
     active: item.isActive,
-    bannerUrl: resolveCategoryImageUrl(item.imageUrl) || '/brand/cat_tractor.jpg',
+    bannerUrl: resolveCategoryImageUrl(item.imageUrl) || undefined,
   };
 }
 
@@ -447,7 +431,7 @@ function renderMainCategoriesSubtabHTML(): string {
 }
 
 function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: boolean, query: string): string {
-  const bannerSrc = cat.bannerUrl || '/brand/cat_tractor.jpg';
+  const bannerSrc = cat.bannerUrl || null;
   const highlightedName = query ? highlightSearchMatch(cat.name, query) : escapeHtml(cat.name);
   const highlightedCode = query ? highlightSearchMatch(cat.code, query) : escapeHtml(cat.code);
 
@@ -456,7 +440,7 @@ function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: bo
       <!-- Photo with spill badge -->
       <div class="pcard__photo">
         <span class="thumb thumb--xl">
-          <img src="${bannerSrc}" alt="${escapeHtml(cat.name)}" loading="lazy" decoding="async" onerror="this.src='/brand/cat_tractor.jpg'" />
+          ${renderImageOrIconHtml(bannerSrc, cat.name, cat.icon || 'grid', cat.accentColor || '#009140')}
         </span>
         <span class="pcard__flag">
           <span class="spill" style="--c:${cat.accentColor || '#009140'}">${escapeHtml(cat.code)}</span>
@@ -1008,7 +992,7 @@ function renderSubCategoriesSubtabHTML(): string {
 
 function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], query: string): string {
   const parent = cats.find((c) => c.id === sub.parentId);
-  const bannerSrc = sub.bannerUrl || parent?.bannerUrl || '/brand/cat_tractor.jpg';
+  const bannerSrc = sub.bannerUrl || parent?.bannerUrl || null;
   const highlightedName = query ? highlightSearchMatch(sub.name, query) : escapeHtml(sub.name);
   const highlightedCode = query ? highlightSearchMatch(sub.code, query) : escapeHtml(sub.code);
 
@@ -1017,7 +1001,7 @@ function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], quer
       <!-- Photo thumbnail with implement badge -->
       <div class="pcard__photo">
         <span class="thumb thumb--xl">
-          <img src="${bannerSrc}" alt="${escapeHtml(sub.name)}" loading="lazy" decoding="async" onerror="this.src='/brand/cat_tractor.jpg'" />
+          ${renderImageOrIconHtml(bannerSrc, sub.name, parent?.icon || 'grid', parent?.accentColor || '#009140')}
         </span>
         <span class="pcard__flag">
           <span class="spill" style="--c:${parent?.accentColor || '#009140'}">${escapeHtml(sub.code)}</span>
@@ -1457,12 +1441,14 @@ function renderBrandCompatibilitySubtabHTML(): string {
              </div>`
           : liveBrands
               .map((b) => {
-                const logoSrc = resolveCategoryImageUrl(b.imageUrl) || '/brand/cat_tractor.jpg';
+                const logoSrc = resolveCategoryImageUrl(b.imageUrl);
                 const tierColor = b.tier === 'OEM' ? '#009140' : b.tier === 'PARTNER' ? '#0284c7' : '#d97706';
                 return `
                   <article class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px; border:1px solid var(--border, #e2e8f0);" data-brand-card="${b.id}">
                     <div style="display:flex; align-items:center; gap:12px;">
-                      <img src="${escapeHtml(logoSrc)}" alt="${escapeHtml(b.name)}" style="width:54px; height:54px; border-radius:12px; object-fit:cover; border:1px solid var(--border, #e2e8f0); flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />
+                      <span style="width:54px; height:54px; border-radius:12px; overflow:hidden; border:1px solid var(--border, #e2e8f0); flex-shrink:0; display:flex; align-items:center; justify-content:center; background:#f8fafc;">
+                        ${renderImageOrIconHtml(logoSrc, b.name, 'award', tierColor, 'width:100%;height:100%;object-fit:cover;')}
+                      </span>
                       <div style="min-width:0; flex:1;">
                         <div style="display:flex; align-items:center; gap:6px;">
                           <b style="font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.name)}</b>
@@ -2318,7 +2304,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     catToEdit?.bannerUrl && /^https?:\/\//i.test(catToEdit.bannerUrl) && !catToEdit.bannerUrl.includes('/api/v1/categories/')
       ? catToEdit.bannerUrl
       : '';
-  let activeBanner = catToEdit?.bannerUrl || '/brand/cat_tractor.jpg';
+  const activeBanner = hasRealExistingImg ? catToEdit?.bannerUrl || '' : '';
   let activeColor = catToEdit?.accentColor || '#009140';
   const currentBrandId = catToEdit?.brandId ? String(catToEdit.brandId) : '';
 
@@ -2362,34 +2348,18 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
         <div class="cat-form-group cat-img-picker">
           <label for="cat-in-file">Category Image (1:1 Square · 200×200 to 2048×2048 px · Max 2 MB)</label>
           <div style="display:flex; gap:12px; align-items:center; margin-bottom:8px;">
-            <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" style="width:72px; height:72px; object-fit:cover; border-radius:12px; border:1px solid var(--border, #e5e7eb); background:#f8fafc; flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />
+            <div style="width:72px; height:72px; border-radius:12px; border:1px solid var(--border, #e5e7eb); background:#f8fafc; flex-shrink:0; overflow:hidden; display:flex; align-items:center; justify-content:center;">
+              <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" style="width:100%; height:100%; object-fit:cover; display:${activeBanner ? 'block' : 'none'};" onerror="this.style.display='none'; var empty=document.getElementById('cat-img-empty'); if(empty) empty.style.display='flex';" />
+              <span id="cat-img-empty" style="display:${activeBanner ? 'none' : 'flex'}; flex-direction:column; align-items:center; justify-content:center; gap:2px; color:#94a3b8; font-size:10px; text-align:center; padding:4px;">
+                ${renderIcon('grid')}
+                <span>No image</span>
+              </span>
+            </div>
             <div style="flex:1; min-width:0;">
               <input type="file" id="cat-in-file" accept="image/jpeg,image/png,image/webp" />
-              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">${isEdit && hasRealExistingImg ? 'Current 1:1 category image active' : 'Optional: upload 1:1 square file or pick a preset below'}</div>
+              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">${isEdit && hasRealExistingImg ? 'Current 1:1 category image active' : 'Optional: upload 1:1 square image file (or paste URL below)'}</div>
             </div>
             ${isEdit && hasRealExistingImg ? '<button type="button" class="btn btn--ghost btn--xs" id="cat-btn-remove-img">Remove</button>' : ''}
-          </div>
-          <div class="cat-img-presets" id="cat-img-presets">
-            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_tractor.jpg">
-              <img src="/brand/cat_tractor.jpg" alt="Tractor" />
-              <span>Tractor</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_harvester.jpg">
-              <img src="/brand/cat_harvester.jpg" alt="Harvester" />
-              <span>Harvester</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_tiller.jpg">
-              <img src="/brand/cat_tiller.jpg" alt="Tiller" />
-              <span>Rotavator</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_sprayer.jpg">
-              <img src="/brand/cat_sprayer.jpg" alt="Sprayer" />
-              <span>Sprayer</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_spares.jpg">
-              <img src="/brand/cat_spares.jpg" alt="Spares" />
-              <span>Spares</span>
-            </button>
           </div>
           <input type="text" id="cat-in-banner" value="${escapeHtml(existingExternalUrl)}" placeholder="Or paste external https:// image URL (optional)" />
         </div>
@@ -2462,14 +2432,25 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(1.4)', clearProps: 'transform' }
   );
 
-  // 1:1 File Upload validation + Preset button selection
+  // 1:1 File Upload validation & external URL preview
   let uploadedImageDataUrl: string | null = null;
   let imageUrlChanged = false;
   let removeImage = false;
   const bannerInput = modalEl.querySelector('#cat-in-banner') as HTMLInputElement;
   const fileInput = modalEl.querySelector('#cat-in-file') as HTMLInputElement;
   const previewImg = modalEl.querySelector('#cat-img-preview') as HTMLImageElement;
+  const emptyPreview = modalEl.querySelector('#cat-img-empty') as HTMLElement | null;
   const statusEl = modalEl.querySelector('#cat-img-status') as HTMLElement;
+
+  const setPreviewSrc = (src: string): void => {
+    if (previewImg) {
+      previewImg.src = src;
+      previewImg.style.display = src ? 'block' : 'none';
+    }
+    if (emptyPreview) {
+      emptyPreview.style.display = src ? 'none' : 'flex';
+    }
+  };
 
   fileInput?.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
@@ -2487,13 +2468,12 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     }
     uploadedImageDataUrl = check.dataUrl;
     removeImage = false;
-    if (previewImg) previewImg.src = check.dataUrl;
+    setPreviewSrc(check.dataUrl);
     if (bannerInput) bannerInput.value = '';
     if (statusEl) {
       statusEl.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
       statusEl.style.color = '#15803d';
     }
-    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
   });
 
   modalEl.querySelector('#cat-btn-remove-img')?.addEventListener('click', () => {
@@ -2502,12 +2482,11 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     imageUrlChanged = false;
     if (fileInput) fileInput.value = '';
     if (bannerInput) bannerInput.value = '';
-    if (previewImg) previewImg.src = '/brand/cat_tractor.jpg';
+    setPreviewSrc('');
     if (statusEl) {
       statusEl.textContent = 'Image will be cleared on save';
       statusEl.style.color = '#b45309';
     }
-    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
   });
 
   bannerInput?.addEventListener('input', () => {
@@ -2515,39 +2494,11 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     removeImage = false;
     imageUrlChanged = true;
     const val = bannerInput.value.trim();
-    if (previewImg && /^https?:\/\//i.test(val)) previewImg.src = val;
-    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
-  });
-
-  modalEl.querySelectorAll('.cat-img-preset-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
-      btn.classList.add('is-selected');
-      const url = (btn as HTMLElement).dataset.url || '';
-      if (!url) return;
-      removeImage = false;
-      imageUrlChanged = false;
-      if (bannerInput) bannerInput.value = '';
-      if (previewImg) previewImg.src = url;
-      if (statusEl) {
-        statusEl.textContent = 'Preparing 512×512 square preset…';
-        statusEl.style.color = 'var(--muted, #64748b)';
-      }
-      const dataUrl = await convertPresetImageToSquareDataUrl(url);
-      if (dataUrl) {
-        uploadedImageDataUrl = dataUrl;
-        if (statusEl) {
-          statusEl.textContent = '✅ Preset 512×512 1:1 image ready';
-          statusEl.style.color = '#15803d';
-        }
-      } else {
-        uploadedImageDataUrl = null;
-        if (statusEl) {
-          statusEl.textContent = '⚠️ Could not encode preset — please upload an image file';
-          statusEl.style.color = '#dc2626';
-        }
-      }
-    });
+    if (/^https?:\/\//i.test(val)) {
+      setPreviewSrc(val);
+    } else if (!val) {
+      setPreviewSrc(hasRealExistingImg ? catToEdit?.bannerUrl || '' : '');
+    }
   });
 
   // Color chips selection & sync
@@ -2595,7 +2546,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     }
 
     if (banner && !/^https:\/\//i.test(banner)) {
-      showToast('External image URL must start with https:// (or upload a file / pick a preset)', { ico: 'alert' });
+      showToast('External image URL must start with https:// (or upload a file)', { ico: 'alert' });
       return;
     }
 
@@ -2712,7 +2663,7 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
           <div style="display:flex; gap:12px; align-items:center;">
             ${
               existingSubImg
-                ? `<img id="sub-img-preview" src="${escapeHtml(existingSubImg)}" alt="Sub-category preview" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />`
+                ? `<img id="sub-img-preview" src="${escapeHtml(existingSubImg)}" alt="Sub-category preview" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" onerror="this.style.display='none'" />`
                 : `<img id="sub-img-preview" src="" alt="Preview" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;display:none;" />`
             }
             <div style="flex:1;min-width:0;">
@@ -3127,12 +3078,12 @@ function showSubCategoryProductsDrawer(subId: string): void {
       }
       listEl.innerHTML = items
         .map((p) => {
-          const thumbSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+          const thumbSrc = resolveCategoryImageUrl(p.imageUrl);
           return `
             <div class="card" style="padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap:10px; border-radius: 10px;">
               <div style="display: flex; align-items: center; gap: 10px; min-width:0;">
                 <span class="thumb thumb--sm" style="width:40px;height:40px;border-radius:8px;overflow:hidden;flex-shrink:0;">
-                  <img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(p.name)}" style="width:100%;height:100%;object-fit:cover;" onerror="this.src='/brand/cat_tractor.jpg'" />
+                  ${renderImageOrIconHtml(thumbSrc, p.name, 'box', '#64748b', 'width:100%;height:100%;object-fit:cover;')}
                 </span>
                 <div style="min-width:0;">
                   <b style="font-size: 13.5px; display: block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.name)}</b>
