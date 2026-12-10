@@ -1,7 +1,7 @@
 {
-  "name": "Vels-skincare-inventory",
+  "name": "vels-agro-admin",
   "version": "1.0.0",
-  "description": "Vels - Admin Panel. Complete editable clone.",
+  "description": "Vels Agro Machinery — Admin Panel",
   "type": "module",
   "scripts": {
     "dev": "vite",

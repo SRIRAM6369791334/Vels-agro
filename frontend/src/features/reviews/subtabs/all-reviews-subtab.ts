@@ -283,7 +283,11 @@ function renderReviewsListHtml(): string {
             <!-- Product pill & Status -->
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <div class="review-card__product-pill">
-                <img src="${r.productImage}" alt="${escapeHtml(r.productName)}" class="review-card__product-thumb" />
+                ${
+                  r.productImage && !r.productImage.includes('unsplash.com')
+                    ? `<img src="${escapeHtml(r.productImage)}" alt="${escapeHtml(r.productName)}" class="review-card__product-thumb" onerror="this.style.display='none'" />`
+                    : ''
+                }
                 <span>🚜 ${escapeHtml(r.productName)}</span>
               </div>
               ${statusBadge}

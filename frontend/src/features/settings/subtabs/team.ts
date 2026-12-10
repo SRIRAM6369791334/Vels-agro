@@ -417,7 +417,7 @@ export function updateMembersTable(container: HTMLElement, withDismiss = false):
 }
 
 export function bindMatrixHover(container: HTMLElement): void {
-  const matrix = domQuery('.st-matrix', container);
+  const matrix = queryOne('.st-matrix', container);
   if (!matrix) return;
 
   matrix.addEventListener('pointerover', (e) => {

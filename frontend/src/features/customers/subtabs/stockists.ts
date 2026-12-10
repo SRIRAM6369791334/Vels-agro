@@ -238,7 +238,7 @@ export function renderStockistsList(animate: boolean): void {
 export function mountStockistsSubtab(container: HTMLElement): void {
   rootContainer = container;
   rootContainer.innerHTML = `${renderPageHeader({
-    eyebrow: 'Shops that sell Marlow & Fern on their shelves',
+    eyebrow: 'Dealers & retail counters stocking Vels Agro equipment',
     title: 'Stockists',
     actions: `<button type="button" class="btn btn--primary magnetic" data-act="new">${renderIcon('userPlus')}New customer</button>`,
     stats: computeStockistKpis(),

@@ -1,4 +1,4 @@
-export const STORAGE_KEY = 'Vels:data:v2';
+export const STORAGE_KEY = 'Vels:data:v3';
 
 let storeState: any = null;
 const subscribers = new Map<string, Set<() => void>>();

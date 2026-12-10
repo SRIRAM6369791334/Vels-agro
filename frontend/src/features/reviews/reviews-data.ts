@@ -64,13 +64,11 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-tr-454wd',
     productName: 'Vels Bull 45HP 4WD Agro Tractor',
     productCategory: 'Tractor 4WD',
-    productImage: 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 5,
     title: 'Superb wet soil pulling power and low diesel consumption',
     comment: 'We purchased this tractor for sugarcane and turmeric farming. In Kodumudi Cauvery basin wet fields, the 4WD grip is rock solid without slippage. Fuel burn is around 3.2 litres/hour with 7ft rotavator. PACB subsidy clearance was smooth.',
-    photos: [
-      'https://images.unsplash.com/photo-1589923188900-85dae523342b?w=400&auto=format&fit=crop&q=80',
-    ],
+    photos: [],
     date: Date.now() - 2 * 24 * 3600 * 1000,
     status: 'approved',
     helpfulCount: 24,
@@ -93,7 +91,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-rot-7ft',
     productName: 'Vels 7ft Heavy Duty Rotavator',
     productCategory: 'Rotavator',
-    productImage: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 5,
     title: 'Boron steel L-blades pulverize sugarcane stumps with ease',
     comment: 'The heavy cast multi-speed gearbox runs super silent on 540 RPM PTO. We tilled 18 acres of red gravelly soil without a single bolt loose. Blade wear is practically zero after 45 hours.',
@@ -120,13 +118,11 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-spr-600l',
     productName: 'Vels 600L Tractor Mounted Boom Sprayer',
     productCategory: 'Sprayers',
-    productImage: 'https://images.unsplash.com/photo-1589923188900-85dae523342b?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 4,
     title: 'Fast coverage across 20 acres paddy, need Tamil nozzle chart',
     comment: 'Covers 15 to 20 acres per morning shift with uniform misting. Nozzle pressure gauge is very accurate. Would appreciate a printed Tamil calibration chart for delta crop pest control mixtures.',
-    photos: [
-      'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=400&auto=format&fit=crop&q=80',
-    ],
+    photos: [],
     date: Date.now() - 6 * 24 * 3600 * 1000,
     status: 'pending',
     helpfulCount: 11,
@@ -143,7 +139,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-lvl-pro',
     productName: 'Vels Laser Land Leveler Pro-X',
     productCategory: 'Land Leveler',
-    productImage: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 5,
     title: 'Saved 25% canal irrigation water on wheat field',
     comment: 'The laser mast transmitter has 800m range and works flawlessly in morning fog. Hydrolink valve responds instantly to gradient changes. Best leveler in Indian market.',
@@ -164,7 +160,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-sd-2row',
     productName: 'Vels 2-Row Seed Drill (Manual/Tractor)',
     productCategory: 'Planters & Drills',
-    productImage: 'https://images.unsplash.com/photo-1589923188900-85dae523342b?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 2,
     title: 'Seed meter plate tension was tight for small cotton seeds',
     comment: 'The seed roller jammed once during cotton sowing in Virudhunagar red loam. Local mechanic helped loosen the drive chain tension. Machine is sturdy but needs factory preset check.',
@@ -185,7 +181,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-spr-orch400',
     productName: 'Vels High-Pressure Orchard Sprayer 400L',
     productCategory: 'Sprayers',
-    productImage: 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 5,
     title: 'Ceramic nozzles reach top of Arecanut and coffee canopy',
     comment: '35 bar working pressure with triple ceramic nozzles gives ultra-fine droplet spectrum. High penetration through dense coffee shade trees without pesticide wastage.',
@@ -205,7 +201,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-rot-7ft',
     productName: 'Vels 7ft Heavy Duty Rotavator',
     productCategory: 'Rotavator',
-    productImage: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 5,
     title: 'High dealer margins and exceptional customer re-orders',
     comment: 'Sold 14 units across Pollachi and Udumalaipettai belt. Farmers love the low noise helical crown pinion bevel gear. Zero warranty claims so far.',
@@ -226,7 +222,7 @@ export const INITIAL_REVIEWS: ReviewItem[] = [
     productId: 'ag-tr-orch24',
     productName: 'Vels 35HP Compact Orchard Tractor',
     productCategory: 'Tractor 4WD',
-    productImage: 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=200&auto=format&fit=crop&q=80',
+    productImage: '',
     rating: 1,
     title: 'Logistics lorry delayed delivery by 5 days from Coimbatore',
     comment: 'Tractor is in excellent brand-new condition, but the contracted freight carrier sat in hub for 5 extra days during peak planting week.',
@@ -308,7 +304,14 @@ export const INITIAL_FEEDBACK: FeedbackTicket[] = [
 export function getStoredReviews(): ReviewItem[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_REVIEWS);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const items: ReviewItem[] = JSON.parse(raw);
+      return items.map((r) => ({
+        ...r,
+        productImage: r.productImage && !r.productImage.includes('unsplash.com') ? r.productImage : '',
+        photos: Array.isArray(r.photos) ? r.photos.filter((p) => p && !p.includes('unsplash.com')) : [],
+      }));
+    }
   } catch (e) {
     console.error('Failed to parse stored reviews', e);
   }

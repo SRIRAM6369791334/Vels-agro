@@ -34,6 +34,7 @@ const MONTH_NAMES = [
 ];
 
 const TIMEZONE_OPTIONS: [string, string][] = [
+  ['Asia/Kolkata', 'India Standard Time (IST)'],
   ['America/New_York', 'Eastern (New York)'],
   ['America/Chicago', 'Central (Chicago)'],
   ['America/Denver', 'Mountain (Denver)'],
@@ -49,7 +50,7 @@ const CURRENCY_OPTIONS: [string, string][] = [
 ];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const EIN_REGEX = /^\d{2}-?\d{7}$/;
+const TAX_ID_REGEX = /^(\d{2}-?\d{7}|[0-9A-Za-z]{15})$/;
 
 export function renderCompanySubtab(): string {
   const company = store.settings.company;
@@ -69,7 +70,7 @@ export function renderCompanySubtab(): string {
         ${renderFormField({ name: 'email', label: 'Contact email', value: company.email, type: 'email' })}
         ${renderFormField({ name: 'phone', label: 'Phone', value: company.phone, type: 'tel' })}
         ${renderFormField({ name: 'address', label: 'Registered address', value: company.address, wide: true })}
-        ${renderFormField({ name: 'taxId', label: 'EIN', value: company.taxId, ph: '00-0000000' })}
+        ${renderFormField({ name: 'taxId', label: 'GSTIN / Tax ID', value: company.taxId, ph: '33AABCV1234A1Z5' })}
         ${renderSelectField('currency', 'Currency', company.currency, CURRENCY_OPTIONS)}
         ${renderSelectField('timezone', 'Time zone', company.timezone, TIMEZONE_OPTIONS)}
         ${renderSelectField('fiscalStart', 'Financial year starts', company.fiscalStart, MONTH_NAMES.map((m) => [m, m]))}
@@ -224,7 +225,7 @@ export function initCompanySubtab(container: HTMLElement): void {
         ['name', getField('name').value.trim() ? '' : 'Enter the trading name.'],
         ['legal', getField('legal').value.trim() ? '' : 'Enter the legal name.'],
         ['email', EMAIL_REGEX.test(getField('email').value.trim()) ? '' : 'That email doesn’t look right.'],
-        ['taxId', EIN_REGEX.test(getField('taxId').value.trim()) ? '' : 'An EIN is nine digits: 12-3456789.'],
+        ['taxId', TAX_ID_REGEX.test(getField('taxId').value.trim()) ? '' : 'Enter a valid 15-character GSTIN or 9-digit EIN.'],
       ];
 
       validations.forEach(([name, err]) => showFieldError(getField(name), err));

@@ -223,7 +223,7 @@ export function renderShoppersTable(animate: boolean): void {
 export function mountShoppersSubtab(container: HTMLElement): void {
   rootContainer = container;
   rootContainer.innerHTML = `${renderPageHeader({
-    eyebrow: 'People who buy online and at the studio shop',
+    eyebrow: 'Farmers & direct buyers purchasing online or at Pollachi Retail Yard',
     title: 'Shoppers',
     actions: `<button type="button" class="btn btn--primary magnetic" data-act="new">${renderIcon('userPlus')}New customer</button>`,
     stats: computeShopperKpis(),

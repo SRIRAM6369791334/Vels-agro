@@ -71,14 +71,15 @@ export const TRANSFER_STATUS_TONES: Record<string, string> = {
   received: 'sage',
 };
 
-export const CATEGORY_NAMES = ['Cleanse', 'Treat', 'Moisturise', 'Protect', 'Body'] as const;
+export const CATEGORY_NAMES = ['Tractors', 'Harvesters', 'Tillers', 'Implements', 'Sprayers', 'Spares'] as const;
 
 export const CATEGORY_TONES: Record<string, string> = {
-  Cleanse: 'sky',
-  Treat: 'ocean',
-  Moisturise: 'teal',
-  Protect: 'ochre',
-  Body: 'rose',
+  Tractors: 'pine',
+  Harvesters: 'ochre',
+  Tillers: 'teal',
+  Implements: 'ocean',
+  Sprayers: 'sky',
+  Spares: 'slate',
 };
 
 export const ROLE_NAMES: Record<string, string> = {

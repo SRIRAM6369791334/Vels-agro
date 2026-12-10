@@ -59,15 +59,15 @@ export const FAQ_ARTICLES: ExtendedFaqArticle[] = [
   {
     id: 'batch-to-shelf',
     cat: 'batches',
-    q: 'How does a batch get from the lab onto the shelf?',
-    a: 'Make a batch from Products › Batches or from a product’s page. Vels checks the bill of materials, takes the ingredients and packaging out of the Weaverville Lab’s stock and books the lot In QA. Its units don’t count as available until someone allowed to release batches opens the lot and presses Release — then they land at Riverside DC and show up in the ledger.',
+    q: 'How does a batch get from assembly onto the shelf?',
+    a: 'Make a batch from Products › Batches or from a product’s page. Vels checks the bill of materials, allocates raw components out of the Assembly Bay stock and books the lot In QA. Its units don’t count as available until someone allowed to release batches opens the lot and presses Release — then they land at Coimbatore Main Hub and show up in the ledger.',
     link: ['/products/batches', 'Open batches'],
   },
   {
     id: 'hold-lot',
     cat: 'batches',
     q: 'What happens when I put a lot on hold?',
-    a: 'Its remaining units come off sale straight away, so they can’t be reserved for an order, and the lot keeps the reason you gave. Release it again once the problem is fixed — for example when replacement pumps arrive for a cleansing-oil lot that was sticking.',
+    a: 'Its remaining units come off sale straight away, so they can’t be reserved for an order, and the lot keeps the reason you gave. Release it again once the problem is fixed — for example when replacement seals arrive for a hydraulic pump lot on hold.',
   },
   {
     id: 'expiry',
@@ -114,7 +114,7 @@ export const FAQ_ARTICLES: ExtendedFaqArticle[] = [
     id: 'returns',
     cat: 'orders',
     q: 'How do I handle a return?',
-    a: 'Open it from Orders › Returns. Mark it Received when the parcel arrives, then either Restock it — the units go back on the shelf at Riverside DC — or Refund it. Items that leaked, were opened or caused a reaction should be refunded, never restocked. You can also Reject a request.',
+    a: 'Open it from Orders › Returns. Mark it Received when the parcel arrives, then either Restock it — the units go back on the shelf at Coimbatore Main Hub — or Refund it. Damaged or defective parts should be refunded or replaced, never restocked. You can also Reject a request.',
     link: ['/orders/returns', 'Open returns'],
   },
   {

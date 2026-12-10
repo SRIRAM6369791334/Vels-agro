@@ -261,7 +261,15 @@ function getStoredMachineryModels(): MachineryModel[] {
     const raw = localStorage.getItem('Vels:machinery_models');
     if (raw) {
       const list: MachineryModel[] = JSON.parse(raw);
-      if (list && list.length > 0) return list;
+      if (list && list.length > 0) {
+        return list.map((m) => ({
+          ...m,
+          imageUrl:
+            m.imageUrl && (m.imageUrl.includes('/brand/cat_') || m.imageUrl.includes('/brand/tractor_bg'))
+              ? ''
+              : m.imageUrl,
+        }));
+      }
     }
   } catch {}
   return [...INITIAL_MACHINERY_MODELS];
@@ -1569,7 +1577,7 @@ function renderBrandModelPcardHTML(
     return rule?.status === 'not_recommended';
   });
 
-  const bannerSrc = mod.imageUrl || '/brand/cat_tractor.jpg';
+  const bannerSrc = mod.imageUrl || null;
   const highlightedName = query ? highlightSearchMatch(mod.name, query) : escapeHtml(mod.name);
   const highlightedCode = query ? highlightSearchMatch(mod.modelCode, query) : escapeHtml(mod.modelCode);
 
@@ -1578,7 +1586,7 @@ function renderBrandModelPcardHTML(
       <!-- Photo thumbnail with HP & Drive flag spill -->
       <div class="pcard__photo">
         <span class="thumb thumb--xl">
-          <img src="${bannerSrc}" alt="${escapeHtml(mod.name)}" loading="lazy" decoding="async" onerror="this.src='/brand/cat_tractor.jpg'" />
+          ${renderImageOrIconHtml(bannerSrc, mod.name, 'truck', '#009140')}
         </span>
         <span class="pcard__flag">
           <span class="spill" style="--c:var(--pine, #009140)">${mod.horsePower} HP · ${mod.driveType}</span>
@@ -1746,7 +1754,7 @@ function updateCompatibilityMatrix(animate = false): void {
           <td>
             <div style="display:flex; align-items:center; gap:10px;">
               <span class="thumb thumb--sm" style="width:36px; height:36px; border-radius:6px; overflow:hidden; flex-shrink:0;">
-                <img src="${mod.imageUrl || '/brand/cat_tractor.jpg'}" alt="${escapeHtml(mod.name)}" style="width:100%; height:100%; object-fit:cover;" />
+                ${renderImageOrIconHtml(mod.imageUrl || null, mod.name, 'truck', '#009140', 'width:100%;height:100%;object-fit:cover;')}
               </span>
               <div style="display:flex; flex-direction:column; gap:2px">
                 <b>${escapeHtml(mod.name)}</b>
@@ -2827,7 +2835,9 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
   if (!modalEl) return;
   rescueToastBeforeModalRender();
   const isEdit = !!modelToEdit;
-  let activeImage = modelToEdit?.imageUrl || '/brand/cat_tractor.jpg';
+  const activeImage = modelToEdit?.imageUrl && !modelToEdit.imageUrl.includes('/brand/cat_') && !modelToEdit.imageUrl.includes('/brand/tractor_bg')
+    ? modelToEdit.imageUrl
+    : '';
   const mergedBrandChoices = [
     ...liveBrands.map((b) => ({ id: b.slug || String(b.id), name: b.name })),
     ...INITIAL_BRANDS.filter(
@@ -2904,28 +2914,10 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
           <input type="number" id="mod-in-price" value="${modelToEdit ? modelToEdit.price : 650000}" step="10000" />
         </div>
 
-        <!-- Machinery Banner Image Presets -->
+        <!-- Machinery Image URL (Optional) -->
         <div class="cat-form-group cat-img-picker">
-          <label>Machinery Photo Preset</label>
-          <div class="cat-img-presets" id="mod-img-presets">
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_tractor') ? 'is-selected' : ''}" data-url="/brand/cat_tractor.jpg">
-              <img src="/brand/cat_tractor.jpg" alt="Tractor" />
-              <span>Tractor</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('tractor_bg') ? 'is-selected' : ''}" data-url="/brand/tractor_bg.jpg">
-              <img src="/brand/tractor_bg.jpg" alt="Heavy Tractor" />
-              <span>Heavy 4WD</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_tiller') ? 'is-selected' : ''}" data-url="/brand/cat_tiller.jpg">
-              <img src="/brand/cat_tiller.jpg" alt="Tiller" />
-              <span>Orchard / Tiller</span>
-            </button>
-            <button type="button" class="cat-img-preset-btn ${activeImage.includes('cat_harvester') ? 'is-selected' : ''}" data-url="/brand/cat_harvester.jpg">
-              <img src="/brand/cat_harvester.jpg" alt="Harvester" />
-              <span>Combine</span>
-            </button>
-          </div>
-          <input type="text" id="mod-in-image" value="${activeImage}" placeholder="Image URL (e.g. /brand/cat_tractor.jpg)" />
+          <label for="mod-in-image">Machinery Image URL (Optional)</label>
+          <input type="text" id="mod-in-image" value="${escapeHtml(activeImage)}" placeholder="Optional https:// image URL" />
         </div>
       </div>
       <footer class="cat-dialog__footer">
@@ -2944,17 +2936,6 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
     { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(1.4)', clearProps: 'transform' }
   );
 
-  // Image Preset buttons
-  const imgInput = modalEl.querySelector('#mod-in-image') as HTMLInputElement;
-  modalEl.querySelectorAll('#mod-img-presets .cat-img-preset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      modalEl.querySelectorAll('#mod-img-presets .cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
-      btn.classList.add('is-selected');
-      const url = (btn as HTMLElement).dataset.url || '';
-      if (imgInput) imgInput.value = url;
-    });
-  });
-
   const closeModal = wireCatModalDismiss(modalEl);
 
   modalEl.querySelector('.btn-save-mod')?.addEventListener('click', () => {
@@ -2966,7 +2947,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
     const pto = Number((modalEl.querySelector('#mod-in-pto') as HTMLSelectElement).value) || 540;
     const hitch = (modalEl.querySelector('#mod-in-hitch') as HTMLSelectElement).value as any;
     const price = Number((modalEl.querySelector('#mod-in-price') as HTMLInputElement).value) || 600000;
-    const imageUrl = (modalEl.querySelector('#mod-in-image') as HTMLInputElement).value.trim() || '/brand/cat_tractor.jpg';
+    const imageUrl = (modalEl.querySelector('#mod-in-image') as HTMLInputElement).value.trim();
 
     if (!name) {
       showToast('Please enter model name', { ico: 'alert' });

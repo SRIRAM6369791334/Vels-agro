@@ -173,7 +173,7 @@ export function getDashboardAlertsSummary(): {
       ico: 'box',
       title: 'Out of stock',
       text: outOfStock.length
-        ? `${pluralize(outOfStock.length, 'product')} out at Riverside DC`
+        ? `${pluralize(outOfStock.length, 'product')} out at Coimbatore Main Hub`
         : 'Nothing is out of stock',
       href: '/dashboard/alerts',
       n: outOfStock.length,

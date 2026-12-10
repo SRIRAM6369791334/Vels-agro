@@ -155,7 +155,11 @@ function renderScorecardHtml(sc: ProductScorecard): string {
   return `
     <div class="prod-score-card">
       <div class="prod-score-card__top">
-        <img src="${sc.image}" alt="${escapeHtml(sc.name)}" class="prod-score-card__thumb" />
+        ${
+          sc.image && !sc.image.includes('unsplash.com')
+            ? `<img src="${escapeHtml(sc.image)}" alt="${escapeHtml(sc.name)}" class="prod-score-card__thumb" onerror="this.style.display='none'" />`
+            : `<span class="prod-score-card__thumb" style="display:inline-flex;align-items:center;justify-content:center;background:#f1f5f9;color:#475569;font-size:20px;">🚜</span>`
+        }
         <div class="prod-score-card__info">
           <h4>${escapeHtml(sc.name)}</h4>
           <p><span class="tag" style="background:var(--surface-2); font-size:10px;">${escapeHtml(sc.category)}</span> • ${sc.reviewsCount} reviews</p>
@@ -218,7 +222,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-tr-454wd',
       name: 'Vels Bull 45HP 4WD Agro Tractor',
       category: 'Tractor 4WD',
-      image: 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 42,
       averageRating: 5.0,
       recommendationRate: 98,
@@ -229,7 +233,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-rot-7ft',
       name: 'Vels 7ft Heavy Duty Rotavator',
       category: 'Rotavator',
-      image: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 36,
       averageRating: 4.9,
       recommendationRate: 96,
@@ -240,7 +244,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-spr-600l',
       name: 'Vels 600L Tractor Mounted Boom Sprayer',
       category: 'Sprayers',
-      image: 'https://images.unsplash.com/photo-1589923188900-85dae523342b?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 28,
       averageRating: 4.6,
       recommendationRate: 92,
@@ -251,7 +255,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-lvl-pro',
       name: 'Vels Laser Land Leveler Pro-X',
       category: 'Land Leveler',
-      image: 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 19,
       averageRating: 4.8,
       recommendationRate: 95,
@@ -262,7 +266,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-spr-orch400',
       name: 'Vels High-Pressure Orchard Sprayer 400L',
       category: 'Sprayers',
-      image: 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 15,
       averageRating: 4.7,
       recommendationRate: 94,
@@ -273,7 +277,7 @@ function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
       id: 'ag-sd-2row',
       name: 'Vels 2-Row Seed Drill (Manual/Tractor)',
       category: 'Planters & Drills',
-      image: 'https://images.unsplash.com/photo-1589923188900-85dae523342b?w=200&auto=format&fit=crop&q=80',
+      image: '',
       reviewsCount: 12,
       averageRating: 3.9,
       recommendationRate: 80,

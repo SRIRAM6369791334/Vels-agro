@@ -1047,9 +1047,16 @@ function showProductGalleryModal(prod: ApiProductItem): void {
   if (!modalEl.open) modalEl.showModal();
 }
 
+function renderProductMediaOrIcon(src: string | null | undefined, alt: string, imgStyle = ''): string {
+  const cleanSrc = src ? resolveCategoryImageUrl(src) : '';
+  const fallback = `<span class="prod-thumb-fallback" style="display:${cleanSrc ? 'none' : 'flex'};width:100%;height:100%;align-items:center;justify-content:center;background:#f8fafc;color:#64748b;">${renderIcon('box')}</span>`;
+  if (!cleanSrc) return fallback;
+  return `<img src="${escapeHtml(cleanSrc)}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async"${imgStyle ? ` style="${imgStyle}"` : ''} onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex';" />${fallback}`;
+}
+
 function Dt(p: ApiProductItem) {
   const o = bt.trim();
-  const imgSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+  const imgSrc = resolveCategoryImageUrl(p.imageUrl);
   const stockTone = p.stockStatus === 'out_of_stock' ? 'rose' : p.stockStatus === 'low_stock' ? 'ochre' : 'pine';
   const stockLabel =
     p.stockStatus === 'out_of_stock' ? 'Out of stock' : p.stockStatus === 'low_stock' ? 'Low stock' : 'In stock';
@@ -1062,7 +1069,7 @@ function Dt(p: ApiProductItem) {
   return `<article class="pcard pcard--agro" data-key="${p.id}" data-id="${p.id}">
     <a class="pcard__photo" href="/products/item/${p.id}" tabindex="-1" aria-hidden="true">
       <span class="thumb thumb--xl">
-        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" loading="lazy" decoding="async" onerror="this.src='/brand/cat_tractor.jpg'" />
+        ${renderProductMediaOrIcon(imgSrc, p.name)}
       </span>
       <span class="pcard-gst-badge">${p.gstRate}% GST</span>
       <span class="pcard__flag" data-f="flag">${p.isActive ? renderPill(stockLabel, stockTone) : renderPill('Inactive', 'faint')}</span>
@@ -1492,7 +1499,7 @@ function Mt(e) {
   let r = Number(e.dataset.adj);
   let i = queryOne(`[data-f="adj-dc"]`, t);
   if (r < 0 && getProductStock(n, `dc`) <= 0) {
-    showToast(`No ${formatProductFullName(n)} on the shelf at Riverside DC`, {
+    showToast(`No ${formatProductFullName(n)} on the shelf at Coimbatore Main Hub`, {
       ico: `info`,
     });
     if (i && !bindMagnetic()) {
@@ -1738,7 +1745,7 @@ function Gt(t) {
         <dl class="pi-ids">
           <div><dt>SKU</dt><dd class="mono">${escapeHtml(t.sku)}</dd></div>
           <div><dt>Barcode</dt><dd class="mono pi-code">${renderIcon(`barcode`)}${escapeHtml(t.barcode)}</dd></div>
-          <div><dt>Bin</dt><dd>${escapeHtml(t.bin)} · Riverside DC</dd></div>
+          <div><dt>Bin</dt><dd>${escapeHtml(t.bin)} · Coimbatore Main Hub</dd></div>
           <div><dt>Shelf life</dt><dd>${t.shelfMonths} months</dd></div>
           <div><dt>Reorder</dt><dd>At ${formatInt(t.reorderAt)} · runs of ${formatInt(t.reorderQty)}</dd></div>
         </dl>
@@ -2001,7 +2008,7 @@ function renderLiveProductItemPage(p: ApiProductItem) {
   const total = liveProducts.length || 1;
   const prevProd = liveProducts[(idx - 1 + total) % total];
   const nextProd = liveProducts[(idx + 1) % total];
-  const imgSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+  const imgSrc = resolveCategoryImageUrl(p.imageUrl);
   const stockTone = p.stockStatus === 'out_of_stock' ? 'rose' : p.stockStatus === 'low_stock' ? 'ochre' : 'pine';
   const specs = Array.isArray(p.specifications)
     ? p.specifications
@@ -2034,7 +2041,7 @@ function renderLiveProductItemPage(p: ApiProductItem) {
     <aside class="card pi-hero" aria-label="Product facts">
       <div class="pi-photo">
         <span class="thumb thumb--xl">
-          <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.name)}" onerror="this.src='/brand/cat_tractor.jpg'" />
+          ${renderProductMediaOrIcon(imgSrc, p.name)}
         </span>
         <span class="pcard__flag" data-i="flag">
           ${renderPill(p.stockStatus === 'out_of_stock' ? 'Out of stock' : p.stockStatus === 'low_stock' ? 'Low stock' : 'In stock', stockTone)}
@@ -2416,7 +2423,8 @@ function an(n) {
       id: n.productId,
       name: (n as any).productName || 'Agricultural Machinery',
       size: 'Heavy Spec',
-      photo: 'cat_tractor',
+      photo: '',
+      image: '',
       sku: n.lot || 'AGRO',
     } as any;
   }
@@ -2602,13 +2610,11 @@ const dn = (e) => {
   }
   return t;
 };
-const fn = (e) => [
-  e.photo === `oil` || e.photo === `balm`
-    ? [`look`, `Appearance & odour`, `Matches the retained standard; no graininess or bloom`]
-    : [`ph`, `pH`, `Reads 5.0–5.8 at 20 °C`],
-  [`visc`, `Viscosity`, `Within spec on the Brookfield, spindle 4 at 20 rpm`],
-  [`micro`, `Micro`, `Total aerobic count and yeast & mould under 100 cfu/g`],
-  [`fill`, `Fill weight`, `Ten units weighed, all within ±2% of the label`],
+const fn = (_e) => [
+  ['torque', 'Torque & fastener check', 'Critical chassis & gearbox bolts torqued to OEM spec'],
+  ['fitment', 'PTO & linkage alignment', 'Spline runout and 3-point hitch clearance within tolerance'],
+  ['finish', 'Surface & seal integrity', 'No weld porosity, oil seepage, or protective coating defects'],
+  ['pack', 'Parts & kit count', 'All fasteners, pins, manuals & labels verified against BOM'],
 ];
 function pn(e) {
   let t = R(e);
@@ -2648,14 +2654,9 @@ function gn(t, n) {
   }
   if (r === `released`) {
     return `<h3>QA</h3><p class="note">${renderIcon(`shield`)}<span>Passed ${i
-      .map(([, e]) => {
-        if (e === `pH`) {
-          return e;
-        }
-        return e.toLowerCase();
-      })
+      .map(([, e]) => e.toLowerCase())
       .join(`, `)
-      .replace(/, ([^,]*)$/, ` and $1`)}. Signed off by <b>Hana Sato</b>.</span></p>`;
+      .replace(/, ([^,]*)$/, ` and $1`)}. Signed off by <b>QC Inspector</b>.</span></p>`;
   }
   if (r === `hold`) {
     return `<h3>Why it’s on hold</h3><p class="note note--warn">${renderIcon(`alert`)}<span>${escapeHtml(t.note ?? `No reason recorded.`)}</span></p>`;
@@ -2677,7 +2678,7 @@ function _n(t) {
               return `<div class="row">${renderTag(n, r, `sm`)}<span class="row__txt"><b>${escapeHtml(STOCK_MOVE_REASON_NAMES[t.kind])}</b><small>${escapeHtml(exportDataBackup(t.locId)?.name ?? ``)} · ${formatRelativeTime(t.at)}</small></span><span class="row__end"><b class="${t.qty >= 0 ? `pp-up` : `pp-down`}">${t.qty >= 0 ? `+` : `−`}${formatInt(Math.abs(t.qty))}</b></span></div>`;
             })
             .join(``)
-        : `<p class="pb-none">${t.status === `quarantine` ? `Nothing yet — its units join stock at Riverside DC when QA releases the lot.` : `Nothing logged under this lot in the last six weeks. Orders draw on the oldest lots first.`}</p>`
+        : `<p class="pb-none">${t.status === `quarantine` ? `Nothing yet — its units join stock at Coimbatore Main Hub when QA releases the lot.` : `Nothing logged under this lot in the last six weeks. Orders draw on the oldest lots first.`}</p>`
     }</div>`;
 }
 function vn(e, t) {

@@ -86,7 +86,7 @@ export const INITIAL_CATEGORIES: MainCategory[] = [
     productCount: 38,
     featured: true,
     active: true,
-    bannerUrl: '/brand/cat_tractor.jpg',
+    bannerUrl: '',
   },
   {
     id: 'cat-harvesters',
@@ -101,7 +101,7 @@ export const INITIAL_CATEGORIES: MainCategory[] = [
     productCount: 22,
     featured: true,
     active: true,
-    bannerUrl: '/brand/cat_harvester.jpg',
+    bannerUrl: '',
   },
   {
     id: 'cat-tillers',
@@ -116,7 +116,7 @@ export const INITIAL_CATEGORIES: MainCategory[] = [
     productCount: 46,
     featured: true,
     active: true,
-    bannerUrl: '/brand/cat_tiller.jpg',
+    bannerUrl: '',
   },
   {
     id: 'cat-sprayers',
@@ -131,7 +131,7 @@ export const INITIAL_CATEGORIES: MainCategory[] = [
     productCount: 28,
     featured: true,
     active: true,
-    bannerUrl: '/brand/cat_sprayer.jpg',
+    bannerUrl: '',
   },
   {
     id: 'cat-spares',
@@ -146,7 +146,7 @@ export const INITIAL_CATEGORIES: MainCategory[] = [
     productCount: 64,
     featured: false,
     active: true,
-    bannerUrl: '/brand/cat_spares.jpg',
+    bannerUrl: '',
   },
 ];
 
@@ -347,7 +347,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 540,
     hitchCategory: 'Cat-1',
     price: 640000,
-    imageUrl: '/brand/cat_tractor.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-v55',
@@ -360,7 +360,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 540,
     hitchCategory: 'Cat-2',
     price: 780000,
-    imageUrl: '/brand/tractor_bg.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-v75',
@@ -373,7 +373,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 1000,
     hitchCategory: 'Cat-2',
     price: 1120000,
-    imageUrl: '/brand/cat_tractor.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-capt28',
@@ -386,7 +386,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 540,
     hitchCategory: 'Cat-1',
     price: 385000,
-    imageUrl: '/brand/cat_tiller.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-field90',
@@ -399,7 +399,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 1000,
     hitchCategory: 'Cat-3',
     price: 1850000,
-    imageUrl: '/brand/cat_harvester.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-shakti50',
@@ -412,7 +412,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 540,
     hitchCategory: 'Cat-2',
     price: 695000,
-    imageUrl: '/brand/cat_tractor.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-v35',
@@ -425,7 +425,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 540,
     hitchCategory: 'Cat-1',
     price: 490000,
-    imageUrl: '/brand/cat_tiller.jpg',
+    imageUrl: '',
   },
   {
     id: 'mod-field105',
@@ -438,7 +438,7 @@ export const INITIAL_MACHINERY_MODELS: MachineryModel[] = [
     ptoRPM: 1000,
     hitchCategory: 'Cat-3',
     price: 2240000,
-    imageUrl: '/brand/cat_harvester.jpg',
+    imageUrl: '',
   },
 ];
 
