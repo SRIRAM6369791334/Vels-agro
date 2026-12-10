@@ -144,7 +144,7 @@ import {
 let liveBrands: ApiBrandItem[] = [];
 let liveCategories: MainCategory[] = [];
 let liveSubCategories: SubCategory[] = [];
-let isSyncingCategories = false;
+let activeCategoriesSyncPromise: Promise<void> | null = null;
 let catBrandFilter = 'all';
 
 function mapApiSubcategory(item: ApiSubcategoryItem, fallbackParentName = ''): SubCategory {
@@ -186,43 +186,47 @@ function mapApiCategory(item: ApiCategoryItem): MainCategory {
 }
 
 async function syncCategoriesFromApi(animate = false): Promise<void> {
-  if (isSyncingCategories) return;
-  isSyncingCategories = true;
-  try {
-    const [apiBrands, apiCats] = await Promise.all([listAdminBrands(), listAdminCategories()]);
-    liveBrands = apiBrands;
-    liveCategories = apiCats.map(mapApiCategory);
-    const flatSubs: SubCategory[] = [];
-    for (const c of apiCats) {
-      for (const s of c.subcategories || []) {
-        flatSubs.push(mapApiSubcategory(s, c.name));
-      }
-    }
-    liveSubCategories = flatSubs;
-
-    const listView = subEl('list');
-    if (listView) {
-      listView.innerHTML = renderMainCategoriesSubtabHTML();
-      updateMainCategoriesGrid(animate && currentSubtab === 'list');
-      bindMainCategoriesEvents();
-    }
-    const subView = subEl('sub');
-    if (subView) {
-      subView.innerHTML = renderSubCategoriesSubtabHTML();
-      updateSubCategoriesTable(animate && currentSubtab === 'sub');
-      bindSubCategoriesEvents();
-    }
-    const brandsView = subEl('brands');
-    if (brandsView) {
-      brandsView.innerHTML = renderBrandCompatibilitySubtabHTML();
-      updateCompatibilityMatrix(animate && currentSubtab === 'brands');
-      bindBrandMatrixEvents();
-    }
-  } catch (err: any) {
-    showToast(err?.message || 'Failed to load brands & categories from server', { ico: 'alert' });
-  } finally {
-    isSyncingCategories = false;
+  if (activeCategoriesSyncPromise) {
+    return activeCategoriesSyncPromise;
   }
+  activeCategoriesSyncPromise = (async () => {
+    try {
+      const [apiBrands, apiCats] = await Promise.all([listAdminBrands(), listAdminCategories()]);
+      liveBrands = apiBrands;
+      liveCategories = apiCats.map(mapApiCategory);
+      const flatSubs: SubCategory[] = [];
+      for (const c of apiCats) {
+        for (const s of c.subcategories || []) {
+          flatSubs.push(mapApiSubcategory(s, c.name));
+        }
+      }
+      liveSubCategories = flatSubs;
+
+      const listView = subEl('list');
+      if (listView) {
+        listView.innerHTML = renderMainCategoriesSubtabHTML();
+        updateMainCategoriesGrid(animate && currentSubtab === 'list');
+        bindMainCategoriesEvents();
+      }
+      const subView = subEl('sub');
+      if (subView) {
+        subView.innerHTML = renderSubCategoriesSubtabHTML();
+        updateSubCategoriesTable(animate && currentSubtab === 'sub');
+        bindSubCategoriesEvents();
+      }
+      const brandsView = subEl('brands');
+      if (brandsView) {
+        brandsView.innerHTML = renderBrandCompatibilitySubtabHTML();
+        updateCompatibilityMatrix(animate && currentSubtab === 'brands');
+        bindBrandMatrixEvents();
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load brands & categories from server', { ico: 'alert' });
+    } finally {
+      activeCategoriesSyncPromise = null;
+    }
+  })();
+  return activeCategoriesSyncPromise;
 }
 
 // State accessors used across existing render helpers
@@ -392,6 +396,19 @@ function renderMainCategoriesSubtabHTML(): string {
 
       <!-- Action & View Tools -->
       <div class="pc-tools">
+        ${
+          liveBrands.length
+            ? `<select id="cat-brand-filter-select" class="btn btn--ghost btn--sm" aria-label="Filter categories by brand">
+                 <option value="all" ${catBrandFilter === 'all' ? 'selected' : ''}>All Brands</option>
+                 ${liveBrands
+                   .map(
+                     (b) =>
+                       `<option value="${b.id}" ${String(b.id) === String(catBrandFilter) ? 'selected' : ''}>Brand: ${escapeHtml(b.name)}</option>`
+                   )
+                   .join('')}
+               </select>`
+            : ''
+        }
         <button type="button" class="chip pc-low" id="cat-btn-featured" aria-pressed="${catFeaturedOnly}">
           ${renderIcon('alert')}Featured only <b id="cat-featured-count">${cats.filter((c) => c.featured).length}</b>
         </button>
@@ -533,7 +550,7 @@ function updateMainCategoriesGrid(animate = false): void {
 
   // Filter
   let filtered = cats.filter((c) => {
-    if (catBrandFilter !== 'all' && c.brandId !== catBrandFilter) return false;
+    if (catBrandFilter !== 'all' && String(c.brandId || '') !== String(catBrandFilter)) return false;
     if (catFilter !== 'all' && c.id !== catFilter) return false;
     if (catFeaturedOnly && !c.featured) return false;
     if (searchCategoryQuery) {
@@ -544,6 +561,11 @@ function updateMainCategoriesGrid(animate = false): void {
     }
     return true;
   });
+
+  const brandSelect = queryOne<HTMLSelectElement>('#cat-brand-filter-select', subEl('list'));
+  if (brandSelect) {
+    brandSelect.value = catBrandFilter;
+  }
 
   // Sort
   if (catSort === 'order') {
@@ -647,6 +669,13 @@ function bindMainCategoriesEvents(): void {
   featBtn?.addEventListener('click', () => {
     catFeaturedOnly = !catFeaturedOnly;
     featBtn.setAttribute('aria-pressed', String(catFeaturedOnly));
+    updateMainCategoriesGrid(true);
+  });
+
+  // Brand filter dropdown
+  const brandFilterSel = queryOne<HTMLSelectElement>('#cat-brand-filter-select', view);
+  brandFilterSel?.addEventListener('change', () => {
+    catBrandFilter = brandFilterSel.value || 'all';
     updateMainCategoriesGrid(true);
   });
 
@@ -1902,11 +1931,153 @@ function bindBrandMatrixEvents(): void {
     updateCompatibilityMatrix(false);
   });
 
-  // Card Inspect / Open Matrix, Edit & Delete Model handlers (delegated on view once)
+  // Delegated click & cascade handlers on view (persist across async brand re-renders)
+  const resetCompatibilityRules = () => {
+    void confirmDialog(
+      'Reset all compatibility matrix rules to factory defaults?',
+      'Reset Compatibility Matrix',
+      'Reset',
+      false
+    ).then((ok) => {
+      if (!ok) return;
+      saveStoredCompatibility([...INITIAL_COMPATIBILITY_RULES]);
+      updateCompatibilityMatrix(true);
+      showToast('Compatibility rules restored to defaults', { ico: 'check' });
+    });
+  };
+
+  const exportCompatibilityMatrixCsv = () => {
+    const models = getStoredMachineryModels();
+    const implementsList = INITIAL_IMPLEMENTS;
+    const rules = getStoredCompatibility();
+
+    let csv = 'Model,Brand,HP,Drive,PTO,Linkage,Price,' + implementsList.map((i) => `"${i.name}"`).join(',') + '\n';
+    models.forEach((mod) => {
+      const row = [
+        `"${mod.name}"`,
+        `"${mod.brandName}"`,
+        mod.horsePower,
+        `"${mod.driveType}"`,
+        mod.ptoRPM,
+        `"${mod.hitchCategory}"`,
+        mod.price,
+        ...implementsList.map((imp) => {
+          const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
+          return `"${rule?.status || (mod.horsePower >= imp.minHP ? 'compatible' : 'incompatible')}"`;
+        }),
+      ];
+      csv += row.join(',') + '\n';
+    });
+
+    const encoded = encodeURI('data:text/csv;charset=utf-8,' + csv);
+    const link = document.createElement('a');
+    link.setAttribute('href', encoded);
+    link.setAttribute('download', `vels_machinery_compatibility_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Machinery matrix CSV exported!', { ico: 'check' });
+  };
+
+  const updateCascadeBadge = () => {
+    const cascadeBrandSel = queryOne<HTMLSelectElement>('#cascade-brand', view);
+    const cascadeCatSel = queryOne<HTMLSelectElement>('#cascade-cat', view);
+    const cascadeSubSel = queryOne<HTMLSelectElement>('#cascade-sub', view);
+    const cascadeBadge = queryOne<HTMLElement>('#cascade-summary-badge', view);
+    if (!cascadeBadge) return;
+    const bText = cascadeBrandSel?.selectedOptions[0]?.textContent?.trim() || 'Any Brand';
+    const cText = cascadeCatSel?.selectedOptions[0]?.textContent?.trim() || 'Any Category';
+    const sText = cascadeSubSel?.selectedOptions[0]?.textContent?.trim() || 'Any Sub-category';
+    cascadeBadge.textContent = `${bText} → ${cText} → ${sText}`;
+  };
+
+  const repopulateCascadeSubs = () => {
+    const cascadeCatSel = queryOne<HTMLSelectElement>('#cascade-cat', view);
+    const cascadeSubSel = queryOne<HTMLSelectElement>('#cascade-sub', view);
+    if (!cascadeSubSel) return;
+    const selectedCatId = cascadeCatSel?.value || '';
+    const allSubs = getStoredSubCategories().filter((s) => !selectedCatId || String(s.parentId) === selectedCatId);
+    cascadeSubSel.innerHTML = allSubs.length
+      ? allSubs.map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.code)})</option>`).join('')
+      : '<option value="">No sub-categories yet</option>';
+    updateCascadeBadge();
+  };
+
+  const repopulateCascadeCats = () => {
+    const cascadeBrandSel = queryOne<HTMLSelectElement>('#cascade-brand', view);
+    const cascadeCatSel = queryOne<HTMLSelectElement>('#cascade-cat', view);
+    if (!cascadeCatSel) return;
+    const selectedBrandId = cascadeBrandSel?.value || '';
+    const allCats = getStoredCategories().filter((c) => !selectedBrandId || String(c.brandId || '') === selectedBrandId);
+    cascadeCatSel.innerHTML = allCats.length
+      ? allCats.map((c) => `<option value="${c.id}">${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`).join('')
+      : '<option value="">No categories linked</option>';
+    repopulateCascadeSubs();
+  };
+
   if (view.dataset.clickBound !== '1') {
     view.dataset.clickBound = '1';
     view.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
+
+      if (target.closest('#btn-add-brand') || target.closest('#btn-empty-add-brand')) {
+        showAddEditBrandDialog();
+        return;
+      }
+
+      if (target.closest('#btn-add-model')) {
+        showAddEditModelDialog();
+        return;
+      }
+
+      if (target.closest('#btn-reset-rules')) {
+        resetCompatibilityRules();
+        return;
+      }
+
+      if (target.closest('#btn-export-matrix')) {
+        exportCompatibilityMatrixCsv();
+        return;
+      }
+
+      const viewBrandCatsBtn = target.closest('[data-act="view-brand-cats"]') as HTMLElement | null;
+      if (viewBrandCatsBtn) {
+        const id = viewBrandCatsBtn.dataset.id || 'all';
+        catBrandFilter = id;
+        spaNavigate(`/categories/list?brand=${encodeURIComponent(id)}`);
+        return;
+      }
+
+      const editBrandBtn = target.closest('[data-act="edit-brand"]') as HTMLElement | null;
+      if (editBrandBtn) {
+        const id = Number(editBrandBtn.dataset.id);
+        const brandTarget = liveBrands.find((b) => Number(b.id) === id);
+        if (brandTarget) showAddEditBrandDialog(brandTarget);
+        return;
+      }
+
+      const delBrandBtn = target.closest('[data-act="del-brand"]') as HTMLElement | null;
+      if (delBrandBtn) {
+        const id = Number(delBrandBtn.dataset.id);
+        const brandTarget = liveBrands.find((b) => Number(b.id) === id);
+        if (!brandTarget) return;
+        void confirmDialog(
+          `Delete brand "${brandTarget.name}"? Linked categories will block deletion until reassigned.`,
+          'Delete Brand',
+          'Delete',
+          true
+        ).then(async (confirmed) => {
+          if (!confirmed) return;
+          try {
+            await deleteAdminBrand(id);
+            showToast(`Deleted brand "${brandTarget.name}"`, { ico: 'check' });
+            await syncCategoriesFromApi(true);
+          } catch (err: any) {
+            showToast(err?.message || 'Unable to delete brand (unlink categories first)', { ico: 'alert' });
+          }
+        });
+        return;
+      }
 
       const openMatrixBtn = target.closest('.btn-open-matrix') as HTMLElement;
       if (openMatrixBtn) {
@@ -1918,7 +2089,6 @@ function bindBrandMatrixEvents(): void {
           if (wrap) wrap.hidden = true;
           if (matrixView) matrixView.hidden = false;
 
-          brandSegCtrl?.select('matrix', { silent: true });
           domQueryAll('.brand-view-seg button', view).forEach((b) => {
             const val = b.dataset.value || b.textContent?.trim().toLowerCase();
             b.setAttribute('aria-pressed', String(val === 'matrix'));
@@ -1957,172 +2127,40 @@ function bindBrandMatrixEvents(): void {
         });
         return;
       }
-    });
-  }
 
-  // Toggle compatibility rule on cell click
-  const tbody = queryOne('#brand-matrix-tbody', view);
-  tbody?.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest('.btn-toggle-rule') as HTMLElement;
-    if (!btn) return;
-    const modelId = btn.dataset.model;
-    const impId = btn.dataset.imp;
-    if (!modelId || !impId) return;
+      const toggleRuleBtn = target.closest('.btn-toggle-rule') as HTMLElement;
+      if (toggleRuleBtn) {
+        const modelId = toggleRuleBtn.dataset.model;
+        const impId = toggleRuleBtn.dataset.imp;
+        if (!modelId || !impId) return;
 
-    const rules = getStoredCompatibility();
-    let rule = rules.find((r) => r.modelId === modelId && r.implementId === impId);
-    if (!rule) {
-      rule = { modelId, implementId: impId, status: 'compatible' };
-      rules.push(rule);
-    }
+        const rules = getStoredCompatibility();
+        let rule = rules.find((r) => r.modelId === modelId && r.implementId === impId);
+        if (!rule) {
+          rule = { modelId, implementId: impId, status: 'compatible' };
+          rules.push(rule);
+        }
 
-    // Cycle through: compatible -> not_recommended -> incompatible -> compatible
-    if (rule.status === 'compatible') rule.status = 'not_recommended';
-    else if (rule.status === 'not_recommended') rule.status = 'incompatible';
-    else rule.status = 'compatible';
+        if (rule.status === 'compatible') rule.status = 'not_recommended';
+        else if (rule.status === 'not_recommended') rule.status = 'incompatible';
+        else rule.status = 'compatible';
 
-    saveStoredCompatibility(rules);
-    updateCompatibilityMatrix(false);
-    animateWobble(btn);
-    showToast(`Rule updated: ${rule.status.replace('_', ' ')}`, { ico: 'check' });
-  });
-
-  // Reset defaults button
-  queryOne('#btn-reset-rules', view)?.addEventListener('click', () => {
-    void confirmDialog(
-      'Reset all compatibility matrix rules to factory defaults?',
-      'Reset Compatibility Matrix',
-      'Reset',
-      false
-    ).then((ok) => {
-      if (!ok) return;
-      saveStoredCompatibility([...INITIAL_COMPATIBILITY_RULES]);
-      updateCompatibilityMatrix(true);
-      showToast('Compatibility rules restored to defaults', { ico: 'check' });
-    });
-  });
-
-  // Export Matrix CSV
-  queryOne('#btn-export-matrix', view)?.addEventListener('click', () => {
-    const models = getStoredMachineryModels();
-    const implementsList = INITIAL_IMPLEMENTS;
-    const rules = getStoredCompatibility();
-
-    let csv = 'Model,Brand,HP,Drive,PTO,Linkage,Price,' + implementsList.map((i) => `"${i.name}"`).join(',') + '\n';
-    models.forEach((mod) => {
-      const row = [
-        `"${mod.name}"`,
-        `"${mod.brandName}"`,
-        mod.horsePower,
-        `"${mod.driveType}"`,
-        mod.ptoRPM,
-        `"${mod.hitchCategory}"`,
-        mod.price,
-        ...implementsList.map((imp) => {
-          const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
-          return `"${rule?.status || (mod.horsePower >= imp.minHP ? 'compatible' : 'incompatible')}"`;
-        }),
-      ];
-      csv += row.join(',') + '\n';
-    });
-
-    const encoded = encodeURI('data:text/csv;charset=utf-8,' + csv);
-    const link = document.createElement('a');
-    link.setAttribute('href', encoded);
-    link.setAttribute('download', `vels_machinery_compatibility_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('Machinery matrix CSV exported!', { ico: 'check' });
-  });
-
-  // Add Model button
-  queryOne('#btn-add-model', view)?.addEventListener('click', () => {
-    showAddEditModelDialog();
-  });
-
-  // Live Brand CRUD & Cascade Explorer events
-  const openCreateBrand = () => showAddEditBrandDialog();
-  queryOne('#btn-add-brand', view)?.addEventListener('click', openCreateBrand);
-  queryOne('#btn-empty-add-brand', view)?.addEventListener('click', openCreateBrand);
-
-  domQueryAll<HTMLButtonElement>('[data-act="edit-brand"]', view).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.id);
-      const target = liveBrands.find((b) => Number(b.id) === id);
-      if (target) showAddEditBrandDialog(target);
-    });
-  });
-
-  domQueryAll<HTMLButtonElement>('[data-act="view-brand-cats"]', view).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id || 'all';
-      catBrandFilter = id;
-      spaNavigate(`/categories/list?brand=${encodeURIComponent(id)}`);
-    });
-  });
-
-  domQueryAll<HTMLButtonElement>('[data-act="del-brand"]', view).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.id);
-      const target = liveBrands.find((b) => Number(b.id) === id);
-      if (!target) return;
-      const confirmed = await confirmDialog(
-        `Delete brand "${target.name}"? Linked categories will block deletion until reassigned.`,
-        'Delete Brand',
-        'Delete',
-        true
-      );
-      if (!confirmed) return;
-      try {
-        await deleteAdminBrand(id);
-        showToast(`Deleted brand "${target.name}"`, { ico: 'check' });
-        await syncCategoriesFromApi(true);
-      } catch (err: any) {
-        showToast(err?.message || 'Unable to delete brand (unlink categories first)', { ico: 'alert' });
+        saveStoredCompatibility(rules);
+        updateCompatibilityMatrix(false);
+        animateWobble(toggleRuleBtn);
+        showToast(`Rule updated: ${rule.status.replace('_', ' ')}`, { ico: 'check' });
       }
     });
-  });
 
-  const cascadeBrandSel = queryOne<HTMLSelectElement>('#cascade-brand', view);
-  const cascadeCatSel = queryOne<HTMLSelectElement>('#cascade-cat', view);
-  const cascadeSubSel = queryOne<HTMLSelectElement>('#cascade-sub', view);
-  const cascadeBadge = queryOne<HTMLElement>('#cascade-summary-badge', view);
-
-  const updateCascadeBadge = () => {
-    if (!cascadeBadge) return;
-    const bText = cascadeBrandSel?.selectedOptions[0]?.textContent?.trim() || 'Any Brand';
-    const cText = cascadeCatSel?.selectedOptions[0]?.textContent?.trim() || 'Any Category';
-    const sText = cascadeSubSel?.selectedOptions[0]?.textContent?.trim() || 'Any Sub-category';
-    cascadeBadge.textContent = `${bText} → ${cText} → ${sText}`;
-  };
-
-  const repopulateCascadeSubs = () => {
-    if (!cascadeSubSel) return;
-    const selectedCatId = cascadeCatSel?.value || '';
-    const allSubs = getStoredSubCategories().filter((s) => !selectedCatId || String(s.parentId) === selectedCatId);
-    cascadeSubSel.innerHTML = allSubs.length
-      ? allSubs.map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.code)})</option>`).join('')
-      : '<option value="">No sub-categories yet</option>';
-    updateCascadeBadge();
-  };
-
-  const repopulateCascadeCats = () => {
-    if (!cascadeCatSel) return;
-    const selectedBrandId = cascadeBrandSel?.value || '';
-    const allCats = getStoredCategories().filter((c) => !selectedBrandId || String(c.brandId || '') === selectedBrandId);
-    cascadeCatSel.innerHTML = allCats.length
-      ? allCats.map((c) => `<option value="${c.id}">${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`).join('')
-      : '<option value="">No categories linked</option>';
-    repopulateCascadeSubs();
-  };
-
-  cascadeBrandSel?.addEventListener('change', repopulateCascadeCats);
-  cascadeCatSel?.addEventListener('change', repopulateCascadeSubs);
-  cascadeSubSel?.addEventListener('change', updateCascadeBadge);
-  if (cascadeBrandSel && cascadeCatSel && cascadeSubSel) {
-    updateCascadeBadge();
+    view.addEventListener('change', (e) => {
+      const target = e.target as HTMLElement;
+      if (target.id === 'cascade-brand') repopulateCascadeCats();
+      else if (target.id === 'cascade-cat') repopulateCascadeSubs();
+      else if (target.id === 'cascade-sub') updateCascadeBadge();
+    });
   }
+
+  updateCascadeBadge();
 }
 
 function animateBrandMatrixEntrance(): void {
@@ -2314,7 +2352,11 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
       : '';
   const activeBanner = hasRealExistingImg ? catToEdit?.bannerUrl || '' : '';
   let activeColor = catToEdit?.accentColor || '#009140';
-  const currentBrandId = catToEdit?.brandId ? String(catToEdit.brandId) : '';
+  const currentBrandId = catToEdit?.brandId
+    ? String(catToEdit.brandId)
+    : !isEdit && catBrandFilter !== 'all'
+      ? catBrandFilter
+      : '';
 
   modalEl.innerHTML = `
     <div class="cat-dialog">

@@ -19,9 +19,11 @@ import {
   validateBannerImageUrl,
 } from '../../core/api/bannerService';
 import { listAdminCategories } from '../../core/api/categoryService';
-import { getStoredCoupons, getStoredDiscounts } from '../promotions/promotions-data';
+import { listAdminProducts } from '../../core/api/productService';
+import { getStoredCoupons, getStoredDealerSchemes, getStoredDiscounts } from '../promotions/promotions-data';
 
 let liveCategoryNames: string[] = [];
+let liveProductTargets: Array<{ value: string; label: string }> = [];
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 type PlacementFilter = 'ALL' | BannerPlacement;
@@ -65,17 +67,55 @@ const LINK_TYPE_OPTIONS: Array<{ value: BannerLinkType; label: string; placehold
   { value: 'CUSTOM', label: 'Custom Deep Link / URL', placeholder: 'velsagro://... or https://...' },
 ];
 
-function getTargetSuggestions(linkType: BannerLinkType): string[] {
+interface TargetSuggestionItem {
+  value: string;
+  label: string;
+}
+
+function getTargetSuggestions(linkType: BannerLinkType): TargetSuggestionItem[] {
   if (linkType === 'COUPON') {
-    return getStoredCoupons().map((c) => c.code);
+    return getStoredCoupons().map((c) => ({
+      value: c.code,
+      label: `${c.code} · ${c.title || 'Coupon'}`,
+    }));
   }
   if (linkType === 'DISCOUNT') {
-    return getStoredDiscounts().map((d) => d.id);
+    return getStoredDiscounts().map((d) => ({
+      value: d.id,
+      label: `${d.id} · ${d.badgeText || d.title}`,
+    }));
+  }
+  if (linkType === 'OFFER') {
+    const schemes = getStoredDealerSchemes().map((s) => ({
+      value: s.id,
+      label: `${s.id} · ${s.title}`,
+    }));
+    const discounts = getStoredDiscounts().map((d) => ({
+      value: d.id,
+      label: `${d.badgeText || d.title} (${d.discountPct}% Off)`,
+    }));
+    return [...schemes, ...discounts];
   }
   if (linkType === 'CATEGORY') {
-    return liveCategoryNames.length
+    const cats = liveCategoryNames.length
       ? liveCategoryNames
       : ['Planting Claws', 'Planting Arms', 'Shafts & Joints', 'Push Mechanism'];
+    return cats.map((name) => ({ value: name, label: name }));
+  }
+  if (linkType === 'PRODUCT') {
+    return liveProductTargets.length
+      ? liveProductTargets
+      : [
+          { value: 'VA-CLW-001', label: 'VA-CLW-001 · Titanium RH Planting Claw' },
+          { value: 'VA-ARM-001', label: 'VA-ARM-001 · High-Speed Rotary Arm Case' },
+        ];
+  }
+  if (linkType === 'DEALER') {
+    return [
+      { value: 'VELS-DLR-PLATINUM', label: 'Platinum Dealer Hub' },
+      { value: 'VELS-DLR-GOLD', label: 'Gold Tier Implements' },
+      { value: 'VELS-DLR-SILVER', label: 'New Dealership Program' },
+    ];
   }
   return [];
 }
@@ -276,7 +316,10 @@ function renderShell(): void {
                 ${
                   totalCount === 0
                     ? `<button type="button" class="btn btn--primary" id="ban-empty-add-btn">+ Create First Banner</button>`
-                    : ''
+                    : `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                         <button type="button" class="btn btn--primary" id="ban-empty-add-btn">+ Create ${state.placementFilter === 'PROMO' ? 'Offers & Promo ' : ''}Banner</button>
+                         <button type="button" class="btn btn--ghost" id="ban-empty-clear-btn">Reset Filters</button>
+                       </div>`
                 }
               </div>`
             : `<div class="ban-grid">${filtered.map(renderBannerCard).join('')}</div>`
@@ -292,6 +335,12 @@ function bindShellEvents(): void {
 
   activeRoot.querySelector('#ban-add-btn')?.addEventListener('click', () => openBannerModal());
   activeRoot.querySelector('#ban-empty-add-btn')?.addEventListener('click', () => openBannerModal());
+  activeRoot.querySelector('#ban-empty-clear-btn')?.addEventListener('click', () => {
+    state.statusFilter = 'all';
+    state.placementFilter = 'ALL';
+    state.searchQuery = '';
+    renderShell();
+  });
   activeRoot.querySelector('#ban-refresh-btn')?.addEventListener('click', () => void loadBanners());
   activeRoot.querySelector('#ban-retry-btn')?.addEventListener('click', () => void loadBanners());
 
@@ -396,13 +445,20 @@ async function loadBanners(): Promise<void> {
   renderShell();
 
   try {
-    const [banners, cats] = await Promise.all([
+    const [banners, cats, prods] = await Promise.all([
       listBanners(),
       listAdminCategories().catch(() => []),
+      listAdminProducts().catch(() => []),
     ]);
     state.banners = banners;
     if (cats.length) {
       liveCategoryNames = cats.map((c) => c.name);
+    }
+    if (prods.length) {
+      liveProductTargets = prods.slice(0, 12).map((p) => ({
+        value: p.sku || String(p.id),
+        label: `${p.sku} · ${p.name}`,
+      }));
     }
   } catch (err: any) {
     state.error = err?.message || 'Unable to load banners from server.';
@@ -469,7 +525,10 @@ function openBannerModal(existing?: BannerItem): void {
   let pendingSizeBytes = existing?.imageSizeBytes ?? undefined;
   let previewSrc = existing?.imageUrl ? resolveBannerImageUrl(existing.imageUrl) : '';
 
-  const initialLinkType: BannerLinkType = existing?.linkType ?? 'NONE';
+  const initialPlacement: BannerPlacement =
+    existing?.placement ?? (state.placementFilter !== 'ALL' ? state.placementFilter : 'HOME');
+  const initialLinkType: BannerLinkType =
+    existing?.linkType ?? (initialPlacement === 'PROMO' ? 'OFFER' : 'NONE');
   const initialTarget = existing?.linkTargetId ?? '';
   const initialDeepLink = existing?.deepLink ?? '';
 
@@ -498,9 +557,13 @@ function openBannerModal(existing?: BannerItem): void {
                   ${previewSrc ? `<img src="${escapeHtml(previewSrc)}" alt="Banner preview" />` : ''}
                 </div>
                 <div style="font-size:12.5px;color:var(--muted);">
-                  <strong style="color:var(--text);">Click to upload</strong> or drag &amp; drop a <strong>1200×400 px</strong> image (Max 5 MB)
+                  <strong style="color:var(--text);">Click to upload</strong> or drag &amp; drop a promotional image (Max 5 MB · auto-cropped to 1200×400 px)
                 </div>
               </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:var(--muted);cursor:pointer;">
+                <input type="checkbox" id="ban-autofit" checked />
+                <span>Auto-crop &amp; fit uploaded images to exact 1200×400 px (3:1)</span>
+              </label>
             </div>
 
             <div id="ban-url-panel" ${sourceMode === 'url' ? '' : 'hidden'}>
@@ -546,10 +609,10 @@ function openBannerModal(existing?: BannerItem): void {
           <div class="ban-field">
             <label for="ban-placement">Placement</label>
             <select id="ban-placement">
-              <option value="HOME" ${existing?.placement === 'HOME' ? 'selected' : ''}>Homepage Hero</option>
-              <option value="PROMO" ${existing?.placement === 'PROMO' ? 'selected' : ''}>Offers &amp; Promo</option>
-              <option value="MOBILE_CAROUSEL" ${existing?.placement === 'MOBILE_CAROUSEL' ? 'selected' : ''}>Mobile Carousel</option>
-              <option value="CATEGORY_HEADER" ${existing?.placement === 'CATEGORY_HEADER' ? 'selected' : ''}>Category Header</option>
+              <option value="HOME" ${initialPlacement === 'HOME' ? 'selected' : ''}>Homepage Hero</option>
+              <option value="PROMO" ${initialPlacement === 'PROMO' ? 'selected' : ''}>Offers &amp; Promo</option>
+              <option value="MOBILE_CAROUSEL" ${initialPlacement === 'MOBILE_CAROUSEL' ? 'selected' : ''}>Mobile Carousel</option>
+              <option value="CATEGORY_HEADER" ${initialPlacement === 'CATEGORY_HEADER' ? 'selected' : ''}>Category Header</option>
             </select>
           </div>
 
@@ -567,6 +630,11 @@ function openBannerModal(existing?: BannerItem): void {
               <label for="ban-link-target" id="ban-target-label">Target ID / Code</label>
               <input type="text" id="ban-link-target" list="ban-target-suggestions" maxlength="100" value="${escapeHtml(initialTarget)}" />
               <datalist id="ban-target-suggestions"></datalist>
+            </div>
+
+            <div class="ban-field ban-field--full" id="ban-quick-picks-wrap" hidden>
+              <label>Quick-Pick Offer / Promotion / Target</label>
+              <div id="ban-quick-picks" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
             </div>
 
             <div class="ban-field ban-field--full" id="ban-custom-url-wrap" ${initialLinkType === 'CUSTOM' ? '' : 'hidden'}>
@@ -659,8 +727,9 @@ function openBannerModal(existing?: BannerItem): void {
   });
 
   const handleSelectedFile = async (file: File) => {
+    const autoFit = Boolean(modal.querySelector<HTMLInputElement>('#ban-autofit')?.checked ?? true);
     setValidationUi(false, 'Checking image size and 1200×400 px dimensions…');
-    const result = await validateBannerImageFile(file);
+    const result = await validateBannerImageFile(file, { autoFit });
     if (!result.valid || !result.dataUrl) {
       pendingDataUrl = undefined;
       setValidationUi(false, result.error || 'Invalid banner image.');
@@ -671,9 +740,10 @@ function openBannerModal(existing?: BannerItem): void {
     pendingWidth = result.width!;
     pendingHeight = result.height!;
     pendingSizeBytes = result.sizeBytes;
+    const prefix = result.resizingNote ? `${result.resizingNote} · ` : '';
     setValidationUi(
       true,
-      `Valid ${result.mime?.replace('image/', '').toUpperCase()} · ${result.width}×${result.height} px · ${formatBytes(result.sizeBytes)}`,
+      `${prefix}Valid ${result.mime?.replace('image/', '').toUpperCase()} · ${result.width}×${result.height} px · ${formatBytes(result.sizeBytes)}`,
       result.dataUrl
     );
   };
@@ -738,6 +808,9 @@ function openBannerModal(existing?: BannerItem): void {
   const targetWrap = modal.querySelector<HTMLElement>('#ban-target-wrap')!;
   const targetInput = modal.querySelector<HTMLInputElement>('#ban-link-target')!;
   const targetDatalist = modal.querySelector<HTMLDataListElement>('#ban-target-suggestions')!;
+  const quickPicksWrap = modal.querySelector<HTMLElement>('#ban-quick-picks-wrap')!;
+  const quickPicksEl = modal.querySelector<HTMLElement>('#ban-quick-picks')!;
+  const placementSelectModal = modal.querySelector<HTMLSelectElement>('#ban-placement')!;
   const customWrap = modal.querySelector<HTMLElement>('#ban-custom-url-wrap')!;
   const customInput = modal.querySelector<HTMLInputElement>('#ban-custom-link')!;
   const deepLinkPreview = modal.querySelector<HTMLElement>('#ban-deeplink-preview')!;
@@ -747,17 +820,46 @@ function openBannerModal(existing?: BannerItem): void {
     const meta = LINK_TYPE_OPTIONS.find((o) => o.value === linkType);
     const isNone = linkType === 'NONE';
     const isCustom = linkType === 'CUSTOM';
+    const suggestions = getTargetSuggestions(linkType);
 
     targetWrap.hidden = isNone || isCustom;
     customWrap.hidden = !isCustom;
     targetInput.placeholder = meta?.placeholder || '';
-    targetDatalist.innerHTML = getTargetSuggestions(linkType)
-      .map((item) => `<option value="${escapeHtml(item)}"></option>`)
+    targetDatalist.innerHTML = suggestions
+      .map((item) => `<option value="${escapeHtml(item.value)}" label="${escapeHtml(item.label)}"></option>`)
       .join('');
+
+    if (!isNone && !isCustom && suggestions.length > 0) {
+      quickPicksWrap.hidden = false;
+      quickPicksEl.innerHTML = suggestions
+        .slice(0, 8)
+        .map(
+          (item) =>
+            `<button type="button" class="ban-copy-btn ban-quick-pick" data-pick-val="${escapeHtml(item.value)}" title="${escapeHtml(item.label)}">${escapeHtml(item.label.length > 36 ? `${item.label.slice(0, 35)}…` : item.label)}</button>`
+        )
+        .join('');
+    } else {
+      quickPicksWrap.hidden = true;
+      quickPicksEl.innerHTML = '';
+    }
 
     const generated = buildBannerDeepLink(linkType, targetInput.value, customInput.value);
     deepLinkPreview.textContent = generated || 'None';
   };
+
+  quickPicksEl.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.ban-quick-pick');
+    if (!btn) return;
+    targetInput.value = btn.dataset.pickVal || '';
+    syncDeepLinkUi();
+  });
+
+  placementSelectModal.addEventListener('change', () => {
+    if (placementSelectModal.value === 'PROMO' && linkTypeSelect.value === 'NONE') {
+      linkTypeSelect.value = 'OFFER';
+      syncDeepLinkUi();
+    }
+  });
 
   linkTypeSelect.addEventListener('change', syncDeepLinkUi);
   targetInput.addEventListener('input', syncDeepLinkUi);

@@ -237,7 +237,7 @@ body {
   overflow-wrap: break-word;
   background-attachment: fixed;
   margin: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 img,
 svg {
@@ -788,6 +788,7 @@ html.side-open .nav__count {
 .main {
   min-width: 0;
   position: relative;
+  padding-bottom: 48px;
 }
 .view {
   position: relative;

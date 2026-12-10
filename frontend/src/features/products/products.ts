@@ -370,6 +370,8 @@ function rescueProdToast(): void {
   }
 }
 
+let activeProductsSyncPromise: Promise<void> | null = null;
+
 function getCategoriesForBrand(brandIdStr: string): ApiCategoryItem[] {
   if (!brandIdStr) return liveCatalogCategories;
   const strict = liveCatalogCategories.filter((c) => String(c.brandId || '') === brandIdStr);
@@ -378,39 +380,43 @@ function getCategoriesForBrand(brandIdStr: string): ApiCategoryItem[] {
 }
 
 async function syncProductsCatalogFromApi(animate = false): Promise<void> {
-  if (isSyncingProducts) return;
+  if (activeProductsSyncPromise) return activeProductsSyncPromise;
   isSyncingProducts = true;
-  try {
-    const [prods, brands, cats] = await Promise.all([
-      listAdminProducts(),
-      listAdminBrands().catch(() => []),
-      listAdminCategories().catch(() => []),
-    ]);
-    liveProducts = prods;
-    liveCatalogBrands = brands;
-    liveCatalogCategories = cats;
-    const lowCount = liveProducts.filter((p) => p.stockStatus !== 'in_stock').length;
-    window.dispatchEvent(new CustomEvent('vels:live-products-count', { detail: { lowCount } }));
-    isSyncingProducts = false;
-    if (k && j.has('catalog')) {
-      Ot();
-      if (animate) Pt();
-    }
-    if (P('item') && G) {
-      const updated = liveProducts.find((item) => String(item.id) === String(G));
-      if (updated) {
-        renderLiveProductItemPage(updated);
+  activeProductsSyncPromise = (async () => {
+    try {
+      const [prods, brands, cats] = await Promise.all([
+        listAdminProducts(),
+        listAdminBrands().catch(() => []),
+        listAdminCategories().catch(() => []),
+      ]);
+      liveProducts = prods;
+      liveCatalogBrands = brands;
+      liveCatalogCategories = cats;
+      isSyncingProducts = false;
+      const lowCount = liveProducts.filter((p) => p.stockStatus !== 'in_stock').length;
+      window.dispatchEvent(new CustomEvent('vels:live-products-count', { detail: { lowCount } }));
+      if (k && j.has('catalog')) {
+        Ot();
+        if (animate) Pt();
       }
+      if (P('item') && G) {
+        const updated = liveProducts.find((item) => String(item.id) === String(G));
+        if (updated) {
+          renderLiveProductItemPage(updated);
+        }
+      }
+    } catch (err: any) {
+      isSyncingProducts = false;
+      showToast(err?.message || 'Failed to sync products catalog from server', { ico: 'alert' });
+      if (k && j.has('catalog')) {
+        Ot();
+      }
+    } finally {
+      isSyncingProducts = false;
+      activeProductsSyncPromise = null;
     }
-  } catch (err: any) {
-    isSyncingProducts = false;
-    showToast(err?.message || 'Failed to sync products catalog from server', { ico: 'alert' });
-    if (k && j.has('catalog')) {
-      Ot();
-    }
-  } finally {
-    isSyncingProducts = false;
-  }
+  })();
+  return activeProductsSyncPromise;
 }
 
 function formatSpecsText(specs: ApiProductItem['specifications']): string {
@@ -490,9 +496,12 @@ function Et() {
 // -------------------------------------------------------------
 // ADD / EDIT DIRECT PRODUCT MODAL (Brand -> Category -> Subcategory -> Product)
 // -------------------------------------------------------------
-function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
+async function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): Promise<void> {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  if (!liveCatalogCategories.length || !liveCatalogBrands.length) {
+    await syncProductsCatalogFromApi(false);
+  }
   rescueProdToast();
   const isEdit = !!prodToEdit;
 
@@ -501,7 +510,11 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
     : liveCatalogBrands[0]
       ? String(liveCatalogBrands[0].id)
       : '';
-  const catsForSelect = getCategoriesForBrand(defaultBrandId);
+  let catsForSelect = getCategoriesForBrand(defaultBrandId);
+  if (prodToEdit?.categoryId && !catsForSelect.some((c) => String(c.id) === String(prodToEdit.categoryId))) {
+    const matched = liveCatalogCategories.find((c) => String(c.id) === String(prodToEdit.categoryId));
+    catsForSelect = matched ? [matched, ...catsForSelect] : liveCatalogCategories;
+  }
   const defaultCatId = prodToEdit?.categoryId
     ? String(prodToEdit.categoryId)
     : catsForSelect[0]
@@ -525,7 +538,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
       </header>
       <div class="cat-dialog__body">
         <!-- 1. Cascading Hierarchy: Brand -> Category -> Sub-category -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+        <div class="agro-grid-3">
           <div class="cat-form-group">
             <label for="prod-in-brand">1. Brand</label>
             <select id="prod-in-brand">
@@ -552,7 +565,9 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
                           `<option value="${c.id}" ${String(c.id) === defaultCatId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
                       )
                       .join('')
-                  : '<option value="">Create a category first</option>'
+                  : prodToEdit?.categoryId
+                    ? `<option value="${prodToEdit.categoryId}" selected>${escapeHtml(prodToEdit.categoryName || `Category #${prodToEdit.categoryId}`)}</option>`
+                    : '<option value="">Create a category first</option>'
               }
             </select>
           </div>
@@ -576,7 +591,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
           <input type="text" id="prod-in-name" value="${prodToEdit ? escapeHtml(prodToEdit.name) : ''}" placeholder="e.g. Vels Titanium RH Planting Claw Assembly" required />
         </div>
 
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
+        <div class="agro-grid-3">
           <div class="cat-form-group">
             <label for="prod-in-sku">SKU *</label>
             <input type="text" id="prod-in-sku" value="${prodToEdit ? escapeHtml(prodToEdit.sku) : `VA-${Date.now().toString().slice(-6)}`}" placeholder="e.g. VA-CLW-001" required />
@@ -592,7 +607,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
         </div>
 
         <!-- 3. Pricing, Tax & HSN -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 10px;">
+        <div class="agro-grid-pricing">
           <div class="cat-form-group">
             <label for="prod-in-mrp">MRP (₹) *</label>
             <input type="number" id="prod-in-mrp" value="${prodToEdit?.mrp ?? 1450}" min="1" step="0.01" required />
@@ -622,7 +637,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
         </div>
 
         <!-- 4. Stock & Dimensions -->
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px;">
+        <div class="agro-grid-stock">
           <div class="cat-form-group">
             <label for="prod-in-stock">${isEdit ? 'Stock Qty (Use Adjust)' : 'Opening Stock *'}</label>
             <input type="number" id="prod-in-stock" value="${prodToEdit?.stockQty ?? 50}" min="0" ${isEdit ? 'disabled title="Use Stock Adjust action to track stock movement history"' : ''} />
@@ -660,7 +675,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
           <input type="text" id="prod-in-compat" value="${prodToEdit?.compatibleModels ? escapeHtml(prodToEdit.compatibleModels) : ''}" placeholder="e.g. Vels 6R, Kubota SPV-6MD, NSPU-68C" />
         </div>
 
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <div class="agro-grid-2">
           <div class="cat-form-group">
             <label for="prod-in-specs">Specifications (one Label: Value per line)</label>
             <textarea id="prod-in-specs" rows="3" placeholder="Material: Boron Alloy&#10;Fitment: 6-Row Transplanter">${escapeHtml(formatSpecsText(prodToEdit?.specifications ?? null))}</textarea>
@@ -671,7 +686,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
           </div>
         </div>
 
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <div class="agro-grid-2">
           <div class="cat-form-group">
             <label for="prod-in-active">Storefront Status</label>
             <select id="prod-in-active">
@@ -764,15 +779,15 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
   });
 
   // Save Product -> POST / PATCH /api/v1/admin/products
-  queryOne('#btn-save-prod-modal', modalEl)?.addEventListener('click', async () => {
-    const saveBtn = queryOne<HTMLButtonElement>('#btn-save-prod-modal', modalEl);
-    const name = (queryOne('#prod-in-name', modalEl) as HTMLInputElement)?.value?.trim();
-    const sku = (queryOne('#prod-in-sku', modalEl) as HTMLInputElement)?.value?.trim();
+  modalEl.querySelector('#btn-save-prod-modal')?.addEventListener('click', async () => {
+    const saveBtn = modalEl.querySelector<HTMLButtonElement>('#btn-save-prod-modal');
+    const name = (modalEl.querySelector('#prod-in-name') as HTMLInputElement)?.value?.trim();
+    const sku = (modalEl.querySelector('#prod-in-sku') as HTMLInputElement)?.value?.trim();
     const categoryId = Number(catSel?.value || 0);
     const brandId = brandSel?.value ? Number(brandSel.value) : null;
     const subcategoryId = subSel?.value ? Number(subSel.value) : null;
-    const mrp = Number((queryOne('#prod-in-mrp', modalEl) as HTMLInputElement)?.value || 0);
-    const sellingPrice = Number((queryOne('#prod-in-price', modalEl) as HTMLInputElement)?.value || 0);
+    const mrp = Number((modalEl.querySelector('#prod-in-mrp') as HTMLInputElement)?.value || 0);
+    const sellingPrice = Number((modalEl.querySelector('#prod-in-price') as HTMLInputElement)?.value || 0);
 
     if (!categoryId) {
       showToast('Please select a parent Category', { ico: 'alert' });
@@ -791,20 +806,25 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
       return;
     }
 
-    const wholesaleRaw = (queryOne('#prod-in-wholesale', modalEl) as HTMLInputElement)?.value?.trim();
-    const partNumber = (queryOne('#prod-in-part', modalEl) as HTMLInputElement)?.value?.trim() || null;
-    const modelCode = (queryOne('#prod-in-model', modalEl) as HTMLInputElement)?.value?.trim() || null;
-    const hsnCode = (queryOne('#prod-in-hsn', modalEl) as HTMLInputElement)?.value?.trim() || null;
-    const gstRate = Number((queryOne('#prod-in-gst', modalEl) as HTMLSelectElement)?.value ?? 18);
-    const stockQty = Number((queryOne('#prod-in-stock', modalEl) as HTMLInputElement)?.value ?? 0);
-    const lowStockThreshold = Number((queryOne('#prod-in-threshold', modalEl) as HTMLInputElement)?.value ?? 5);
-    const weightKg = Number((queryOne('#prod-in-weight', modalEl) as HTMLInputElement)?.value ?? 1);
-    const sortOrder = Number((queryOne('#prod-in-sort', modalEl) as HTMLInputElement)?.value ?? 0);
-    const compatibleModels = (queryOne('#prod-in-compat', modalEl) as HTMLInputElement)?.value?.trim() || null;
-    const specsRaw = (queryOne('#prod-in-specs', modalEl) as HTMLTextAreaElement)?.value || '';
-    const description = (queryOne('#prod-in-blurb', modalEl) as HTMLTextAreaElement)?.value?.trim() || null;
-    const isActive = (queryOne('#prod-in-active', modalEl) as HTMLSelectElement)?.value === 'true';
-    const isFeatured = (queryOne('#prod-in-featured', modalEl) as HTMLSelectElement)?.value === 'true';
+    const wholesaleRaw = (modalEl.querySelector('#prod-in-wholesale') as HTMLInputElement)?.value?.trim() ?? '';
+    const partNumber = (modalEl.querySelector('#prod-in-part') as HTMLInputElement)?.value?.trim() || null;
+    const modelCode = (modalEl.querySelector('#prod-in-model') as HTMLInputElement)?.value?.trim() || null;
+    const hsnCode = (modalEl.querySelector('#prod-in-hsn') as HTMLInputElement)?.value?.trim() || null;
+    const gstRaw = (modalEl.querySelector('#prod-in-gst') as HTMLSelectElement)?.value;
+    const gstRate = gstRaw !== '' && Number.isFinite(Number(gstRaw)) ? Number(gstRaw) : 18;
+    const stockRaw = (modalEl.querySelector('#prod-in-stock') as HTMLInputElement)?.value?.trim() ?? '';
+    const stockQty = stockRaw !== '' && Number.isFinite(Number(stockRaw)) ? Math.max(0, Math.round(Number(stockRaw))) : 0;
+    const lowRaw = (modalEl.querySelector('#prod-in-threshold') as HTMLInputElement)?.value?.trim() ?? '';
+    const lowStockThreshold = lowRaw !== '' && Number.isFinite(Number(lowRaw)) ? Math.max(0, Math.round(Number(lowRaw))) : 5;
+    const weightRaw = (modalEl.querySelector('#prod-in-weight') as HTMLInputElement)?.value?.trim() ?? '';
+    const weightKg = weightRaw !== '' && Number(weightRaw) > 0 ? Number(weightRaw) : 1;
+    const sortRaw = (modalEl.querySelector('#prod-in-sort') as HTMLInputElement)?.value?.trim() ?? '';
+    const sortOrder = sortRaw !== '' && Number.isFinite(Number(sortRaw)) ? Math.max(0, Math.round(Number(sortRaw))) : 0;
+    const compatibleModels = (modalEl.querySelector('#prod-in-compat') as HTMLInputElement)?.value?.trim() || null;
+    const specsRaw = (modalEl.querySelector('#prod-in-specs') as HTMLTextAreaElement)?.value || '';
+    const description = (modalEl.querySelector('#prod-in-blurb') as HTMLTextAreaElement)?.value?.trim() || null;
+    const isActive = (modalEl.querySelector('#prod-in-active') as HTMLSelectElement)?.value === 'true';
+    const isFeatured = (modalEl.querySelector('#prod-in-featured') as HTMLSelectElement)?.value === 'true';
 
     const commonPayload = {
       brandId,
@@ -820,7 +840,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
       hsnCode,
       mrp,
       sellingPrice,
-      wholesalePrice: wholesaleRaw ? Number(wholesaleRaw) : null,
+      wholesalePrice: wholesaleRaw !== '' && Number.isFinite(Number(wholesaleRaw)) ? Number(wholesaleRaw) : null,
       gstRate,
       lowStockThreshold,
       weightKg,

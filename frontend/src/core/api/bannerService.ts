@@ -42,6 +42,7 @@ export interface BannerImageValidationResult {
   height?: number;
   sizeBytes?: number;
   mime?: string;
+  resizingNote?: string;
 }
 
 export interface CreateBannerInput {
@@ -136,7 +137,56 @@ function loadImageDimensions(src: string): Promise<{ width: number; height: numb
   });
 }
 
-export async function validateBannerImageFile(file: File): Promise<BannerImageValidationResult> {
+function cropResizeImageToBanner(
+  src: string,
+  targetMime: string
+): Promise<{ dataUrl: string; sizeBytes: number; mime: string }> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = BANNER_REQUIRED_WIDTH;
+      canvas.height = BANNER_REQUIRED_HEIGHT;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas context unavailable for image resize.'));
+        return;
+      }
+
+      const targetRatio = BANNER_REQUIRED_WIDTH / BANNER_REQUIRED_HEIGHT;
+      const srcRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+      let sx = 0;
+      let sy = 0;
+      let sw = img.naturalWidth;
+      let sh = img.naturalHeight;
+
+      if (srcRatio > targetRatio) {
+        sw = Math.round(img.naturalHeight * targetRatio);
+        sx = Math.round((img.naturalWidth - sw) / 2);
+      } else if (srcRatio < targetRatio) {
+        sh = Math.round(img.naturalWidth / targetRatio);
+        sy = Math.round((img.naturalHeight - sh) / 2);
+      }
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, BANNER_REQUIRED_WIDTH, BANNER_REQUIRED_HEIGHT);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, BANNER_REQUIRED_WIDTH, BANNER_REQUIRED_HEIGHT);
+
+      const outMime = targetMime === 'image/png' ? 'image/png' : 'image/jpeg';
+      const dataUrl = canvas.toDataURL(outMime, 0.9);
+      const base64Len = dataUrl.split(',')[1]?.length || 0;
+      const sizeBytes = Math.round((base64Len * 3) / 4);
+      resolve({ dataUrl, sizeBytes, mime: outMime });
+    };
+    img.onerror = () => reject(new Error('Failed to decode image for banner resize.'));
+    img.src = src;
+  });
+}
+
+export async function validateBannerImageFile(
+  file: File,
+  options: { autoFit?: boolean } = {}
+): Promise<BannerImageValidationResult> {
   const mime = file.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type.toLowerCase();
   if (!BANNER_ALLOWED_MIMES.includes(mime)) {
     return {
@@ -157,6 +207,24 @@ export async function validateBannerImageFile(file: File): Promise<BannerImageVa
     const dataUrl = await readFileAsDataUrl(file);
     const { width, height } = await loadImageDimensions(dataUrl);
     if (width !== BANNER_REQUIRED_WIDTH || height !== BANNER_REQUIRED_HEIGHT) {
+      if (options.autoFit) {
+        const fitted = await cropResizeImageToBanner(dataUrl, mime);
+        if (fitted.sizeBytes > BANNER_MAX_FILE_BYTES) {
+          return {
+            valid: false,
+            error: `Resized image exceeded 5 MB (${formatBytes(fitted.sizeBytes)}). Please choose a smaller image.`,
+          };
+        }
+        return {
+          valid: true,
+          dataUrl: fitted.dataUrl,
+          width: BANNER_REQUIRED_WIDTH,
+          height: BANNER_REQUIRED_HEIGHT,
+          sizeBytes: fitted.sizeBytes,
+          mime: fitted.mime,
+          resizingNote: `Auto-fitted from ${width}×${height} to ${BANNER_REQUIRED_WIDTH}×${BANNER_REQUIRED_HEIGHT} px`,
+        };
+      }
       return {
         valid: false,
         width,

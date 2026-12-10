@@ -147,14 +147,33 @@
 }
 
 /* Modal Dialog Styles */
-.modal:has(.cat-dialog) {
+.modal:has(.cat-dialog),
+.modal[open]:has(.cat-dialog) {
   border: none;
   background: transparent;
   padding: 0;
   border-radius: 24px;
   box-shadow: none;
-  max-width: 600px;
-  width: min(600px, 94vw);
+  max-width: min(620px, calc(100vw - 24px));
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(90dvh, 860px);
+  margin: auto;
+  overflow: hidden;
+}
+
+.modal[open]:has(.cat-dialog) {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal:has(.cat-dialog)::before {
+  display: none;
+}
+
+.modal:has(.agro-prod-dialog),
+.modal[open]:has(.agro-prod-dialog) {
+  max-width: min(820px, calc(100vw - 24px));
+  width: min(820px, calc(100vw - 24px));
 }
 
 .cat-dialog {
@@ -165,7 +184,10 @@
   box-shadow: var(--shadow-pop, 0 25px 50px -12px rgba(0, 0, 0, 0.25));
   padding: 0;
   width: 100%;
-  max-height: min(90dvh, 840px);
+  max-width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
   margin: 0;
   overflow: hidden;
   display: flex;
@@ -178,12 +200,15 @@
 }
 
 .cat-dialog__header {
-  padding: 20px 24px 18px;
+  padding: 18px 22px 16px;
   border-bottom: 1px solid var(--line, #e2e8f0);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: none;
+  gap: 12px;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
   background: var(--surface, #ffffff);
 }
 
@@ -191,6 +216,8 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
+  flex: 1;
 }
 
 .cat-dialog__title {
@@ -208,23 +235,26 @@
 }
 
 .cat-dialog__body {
-  padding: 22px 24px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .cat-dialog__footer {
-  padding: 16px 24px;
+  padding: 14px 22px;
   border-top: 1px solid var(--line, #e2e8f0);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  flex: none;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
   background: var(--surface-2, #f8fafc);
 }
 
