@@ -12,13 +12,13 @@ import {
   escapeHtml,
   store,
   showToast,
+  confirmDialog,
   closeDrawer,
   openDrawer,
   queryOne,
   animatePageTransition,
   domQuery,
   formatInt,
-  animateRows,
   animateCards,
   animateWobble,
   animatePop,
@@ -36,6 +36,7 @@ import {
   highlightSearchMatch,
   createCustomElement,
   openNewTransferModal,
+  formatMoney,
   formatMoneyK,
   Flip,
   renderProductThumb,
@@ -44,7 +45,6 @@ import {
   MainCategory,
   SubCategory,
   MachineryModel,
-  ImplementAttachment,
   CompatibilityRule,
   INITIAL_CATEGORIES,
   INITIAL_SUBCATEGORIES,
@@ -53,14 +53,84 @@ import {
   INITIAL_COMPATIBILITY_RULES,
   INITIAL_BRANDS,
 } from './category-data';
-import { navigateTo } from '../../core/router';
+import { listAdminProducts, ApiProductItem } from '../../core/api/productService';
 
 function spaNavigate(url: string): void {
   const nav = (window as any).navigateTo;
   if (typeof nav === 'function') {
     nav(url);
   } else {
-    navigateTo(url);
+    window.history.pushState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+}
+
+function rescueToastBeforeModalRender(): void {
+  const toastEl = document.querySelector<HTMLElement>('.toast');
+  if (toastEl && toastEl.parentElement !== document.body) {
+    document.body.appendChild(toastEl);
+  }
+}
+
+function safeCloseCatModal(modalEl: HTMLDialogElement): void {
+  rescueToastBeforeModalRender();
+  gsap.to(modalEl, {
+    opacity: 0,
+    y: 10,
+    scale: 0.97,
+    duration: 0.18,
+    ease: 'power2.in',
+    onComplete: () => {
+      if (modalEl.open) modalEl.close();
+      modalEl.innerHTML = '';
+      gsap.set(modalEl, { clearProps: 'all' });
+    },
+  });
+}
+
+function wireCatModalDismiss(modalEl: HTMLDialogElement): () => void {
+  const closeModal = () => safeCloseCatModal(modalEl);
+  modalEl.querySelectorAll('.btn-close-modal').forEach((btn) => {
+    btn.addEventListener('click', closeModal);
+  });
+  modalEl.onclick = (e) => {
+    if (e.target === modalEl) closeModal();
+  };
+  return closeModal;
+}
+
+function formatDistinctChipLabel(name: string, allNames: string[]): string {
+  const trimmed = name.trim();
+  const firstWord = trimmed.split(/\s+/)[0] || trimmed;
+  const duplicates = allNames.filter((n) => (n.trim().split(/\s+/)[0] || '') === firstWord).length;
+  if (duplicates <= 1) return firstWord;
+  return trimmed.length > 18 ? `${trimmed.slice(0, 17)}…` : trimmed;
+}
+
+async function convertPresetImageToSquareDataUrl(presetPath: string): Promise<string | null> {
+  try {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to load preset image'));
+      img.src = presetPath;
+    });
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const srcW = img.naturalWidth || size;
+    const srcH = img.naturalHeight || size;
+    const crop = Math.min(srcW, srcH);
+    const sx = Math.max(0, (srcW - crop) / 2);
+    const sy = Math.max(0, (srcH - crop) / 2);
+    ctx.drawImage(img, sx, sy, crop, crop, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.9);
+  } catch {
+    return null;
   }
 }
 
@@ -107,6 +177,7 @@ function mapApiSubcategory(item: ApiSubcategoryItem, fallbackParentName = ''): S
     order: item.sortOrder ?? 0,
     active: item.isActive,
     minHPRange: item.minHPRange || '',
+    bannerUrl: resolveCategoryImageUrl(item.imageUrl) || undefined,
   };
 }
 
@@ -315,14 +386,15 @@ function renderMainCategoriesSubtabHTML(): string {
           All <b data-count-cat="all">${cats.length}</b>
         </button>
         ${cats
-          .map(
-            (c) => `
-          <button type="button" class="chip" data-cat="${c.id}" aria-pressed="${catFilter === c.id}">
+          .map((c) => {
+            const chipLabel = formatDistinctChipLabel(c.name, cats.map((x) => x.name));
+            return `
+          <button type="button" class="chip" data-cat="${c.id}" aria-pressed="${catFilter === c.id}" title="${escapeHtml(c.name)}">
             <i class="dot" style="--c:${c.accentColor || '#009140'}"></i>
-            ${escapeHtml(c.name.split(' ')[0])} <b>${c.subCategoryCount || 0}</b>
+            ${escapeHtml(chipLabel)} <b>${c.subCategoryCount || 0}</b>
           </button>
-        `
-          )
+        `;
+          })
           .join('')}
       </div>
 
@@ -393,12 +465,12 @@ function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: bo
 
       <!-- Category Name & Tags -->
       <div class="pcard__name">
-        <a href="#/categories/sub?parent=${cat.id}">
+        <a href="/categories/sub?parent=${cat.id}" class="cat-open-subs-link" data-id="${cat.id}">
           <b>${highlightedName}</b>
         </a>
         <small>${cat.brandName ? `<b>${escapeHtml(cat.brandName)}</b> · ` : ''}/${escapeHtml(cat.slug)} · <span class="mono">${highlightedCode}</span></small>
         <span class="tag pcard__cat" style="--c:${cat.accentColor || '#009140'}">#${cat.order} Storefront</span>
-        <span class="pcard__nflag"><span class="spill">${escapeHtml(cat.code)}</span></span>
+        <span class="pcard__nflag"></span>
       </div>
 
       <!-- Catalog Composition Meters (.pcard__locs) -->
@@ -553,17 +625,19 @@ function bindMainCategoriesEvents(): void {
       if (!wrap) return;
 
       const cards = domQueryAll('.pcard', wrap);
+      gsap.killTweensOf(cards);
+      gsap.set(cards, { clearProps: 'all' });
       const state = Flip.getState(cards);
 
       catViewMode = newMode as 'grid' | 'list';
       wrap.dataset.view = catViewMode;
 
       Flip.from(state, {
-        duration: 0.4,
+        duration: 0.32,
         ease: 'power3.out',
-        stagger: 0.02,
+        absolute: false,
         onComplete: () => {
-          gsap.set(cards, { clearProps: 'transform' });
+          gsap.set(cards, { clearProps: 'all' });
         },
       });
     });
@@ -682,7 +756,11 @@ function bindMainCategoriesEvents(): void {
         prev.order = newPrevOrder;
         saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
-        Flip.from(state, { duration: 0.35, ease: 'power3.out' });
+        Flip.from(state, {
+          duration: 0.32,
+          ease: 'power3.out',
+          onComplete: () => gsap.set(domQueryAll('.pcard', wrap), { clearProps: 'all' }),
+        });
 
         void Promise.all([
           updateAdminCategory(Number(curr.id), { sortOrder: newCurrOrder }),
@@ -717,7 +795,11 @@ function bindMainCategoriesEvents(): void {
         next.order = newNextOrder;
         saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
-        Flip.from(state, { duration: 0.35, ease: 'power3.out' });
+        Flip.from(state, {
+          duration: 0.32,
+          ease: 'power3.out',
+          onComplete: () => gsap.set(domQueryAll('.pcard', wrap), { clearProps: 'all' }),
+        });
 
         void Promise.all([
           updateAdminCategory(Number(curr.id), { sortOrder: newCurrOrder }),
@@ -750,14 +832,20 @@ function bindMainCategoriesEvents(): void {
       const cats = getStoredCategories();
       const cat = cats.find((c) => c.id === id);
       if (!cat) return;
-      if (confirm(`Are you sure you want to delete category "${cat.name}"?`)) {
+      void confirmDialog(
+        `Delete category "${cat.name}"? Linked sub-categories or products may block deletion until reassigned.`,
+        'Delete Category',
+        'Delete',
+        true
+      ).then((ok) => {
+        if (!ok) return;
         void deleteAdminCategory(Number(cat.id))
           .then(() => {
             showToast(`Deleted category "${cat.name}"`, { ico: 'trash' });
             return syncCategoriesFromApi(true);
           })
           .catch((err: any) => showToast(err?.message || 'Failed to delete category', { ico: 'alert' }));
-      }
+      });
       return;
     }
 
@@ -796,6 +884,11 @@ function renderSubCategoriesSubtabHTML(): string {
   const cats = getStoredCategories();
   const subs = getStoredSubCategories();
   const totalProducts = subs.reduce((s, sub) => s + (sub.productCount || 0), 0);
+  const parsedHpNums = subs
+    .flatMap((s) => (s.minHPRange || '').match(/\d+/g) || [])
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0 && n <= 300);
+  const maxHp = parsedHpNums.length ? Math.max(...parsedHpNums) : 65;
 
   return `
     ${renderPageHeader({
@@ -838,7 +931,7 @@ function renderSubCategoriesSubtabHTML(): string {
           key: 'hp',
           icon: 'truck',
           label: 'Max Power Rating',
-          value: 120,
+          value: maxHp,
           suffix: 'HP rating',
           ico: 'sage',
         },
@@ -853,14 +946,15 @@ function renderSubCategoriesSubtabHTML(): string {
           All <b data-subcount="all">${subs.length}</b>
         </button>
         ${cats
-          .map(
-            (c) => `
-          <button type="button" class="chip" data-parent="${c.id}" aria-pressed="${subParentFilter === c.id}">
+          .map((c) => {
+            const chipLabel = formatDistinctChipLabel(c.name, cats.map((x) => x.name));
+            return `
+          <button type="button" class="chip" data-parent="${c.id}" aria-pressed="${subParentFilter === c.id}" title="${escapeHtml(c.name)}">
             <i class="dot" style="--c:${c.accentColor || '#009140'}"></i>
-            ${escapeHtml(c.name.split(' ')[0])} <b>${subs.filter((s) => s.parentId === c.id).length}</b>
+            ${escapeHtml(chipLabel)} <b>${subs.filter((s) => s.parentId === c.id).length}</b>
           </button>
-        `
-          )
+        `;
+          })
           .join('')}
       </div>
 
@@ -873,7 +967,7 @@ function renderSubCategoriesSubtabHTML(): string {
           ${renderIcon('search')}
           <input
             type="search"
-            placeholder="Sub-category, code, implement…"
+            placeholder="Sub-category or code…"
             aria-label="Search sub-categories"
             id="sub-search-input"
             value="${escapeHtml(searchSubQuery)}"
@@ -914,7 +1008,7 @@ function renderSubCategoriesSubtabHTML(): string {
 
 function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], query: string): string {
   const parent = cats.find((c) => c.id === sub.parentId);
-  const bannerSrc = parent?.bannerUrl || '/brand/cat_tractor.jpg';
+  const bannerSrc = sub.bannerUrl || parent?.bannerUrl || '/brand/cat_tractor.jpg';
   const highlightedName = query ? highlightSearchMatch(sub.name, query) : escapeHtml(sub.name);
   const highlightedCode = query ? highlightSearchMatch(sub.code, query) : escapeHtml(sub.code);
 
@@ -932,12 +1026,12 @@ function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], quer
 
       <!-- Sub-Category Name, Parent Line, Tags -->
       <div class="pcard__name">
-        <a href="javascript:void(0)" class="btn-inspect-sub" data-id="${sub.id}">
+        <button type="button" class="btn-inspect-sub" data-id="${sub.id}" style="background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit;font:inherit;">
           <b>${highlightedName}</b>
-        </a>
+        </button>
         <small>${escapeHtml(sub.parentName)} · <span class="mono">${highlightedCode}</span></small>
         <span class="tag pcard__cat" style="--c:${parent?.accentColor || '#009140'}">${escapeHtml(sub.minHPRange || 'All HP')}</span>
-        <span class="pcard__nflag"><span class="spill">${escapeHtml(sub.code)}</span></span>
+        <span class="pcard__nflag"></span>
       </div>
 
       <!-- Equipment Specs (.pcard__locs) -->
@@ -1078,17 +1172,19 @@ function bindSubCategoriesEvents(): void {
       if (!wrap) return;
 
       const cards = domQueryAll('.pcard', wrap);
+      gsap.killTweensOf(cards);
+      gsap.set(cards, { clearProps: 'all' });
       const state = Flip.getState(cards);
 
       subViewMode = newMode as 'grid' | 'list';
       wrap.dataset.view = subViewMode;
 
       Flip.from(state, {
-        duration: 0.4,
+        duration: 0.32,
         ease: 'power3.out',
-        stagger: 0.02,
+        absolute: false,
         onComplete: () => {
-          gsap.set(cards, { clearProps: 'transform' });
+          gsap.set(cards, { clearProps: 'all' });
         },
       });
     });
@@ -1208,14 +1304,20 @@ function bindSubCategoriesEvents(): void {
       const subs = getStoredSubCategories();
       const sub = subs.find((s) => s.id === id);
       if (!sub) return;
-      if (confirm(`Delete sub-category "${sub.name}"?`)) {
+      void confirmDialog(
+        `Delete sub-category "${sub.name}"? Linked products must be reassigned first.`,
+        'Delete Sub-Category',
+        'Delete',
+        true
+      ).then((ok) => {
+        if (!ok) return;
         void deleteAdminSubcategory(Number(sub.id))
           .then(() => {
             showToast(`Deleted "${sub.name}"`, { ico: 'trash' });
             return syncCategoriesFromApi(true);
           })
           .catch((err: any) => showToast(err?.message || 'Failed to delete sub-category', { ico: 'alert' }));
-      }
+      });
       return;
     }
   });
@@ -1304,7 +1406,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
           key: 'flagged',
           icon: 'alert',
           label: 'Ballast Required',
-          value: flagged || 6,
+          value: flagged,
           suffix: 'safety flagged',
           ico: 'rose',
         },
@@ -1406,7 +1508,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
       <!-- Tools -->
       <div class="pc-tools">
         <button type="button" class="chip pc-low" id="brand-btn-flagged" aria-pressed="${brandFlaggedOnly}">
-          ${renderIcon('alert')}Needs Ballast <b id="brand-flagged-count">${flagged || 6}</b>
+          ${renderIcon('alert')}Needs Ballast <b id="brand-flagged-count">${flagged}</b>
         </button>
         <label class="search pc-search">
           ${renderIcon('search')}
@@ -1499,12 +1601,12 @@ function renderBrandModelPcardHTML(
 
       <!-- Machinery Model Name, Brand Origin, Hitch Tag -->
       <div class="pcard__name">
-        <a href="javascript:void(0)" class="btn-open-matrix" data-id="${mod.id}">
+        <button type="button" class="btn-open-matrix" data-id="${mod.id}" style="background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit;font:inherit;">
           <b>${highlightedName}</b>
-        </a>
+        </button>
         <small>${escapeHtml(mod.brandName)} · <span class="mono">${highlightedCode}</span></small>
         <span class="tag pcard__cat" style="--c:var(--pine, #009140)">${mod.driveType} · ${mod.hitchCategory}</span>
-        <span class="pcard__nflag"><span class="spill">${mod.horsePower} HP</span></span>
+        <span class="pcard__nflag"></span>
       </div>
 
       <!-- Equipment Specs (.pcard__locs) -->
@@ -1529,7 +1631,13 @@ function renderBrandModelPcardHTML(
       <!-- Attachments & Fit Status (.pcard__avail) -->
       <div class="pcard__avail">
         <span><b class="num">${compImplements.length}</b> / ${INITIAL_IMPLEMENTS.length} Implements Fit</span>
-        <span>${ballastImplements.length > 0 ? `<b style="color:var(--amber, #f59e0b);">⚠️ ${ballastImplements.length} Needs Ballast</b>` : '<b style="color:var(--pine, #009140);">✅ 100% Fit Verified</b>'}</span>
+        <span>${
+          ballastImplements.length > 0
+            ? `<b style="color:var(--amber, #f59e0b);">⚠️ ${ballastImplements.length} Needs Ballast</b>`
+            : compImplements.length === INITIAL_IMPLEMENTS.length
+              ? '<b style="color:var(--pine, #009140);">✅ 100% Fit Verified</b>'
+              : `<b style="color:var(--muted, #64748b);">${INITIAL_IMPLEMENTS.length - compImplements.length} Below Min HP</b>`
+        }</span>
       </div>
 
       <!-- Hitch Cover Bar (.pcard__cover) -->
@@ -1676,7 +1784,7 @@ function updateCompatibilityMatrix(animate = false): void {
   // 4. Update Header / Toolbar UI elements
   const flaggedCount = rules.filter((r) => r.status === 'not_recommended').length;
   queryOne('#brand-flagged-count', subEl('brands'))?.replaceChildren(
-    document.createTextNode(String(flaggedCount || 6))
+    document.createTextNode(String(flaggedCount))
   );
   queryOne('#brand-btn-flagged', subEl('brands'))?.setAttribute('aria-pressed', String(brandFlaggedOnly));
   domQueryAll('#brand-chips button', subEl('brands')).forEach((btn) => {
@@ -1685,16 +1793,9 @@ function updateCompatibilityMatrix(animate = false): void {
 
   initLiftAnimations(cardsContainer);
 
-  if (animate) {
-    if (brandViewMode === 'grid' || brandViewMode === 'list') {
-      const cards = domQueryAll('.pcard', cardsContainer);
-      animateCards(cards, { y: 24, stagger: 0.04 });
-    } else {
-      animateRows(domQueryAll('.cat-matrix tbody tr', subEl('brands')), {
-        y: 10,
-        stagger: 0.03,
-      });
-    }
+  if (animate && (brandViewMode === 'grid' || brandViewMode === 'list')) {
+    const cards = domQueryAll('.pcard', cardsContainer);
+    animateCards(cards, { y: 24, stagger: 0.04 });
   }
 }
 
@@ -1711,8 +1812,9 @@ function bindBrandMatrixEvents(): void {
 
   // Segmented control (Grid vs List vs Matrix)
   const segEl = queryOne('.brand-view-seg', view);
+  let brandSegCtrl: ReturnType<typeof initSegmentedControl> | null = null;
   if (segEl) {
-    initSegmentedControl(segEl, (newMode) => {
+    brandSegCtrl = initSegmentedControl(segEl, (newMode) => {
       const targetMode = newMode as 'grid' | 'list' | 'matrix';
       const matrixView = queryOne('#brand-matrix-view', view);
       const wrap = queryOne('#brand-pc-wrap', view);
@@ -1723,23 +1825,23 @@ function bindBrandMatrixEvents(): void {
         if (wrap) wrap.hidden = true;
         if (matrixView) {
           matrixView.hidden = false;
-          animateRows(domQueryAll('.cat-matrix tbody tr', view), { y: 10, stagger: 0.03 });
         }
       } else {
-        // grid or list
         if (matrixView) matrixView.hidden = true;
         if (wrap) wrap.hidden = false;
 
         if (cardsContainer && (brandViewMode === 'grid' || brandViewMode === 'list')) {
           const cards = domQueryAll('.pcard', cardsContainer);
+          gsap.killTweensOf(cards);
+          gsap.set(cards, { clearProps: 'all' });
           const state = Flip.getState(cards);
           brandViewMode = targetMode;
           if (wrap) wrap.dataset.view = targetMode;
           Flip.from(state, {
-            duration: 0.35,
-            ease: 'power2.inOut',
-            stagger: 0.02,
+            duration: 0.32,
+            ease: 'power3.out',
             absolute: false,
+            onComplete: () => gsap.set(cards, { clearProps: 'all' }),
           });
         } else {
           brandViewMode = targetMode;
@@ -1806,63 +1908,63 @@ function bindBrandMatrixEvents(): void {
     updateCompatibilityMatrix(false);
   });
 
-  // Card Inspect / Open Matrix button handler (from card)
-  view.addEventListener('click', (e) => {
-    const target = e.target as HTMLElement;
+  // Card Inspect / Open Matrix, Edit & Delete Model handlers (delegated on view once)
+  if (view.dataset.clickBound !== '1') {
+    view.dataset.clickBound = '1';
+    view.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
 
-    // Open Matrix for a specific model from card button
-    const openMatrixBtn = target.closest('.btn-open-matrix') as HTMLElement;
-    if (openMatrixBtn) {
-      const modelId = openMatrixBtn.dataset.id;
-      if (modelId) {
-        brandViewMode = 'matrix';
-        const matrixView = queryOne('#brand-matrix-view', view);
-        const wrap = queryOne('#brand-pc-wrap', view);
-        if (wrap) wrap.hidden = true;
-        if (matrixView) matrixView.hidden = false;
+      const openMatrixBtn = target.closest('.btn-open-matrix') as HTMLElement;
+      if (openMatrixBtn) {
+        const modelId = openMatrixBtn.dataset.id;
+        if (modelId) {
+          brandViewMode = 'matrix';
+          const matrixView = queryOne('#brand-matrix-view', view);
+          const wrap = queryOne('#brand-pc-wrap', view);
+          if (wrap) wrap.hidden = true;
+          if (matrixView) matrixView.hidden = false;
 
-        // update segmented control button state
-        const segBtns = domQueryAll('.brand-view-seg button', view);
-        segBtns.forEach((b) => {
-          const val = b.dataset.value || b.dataset.val || b.textContent?.trim().toLowerCase();
-          b.setAttribute('aria-pressed', String(val === 'matrix'));
-        });
+          brandSegCtrl?.select('matrix', { silent: true });
+          domQueryAll('.brand-view-seg button', view).forEach((b) => {
+            const val = b.dataset.value || b.textContent?.trim().toLowerCase();
+            b.setAttribute('aria-pressed', String(val === 'matrix'));
+          });
 
-        // scroll to model row and pulse
-        const targetRow = queryOne(`tr[data-model-row="${modelId}"]`, matrixView);
-        if (targetRow) {
-          targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          animatePop(targetRow);
+          const targetRow = queryOne(`tr[data-model-row="${modelId}"]`, matrixView);
+          if (targetRow) {
+            targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            animatePop(targetRow);
+          }
         }
+        return;
       }
-      return;
-    }
 
-    // Edit model button
-    const editBtn = target.closest('[data-act="edit-model"]') as HTMLElement;
-    if (editBtn) {
-      const modelId = editBtn.dataset.id;
-      const models = getStoredMachineryModels();
-      const mod = models.find((m) => m.id === modelId);
-      if (mod) showAddEditModelDialog(mod);
-      return;
-    }
-
-    // Delete model button
-    const delBtn = target.closest('[data-act="del-model"]') as HTMLElement;
-    if (delBtn) {
-      const modelId = delBtn.dataset.id;
-      const models = getStoredMachineryModels();
-      const mod = models.find((m) => m.id === modelId);
-      if (mod && confirm(`Delete machinery model "${mod.name}"?`)) {
-        const next = models.filter((m) => m.id !== modelId);
-        saveStoredMachineryModels(next);
-        showToast(`Model "${mod.name}" deleted`, { ico: 'trash' });
-        updateCompatibilityMatrix(true);
+      const editBtn = target.closest('[data-act="edit-model"]') as HTMLElement;
+      if (editBtn) {
+        const modelId = editBtn.dataset.id;
+        const models = getStoredMachineryModels();
+        const mod = models.find((m) => m.id === modelId);
+        if (mod) showAddEditModelDialog(mod);
+        return;
       }
-      return;
-    }
-  });
+
+      const delBtn = target.closest('[data-act="del-model"]') as HTMLElement;
+      if (delBtn) {
+        const modelId = delBtn.dataset.id;
+        const models = getStoredMachineryModels();
+        const mod = models.find((m) => m.id === modelId);
+        if (!mod) return;
+        void confirmDialog(`Delete machinery model "${mod.name}"?`, 'Delete Model', 'Delete', true).then((ok) => {
+          if (!ok) return;
+          const next = getStoredMachineryModels().filter((m) => m.id !== modelId);
+          saveStoredMachineryModels(next);
+          showToast(`Model "${mod.name}" deleted`, { ico: 'trash' });
+          updateCompatibilityMatrix(true);
+        });
+        return;
+      }
+    });
+  }
 
   // Toggle compatibility rule on cell click
   const tbody = queryOne('#brand-matrix-tbody', view);
@@ -1893,11 +1995,17 @@ function bindBrandMatrixEvents(): void {
 
   // Reset defaults button
   queryOne('#btn-reset-rules', view)?.addEventListener('click', () => {
-    if (confirm('Reset all compatibility matrix rules to factory defaults?')) {
+    void confirmDialog(
+      'Reset all compatibility matrix rules to factory defaults?',
+      'Reset Compatibility Matrix',
+      'Reset',
+      false
+    ).then((ok) => {
+      if (!ok) return;
       saveStoredCompatibility([...INITIAL_COMPATIBILITY_RULES]);
       updateCompatibilityMatrix(true);
       showToast('Compatibility rules restored to defaults', { ico: 'check' });
-    }
+    });
   });
 
   // Export Matrix CSV
@@ -1965,9 +2073,13 @@ function bindBrandMatrixEvents(): void {
       const id = Number(btn.dataset.id);
       const target = liveBrands.find((b) => Number(b.id) === id);
       if (!target) return;
-      if (!window.confirm(`Delete brand "${target.name}"? Linked categories will block deletion until reassigned.`)) {
-        return;
-      }
+      const confirmed = await confirmDialog(
+        `Delete brand "${target.name}"? Linked categories will block deletion until reassigned.`,
+        'Delete Brand',
+        'Delete',
+        true
+      );
+      if (!confirmed) return;
       try {
         await deleteAdminBrand(id);
         showToast(`Deleted brand "${target.name}"`, { ico: 'check' });
@@ -2023,11 +2135,14 @@ function animateBrandMatrixEntrance(): void {
   const view = subEl('brands');
   if (!view) return;
   animatePageTransition(view);
-  animateRows(domQueryAll('.cat-matrix tbody tr', view), {
-    y: 10,
-    stagger: 0.04,
-    delay: 0.1,
-  });
+  const rows = domQueryAll('.cat-matrix tbody tr', view);
+  if (rows.length) {
+    gsap.fromTo(
+      rows,
+      { opacity: 0 },
+      { opacity: 1, duration: 0.25, stagger: 0.03, clearProps: 'opacity' }
+    );
+  }
 }
 
 // -------------------------------------------------------------
@@ -2036,6 +2151,7 @@ function animateBrandMatrixEntrance(): void {
 function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueToastBeforeModalRender();
   const isEdit = !!brandToEdit;
   let uploadedImageDataUrl: string | undefined;
   let removeImage = false;
@@ -2141,12 +2257,7 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
     }
   });
 
-  modalEl.querySelectorAll('.btn-close-modal').forEach((b) => {
-    b.addEventListener('click', () => modalEl.close());
-  });
-  modalEl.addEventListener('click', (e) => {
-    if (e.target === modalEl) modalEl.close();
-  });
+  const closeModal = wireCatModalDismiss(modalEl);
 
   modalEl.querySelector('.btn-save-brand')?.addEventListener('click', async () => {
     const saveBtn = modalEl.querySelector('.btn-save-brand') as HTMLButtonElement;
@@ -2157,20 +2268,21 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
     const tier = (modalEl.querySelector('#brand-in-tier') as HTMLSelectElement).value as BrandTier;
     const description = (modalEl.querySelector('#brand-in-desc') as HTMLTextAreaElement).value.trim();
     const isActive = (modalEl.querySelector('#brand-in-active') as HTMLSelectElement).value === 'true';
-    const sortOrder = Number((modalEl.querySelector('#brand-in-sort') as HTMLInputElement).value || 0);
+    const rawSort = (modalEl.querySelector('#brand-in-sort') as HTMLInputElement).value.trim();
+    const sortOrder = rawSort === '' ? 0 : Number(rawSort);
 
     if (!name) {
       showToast('Please enter brand name', { ico: 'alert' });
       return;
     }
 
-    const payload: CreateBrandInput & UpdateBrandInput = {
+    const payload: Record<string, any> = {
       name,
-      code: code || undefined,
+      code: code || (isEdit ? null : undefined),
       slug: slug || undefined,
-      origin: origin || undefined,
+      origin: origin || (isEdit ? null : undefined),
       tier,
-      description: description || undefined,
+      description: description || (isEdit ? null : undefined),
       isActive,
       sortOrder: Number.isFinite(sortOrder) ? sortOrder : 0,
       ...(uploadedImageDataUrl ? { imageDataUrl: uploadedImageDataUrl } : {}),
@@ -2183,10 +2295,10 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
         await updateAdminBrand(Number(brandToEdit.id), payload);
         showToast(`Updated brand "${name}"`, { ico: 'check' });
       } else {
-        await createAdminBrand(payload);
+        await createAdminBrand(payload as CreateBrandInput);
         showToast(`Created brand "${name}"`, { ico: 'check' });
       }
-      modalEl.close();
+      closeModal();
       await syncCategoriesFromApi(true);
     } catch (err: any) {
       showToast(err?.message || 'Failed to save brand', { ico: 'alert' });
@@ -2199,7 +2311,13 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
 function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueToastBeforeModalRender();
   const isEdit = !!catToEdit;
+  const hasRealExistingImg = Boolean(catToEdit?.bannerUrl && !catToEdit.bannerUrl.includes('/brand/'));
+  const existingExternalUrl =
+    catToEdit?.bannerUrl && /^https?:\/\//i.test(catToEdit.bannerUrl) && !catToEdit.bannerUrl.includes('/api/v1/categories/')
+      ? catToEdit.bannerUrl
+      : '';
   let activeBanner = catToEdit?.bannerUrl || '/brand/cat_tractor.jpg';
   let activeColor = catToEdit?.accentColor || '#009140';
   const currentBrandId = catToEdit?.brandId ? String(catToEdit.brandId) : '';
@@ -2247,32 +2365,33 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
             <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" style="width:72px; height:72px; object-fit:cover; border-radius:12px; border:1px solid var(--border, #e5e7eb); background:#f8fafc; flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />
             <div style="flex:1; min-width:0;">
               <input type="file" id="cat-in-file" accept="image/jpeg,image/png,image/webp" />
-              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">Upload a 1:1 square JPG, PNG, or WEBP (recommended 512×512 px)</div>
+              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">${isEdit && hasRealExistingImg ? 'Current 1:1 category image active' : 'Optional: upload 1:1 square file or pick a preset below'}</div>
             </div>
+            ${isEdit && hasRealExistingImg ? '<button type="button" class="btn btn--ghost btn--xs" id="cat-btn-remove-img">Remove</button>' : ''}
           </div>
           <div class="cat-img-presets" id="cat-img-presets">
-            <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_tractor') ? 'is-selected' : ''}" data-url="/brand/cat_tractor.jpg">
+            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_tractor.jpg">
               <img src="/brand/cat_tractor.jpg" alt="Tractor" />
               <span>Tractor</span>
             </button>
-            <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_harvester') ? 'is-selected' : ''}" data-url="/brand/cat_harvester.jpg">
+            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_harvester.jpg">
               <img src="/brand/cat_harvester.jpg" alt="Harvester" />
               <span>Harvester</span>
             </button>
-            <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_tiller') ? 'is-selected' : ''}" data-url="/brand/cat_tiller.jpg">
+            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_tiller.jpg">
               <img src="/brand/cat_tiller.jpg" alt="Tiller" />
               <span>Rotavator</span>
             </button>
-            <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_sprayer') ? 'is-selected' : ''}" data-url="/brand/cat_sprayer.jpg">
+            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_sprayer.jpg">
               <img src="/brand/cat_sprayer.jpg" alt="Sprayer" />
               <span>Sprayer</span>
             </button>
-            <button type="button" class="cat-img-preset-btn ${activeBanner.includes('cat_spares') ? 'is-selected' : ''}" data-url="/brand/cat_spares.jpg">
+            <button type="button" class="cat-img-preset-btn" data-url="/brand/cat_spares.jpg">
               <img src="/brand/cat_spares.jpg" alt="Spares" />
               <span>Spares</span>
             </button>
           </div>
-          <input type="text" id="cat-in-banner" value="${escapeHtml(activeBanner)}" placeholder="Or paste image URL (e.g. /brand/cat_tractor.jpg)" />
+          <input type="text" id="cat-in-banner" value="${escapeHtml(existingExternalUrl)}" placeholder="Or paste external https:// image URL (optional)" />
         </div>
 
         <!-- 2-column Grid: Storefront Status & Featured -->
@@ -2346,6 +2465,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
   // 1:1 File Upload validation + Preset button selection
   let uploadedImageDataUrl: string | null = null;
   let imageUrlChanged = false;
+  let removeImage = false;
   const bannerInput = modalEl.querySelector('#cat-in-banner') as HTMLInputElement;
   const fileInput = modalEl.querySelector('#cat-in-file') as HTMLInputElement;
   const previewImg = modalEl.querySelector('#cat-img-preview') as HTMLImageElement;
@@ -2366,7 +2486,9 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
       return;
     }
     uploadedImageDataUrl = check.dataUrl;
+    removeImage = false;
     if (previewImg) previewImg.src = check.dataUrl;
+    if (bannerInput) bannerInput.value = '';
     if (statusEl) {
       statusEl.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
       statusEl.style.color = '#15803d';
@@ -2374,21 +2496,57 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
   });
 
+  modalEl.querySelector('#cat-btn-remove-img')?.addEventListener('click', () => {
+    uploadedImageDataUrl = null;
+    removeImage = true;
+    imageUrlChanged = false;
+    if (fileInput) fileInput.value = '';
+    if (bannerInput) bannerInput.value = '';
+    if (previewImg) previewImg.src = '/brand/cat_tractor.jpg';
+    if (statusEl) {
+      statusEl.textContent = 'Image will be cleared on save';
+      statusEl.style.color = '#b45309';
+    }
+    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
+  });
+
   bannerInput?.addEventListener('input', () => {
     uploadedImageDataUrl = null;
+    removeImage = false;
     imageUrlChanged = true;
-    if (previewImg && bannerInput.value.trim()) previewImg.src = bannerInput.value.trim();
+    const val = bannerInput.value.trim();
+    if (previewImg && /^https?:\/\//i.test(val)) previewImg.src = val;
+    modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
   });
 
   modalEl.querySelectorAll('.cat-img-preset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       modalEl.querySelectorAll('.cat-img-preset-btn').forEach((b) => b.classList.remove('is-selected'));
       btn.classList.add('is-selected');
       const url = (btn as HTMLElement).dataset.url || '';
-      uploadedImageDataUrl = null;
-      imageUrlChanged = true;
-      if (bannerInput) bannerInput.value = url;
-      if (previewImg && url) previewImg.src = url;
+      if (!url) return;
+      removeImage = false;
+      imageUrlChanged = false;
+      if (bannerInput) bannerInput.value = '';
+      if (previewImg) previewImg.src = url;
+      if (statusEl) {
+        statusEl.textContent = 'Preparing 512×512 square preset…';
+        statusEl.style.color = 'var(--muted, #64748b)';
+      }
+      const dataUrl = await convertPresetImageToSquareDataUrl(url);
+      if (dataUrl) {
+        uploadedImageDataUrl = dataUrl;
+        if (statusEl) {
+          statusEl.textContent = '✅ Preset 512×512 1:1 image ready';
+          statusEl.style.color = '#15803d';
+        }
+      } else {
+        uploadedImageDataUrl = null;
+        if (statusEl) {
+          statusEl.textContent = '⚠️ Could not encode preset — please upload an image file';
+          statusEl.style.color = '#dc2626';
+        }
+      }
     });
   });
 
@@ -2415,24 +2573,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
   });
 
   // Close handlers
-  const closeModal = () => {
-    gsap.to(modalEl, {
-      opacity: 0,
-      y: 10,
-      scale: 0.97,
-      duration: 0.2,
-      ease: 'power2.in',
-      onComplete: () => modalEl.close(),
-    });
-  };
-
-  modalEl.querySelectorAll('.btn-close-modal').forEach((btn) => {
-    btn.addEventListener('click', closeModal);
-  });
-
-  modalEl.addEventListener('click', (e) => {
-    if (e.target === modalEl) closeModal();
-  });
+  const closeModal = wireCatModalDismiss(modalEl);
 
   modalEl.querySelector('.btn-save-cat')?.addEventListener('click', async () => {
     const saveBtn = modalEl.querySelector('.btn-save-cat') as HTMLButtonElement;
@@ -2453,10 +2594,15 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
       return;
     }
 
+    if (banner && !/^https:\/\//i.test(banner)) {
+      showToast('External image URL must start with https:// (or upload a file / pick a preset)', { ico: 'alert' });
+      return;
+    }
+
     const payload: Record<string, any> = {
       brandId,
       name,
-      code: code || undefined,
+      code: code || (isEdit ? null : undefined),
       slug: slug || undefined,
       description: desc || null,
       icon: icon || 'grid',
@@ -2467,8 +2613,12 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
 
     if (uploadedImageDataUrl) {
       payload.imageDataUrl = uploadedImageDataUrl;
-    } else if (!isEdit || imageUrlChanged) {
-      payload.imageUrl = banner || null;
+    } else if (isEdit && removeImage) {
+      payload.clearImage = true;
+    } else if (banner) {
+      payload.imageUrl = banner;
+    } else if (isEdit && imageUrlChanged && !banner) {
+      payload.imageUrl = null;
     }
 
     if (!isEdit) {
@@ -2497,6 +2647,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
 function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueToastBeforeModalRender();
   const isEdit = !!subToEdit;
   const cats = getStoredCategories();
   const initialParent = cats.find((c) => c.id === subToEdit?.parentId);
@@ -2504,6 +2655,7 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
   const visibleCats = initialBrandFilter
     ? cats.filter((c) => String(c.brandId || '') === initialBrandFilter)
     : cats;
+  const existingSubImg = subToEdit?.bannerUrl || '';
 
   modalEl.innerHTML = `
     <div class="cat-dialog">
@@ -2557,8 +2709,18 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
 
         <div class="cat-form-group">
           <label for="sub-in-file">Sub-Category Image (Optional 1:1 Square · 200×200–2048×2048 px · Max 2 MB)</label>
-          <input type="file" id="sub-in-file" accept="image/jpeg,image/png,image/webp" />
-          <div id="sub-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">Optional 1:1 square image for mobile sub-category tile</div>
+          <div style="display:flex; gap:12px; align-items:center;">
+            ${
+              existingSubImg
+                ? `<img id="sub-img-preview" src="${escapeHtml(existingSubImg)}" alt="Sub-category preview" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;" onerror="this.src='/brand/cat_tractor.jpg'" />`
+                : `<img id="sub-img-preview" src="" alt="Preview" style="width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0;display:none;" />`
+            }
+            <div style="flex:1;min-width:0;">
+              <input type="file" id="sub-in-file" accept="image/jpeg,image/png,image/webp" />
+              <div id="sub-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">${existingSubImg ? 'Current 1:1 sub-category image active' : 'Optional 1:1 square image for mobile sub-category tile'}</div>
+            </div>
+            ${isEdit && existingSubImg ? '<button type="button" class="btn btn--ghost btn--xs" id="sub-btn-remove-img">Remove</button>' : ''}
+          </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
@@ -2571,7 +2733,7 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
           </div>
           <div class="cat-form-group">
             <label for="sub-in-order">Display Order</label>
-            <input type="number" id="sub-in-order" value="${subToEdit ? subToEdit.order : 1}" min="1" max="99" />
+            <input type="number" id="sub-in-order" value="${subToEdit ? subToEdit.order : 0}" min="0" max="999" />
           </div>
         </div>
       </div>
@@ -2591,24 +2753,7 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
     { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(1.4)', clearProps: 'transform' }
   );
 
-  const closeModal = () => {
-    gsap.to(modalEl, {
-      opacity: 0,
-      y: 10,
-      scale: 0.97,
-      duration: 0.2,
-      ease: 'power2.in',
-      onComplete: () => modalEl.close(),
-    });
-  };
-
-  modalEl.querySelectorAll('.btn-close-modal').forEach((btn) => {
-    btn.addEventListener('click', closeModal);
-  });
-
-  modalEl.addEventListener('click', (e) => {
-    if (e.target === modalEl) closeModal();
-  });
+  const closeModal = wireCatModalDismiss(modalEl);
 
   const subBrandFilterEl = modalEl.querySelector('#sub-in-brand-filter') as HTMLSelectElement | null;
   const subParentSelEl = modalEl.querySelector('#sub-in-parent') as HTMLSelectElement | null;
@@ -2628,8 +2773,10 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
   });
 
   let subImageDataUrl: string | null = null;
+  let removeSubImage = false;
   const subFileInput = modalEl.querySelector('#sub-in-file') as HTMLInputElement;
   const subImgStatus = modalEl.querySelector('#sub-img-status') as HTMLElement;
+  const subImgPreview = modalEl.querySelector('#sub-img-preview') as HTMLImageElement | null;
 
   subFileInput?.addEventListener('change', async () => {
     const file = subFileInput.files?.[0];
@@ -2646,9 +2793,25 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
       return;
     }
     subImageDataUrl = check.dataUrl;
+    removeSubImage = false;
+    if (subImgPreview) {
+      subImgPreview.src = check.dataUrl;
+      subImgPreview.style.display = 'block';
+    }
     if (subImgStatus) {
       subImgStatus.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
       subImgStatus.style.color = '#15803d';
+    }
+  });
+
+  modalEl.querySelector('#sub-btn-remove-img')?.addEventListener('click', () => {
+    subImageDataUrl = null;
+    removeSubImage = true;
+    if (subFileInput) subFileInput.value = '';
+    if (subImgPreview) subImgPreview.style.display = 'none';
+    if (subImgStatus) {
+      subImgStatus.textContent = 'Image will be cleared on save';
+      subImgStatus.style.color = '#b45309';
     }
   });
 
@@ -2661,7 +2824,8 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
     const imp = (modalEl.querySelector('#sub-in-imp') as HTMLInputElement).value.trim();
     const desc = (modalEl.querySelector('#sub-in-desc') as HTMLTextAreaElement).value.trim();
     const active = (modalEl.querySelector('#sub-in-status') as HTMLSelectElement).value === 'true';
-    const order = Number((modalEl.querySelector('#sub-in-order') as HTMLInputElement).value) || 1;
+    const rawOrder = (modalEl.querySelector('#sub-in-order') as HTMLInputElement).value.trim();
+    const order = rawOrder === '' ? 0 : Number(rawOrder);
 
     if (!parentId) {
       showToast('Please select a parent category first', { ico: 'alert' });
@@ -2675,15 +2839,17 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
     const payload: Record<string, any> = {
       categoryId: Number(parentId),
       name,
-      code: code || undefined,
+      code: code || (isEdit ? null : undefined),
       minHPRange: hp || null,
       implementType: imp || null,
       description: desc || null,
       isActive: active,
-      sortOrder: order,
+      sortOrder: Number.isFinite(order) && order >= 0 ? order : 0,
     };
     if (subImageDataUrl) {
       payload.imageDataUrl = subImageDataUrl;
+    } else if (isEdit && removeSubImage) {
+      payload.clearImage = true;
     }
 
     try {
@@ -2708,8 +2874,15 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
 function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueToastBeforeModalRender();
   const isEdit = !!modelToEdit;
   let activeImage = modelToEdit?.imageUrl || '/brand/cat_tractor.jpg';
+  const mergedBrandChoices = [
+    ...liveBrands.map((b) => ({ id: b.slug || String(b.id), name: b.name })),
+    ...INITIAL_BRANDS.filter(
+      (ib) => !liveBrands.some((lb) => lb.name.toLowerCase() === ib.name.split(' ')[0].toLowerCase() || (lb.slug || '').toLowerCase() === ib.id)
+    ).map((ib) => ({ id: ib.id, name: ib.name })),
+  ];
 
   modalEl.innerHTML = `
     <div class="cat-dialog">
@@ -2732,7 +2905,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
           <div class="cat-form-group">
             <label for="mod-in-brand">Brand Line *</label>
             <select id="mod-in-brand">
-              ${INITIAL_BRANDS.map((b) => `<option value="${b.id}" ${modelToEdit?.brandId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+              ${mergedBrandChoices.map((b) => `<option value="${escapeHtml(b.id)}" ${modelToEdit?.brandId === b.id ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
             </select>
           </div>
           <div class="cat-form-group">
@@ -2831,24 +3004,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
     });
   });
 
-  const closeModal = () => {
-    gsap.to(modalEl, {
-      opacity: 0,
-      y: 10,
-      scale: 0.97,
-      duration: 0.2,
-      ease: 'power2.in',
-      onComplete: () => modalEl.close(),
-    });
-  };
-
-  modalEl.querySelectorAll('.btn-close-modal').forEach((btn) => {
-    btn.addEventListener('click', closeModal);
-  });
-
-  modalEl.addEventListener('click', (e) => {
-    if (e.target === modalEl) closeModal();
-  });
+  const closeModal = wireCatModalDismiss(modalEl);
 
   modalEl.querySelector('.btn-save-mod')?.addEventListener('click', () => {
     const name = (modalEl.querySelector('#mod-in-name') as HTMLInputElement).value.trim();
@@ -2866,7 +3022,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
       return;
     }
 
-    const brand = INITIAL_BRANDS.find((b) => b.id === brandId);
+    const brand = mergedBrandChoices.find((b) => b.id === brandId);
     const models = getStoredMachineryModels();
 
     if (isEdit) {
@@ -2912,7 +3068,6 @@ function showSubCategoryProductsDrawer(subId: string): void {
   const subs = getStoredSubCategories();
   const sub = subs.find((s) => s.id === subId);
   if (!sub) return;
-  const products = store?.products || [];
 
   const html = `
     <header class="d-head">
@@ -2938,37 +3093,64 @@ function showSubCategoryProductsDrawer(subId: string): void {
 
       <p style="font-size: 13px; color: var(--muted); margin: 0;">${escapeHtml(sub.description)}</p>
 
-      <h4 style="margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);">
-        Mapped Storefront SKUs (${products.length ? Math.min(products.length, sub.productCount || 8) : 0})
+      <h4 id="sub-drawer-prods-title" style="margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);">
+        Mapped Storefront SKUs (${sub.productCount || 0})
       </h4>
 
-      <div style="display: flex; flex-direction: column; gap: 8px;">
-        ${products.slice(0, 8).map((p: any) => `
-          <div class="card" style="padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; border-radius: 10px;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <span class="thumb thumb--sm">${renderProductThumb(p, 'sm')}</span>
-              <div>
-                <b style="font-size: 13.5px; display: block;">${escapeHtml(p.name)}</b>
-                <small style="color: var(--muted); font-size: 11px;">${escapeHtml(p.sku)} · ${typeof p.stock === 'object' ? p.stock?.dc ?? 24 : p.stock || 24} units</small>
-              </div>
-            </div>
-            <a href="#/products/item/${p.id}" class="btn btn--ghost btn--xs">View SKU</a>
-          </div>
-        `).join('')}
+      <div id="sub-drawer-prods-list" style="display: flex; flex-direction: column; gap: 8px;">
+        <div class="card" style="padding: 16px; text-align:center; color:var(--muted); font-size:13px;">Loading mapped products…</div>
       </div>
 
       <button type="button" class="btn btn--primary" id="btn-assign-prods" style="margin-top: 10px;">
-        ${renderIcon('plus')}Assign More Machinery SKUs
+        ${renderIcon('plus')}Manage Products in Catalog
       </button>
     </div>
   `;
 
   openDrawer(html);
   queryOne('#btn-assign-prods')?.addEventListener('click', () => {
-    showToast('Redirecting to Products Catalog...', { ico: 'box' });
     closeDrawer();
-    spaNavigate('/products/catalog');
+    spaNavigate(`/products/catalog?categoryId=${encodeURIComponent(sub.parentId)}&subcategoryId=${encodeURIComponent(sub.id)}`);
   });
+
+  void listAdminProducts({ subcategoryId: Number(sub.id) })
+    .then((items: ApiProductItem[]) => {
+      const listEl = document.querySelector('#sub-drawer-prods-list');
+      const titleEl = document.querySelector('#sub-drawer-prods-title');
+      if (titleEl) {
+        titleEl.textContent = `Mapped Storefront SKUs (${items.length})`;
+      }
+      if (!listEl) return;
+      if (!items.length) {
+        listEl.innerHTML = `<div class="card" style="padding: 16px; text-align:center; color:var(--muted); font-size:13px;">No products mapped directly to "${escapeHtml(sub.name)}" yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = items
+        .map((p) => {
+          const thumbSrc = resolveCategoryImageUrl(p.imageUrl) || '/brand/cat_tractor.jpg';
+          return `
+            <div class="card" style="padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap:10px; border-radius: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px; min-width:0;">
+                <span class="thumb thumb--sm" style="width:40px;height:40px;border-radius:8px;overflow:hidden;flex-shrink:0;">
+                  <img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(p.name)}" style="width:100%;height:100%;object-fit:cover;" onerror="this.src='/brand/cat_tractor.jpg'" />
+                </span>
+                <div style="min-width:0;">
+                  <b style="font-size: 13.5px; display: block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.name)}</b>
+                  <small style="color: var(--muted); font-size: 11px;">${escapeHtml(p.sku)} · ${formatMoney(p.sellingPrice)} · ${p.stockQty} units</small>
+                </div>
+              </div>
+              <a href="/products/item/${p.id}" class="btn btn--ghost btn--xs" data-drawer-prod>View SKU</a>
+            </div>
+          `;
+        })
+        .join('');
+    })
+    .catch(() => {
+      const listEl = document.querySelector('#sub-drawer-prods-list');
+      if (listEl) {
+        listEl.innerHTML = `<div class="card" style="padding: 16px; text-align:center; color:var(--bad, #dc2626); font-size:13px;">Unable to load mapped products right now.</div>`;
+      }
+    });
 }
 
 // -------------------------------------------------------------
@@ -3037,14 +3219,16 @@ export const page = {
     });
 
     if (sub === 'list') {
+      updateMainCategoriesGrid();
       void syncCategoriesFromApi(true);
       animateCategoriesEntrance();
     } else if (sub === 'sub') {
+      updateSubCategoriesTable();
       void syncCategoriesFromApi(true);
       animateSubCategoriesEntrance();
     } else if (sub === 'brands') {
-      void syncCategoriesFromApi(true);
       updateCompatibilityMatrix();
+      void syncCategoriesFromApi(true);
       animateBrandMatrixEntrance();
     }
   },

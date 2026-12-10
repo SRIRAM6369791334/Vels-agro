@@ -25,7 +25,7 @@ export const ROUTES_CONFIG: Record<string, RouteMeta> = {
     subs: [
       ['list', 'Main Categories'],
       ['sub', 'Sub-categories'],
-      ['brands', 'Brands & Compatibility'],
+      ['brands', 'Brands & Matrix'],
     ],
   },
   products: {
@@ -211,7 +211,7 @@ export function navigateTo(url: string): void {
   let path = (url || '').replace(/^#/, '');
   if (!path.startsWith('/')) path = '/' + path;
 
-  if (location.pathname !== path) {
+  if (`${location.pathname}${location.search || ''}` !== path) {
     history.pushState(null, '', path);
     executeRouteTransition();
   } else {
@@ -219,8 +219,8 @@ export function navigateTo(url: string): void {
   }
 }
 
-// Global window registration for backward compatibility
-if (typeof window !== 'undefined') {
+// Global window registration (never clobber main.ts router if already mounted)
+if (typeof window !== 'undefined' && typeof (window as any).navigateTo !== 'function') {
   (window as any).navigateTo = navigateTo;
 }
 
@@ -268,12 +268,24 @@ export function renderSubtabs(routeName: string, activeSub: string, animate = fa
   const activeTab = queryOne<HTMLElement>('.tab[aria-current="page"]', tabsTrack);
   const pill = queryOne<HTMLElement>('.tabs__pill', tabsTrack);
   if (pill && activeTab) {
-    gsap.to(pill, {
-      x: activeTab.offsetLeft,
-      width: activeTab.offsetWidth,
-      duration: motionDuration(animate ? 0.3 : 0),
-      ease: 'power3.out',
-    });
+    const placePill = () => {
+      if (!activeTab.offsetWidth) return;
+      const totalW = Math.max(tabsTrack.scrollWidth, tabsTrack.clientWidth);
+      const totalH = Math.max(tabsTrack.scrollHeight, tabsTrack.clientHeight);
+      const left = activeTab.offsetLeft;
+      const right = Math.max(0, totalW - (left + activeTab.offsetWidth));
+      const top = activeTab.offsetTop;
+      const bottom = Math.max(0, totalH - (top + activeTab.offsetHeight));
+      gsap.to(pill, {
+        clipPath: `inset(${top}px ${right}px ${bottom}px ${left}px round 999px)`,
+        opacity: 1,
+        x: 0,
+        duration: motionDuration(animate ? 0.3 : 0),
+        ease: 'power3.out',
+      });
+    };
+    requestAnimationFrame(placePill);
+    activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 
@@ -339,6 +351,10 @@ export async function executeRouteTransition(skipAnimation = false): Promise<voi
 
   const currentEpoch = ++routeTransitionEpoch;
   closeCurrentPopover(true);
+  const floatingToast = document.querySelector<HTMLElement>('.toast');
+  if (floatingToast && floatingToast.parentElement !== document.body) {
+    document.body.appendChild(floatingToast);
+  }
   const modalEl = document.querySelector<HTMLDialogElement>('#modal');
   if (modalEl?.open) modalEl.close();
   const drawerEl = document.querySelector<HTMLDialogElement>('#drawer');

@@ -38,13 +38,16 @@
 }
 
 /* Category & Brand Live Compatibility Matrix */
-.cat-matrix-wrap {
+.cat-matrix-wrap,
+.cat-matrix-wrap.card {
   margin-top: var(--gap, 16px);
   background: var(--surface, #ffffff);
   border: 1px solid var(--line, #e2e8f0);
   border-radius: var(--r-card, 16px);
   box-shadow: var(--shadow, 0 4px 12px rgba(0, 0, 0, 0.04));
+  padding: 0;
   overflow-x: auto;
+  position: relative;
 }
 
 .cat-matrix {
@@ -67,10 +70,14 @@
 .cat-matrix th:first-child {
   position: sticky;
   left: 0;
-  z-index: 2;
+  z-index: 3;
   text-align: left;
   background: var(--surface-2, #f8fafc);
-  min-width: 220px;
+  width: 250px;
+  min-width: 240px;
+  max-width: 270px;
+  white-space: normal;
+  box-shadow: 4px 0 12px -4px rgba(15, 23, 42, 0.08);
 }
 
 .cat-matrix td {
@@ -83,10 +90,15 @@
 .cat-matrix td:first-child {
   position: sticky;
   left: 0;
-  z-index: 1;
+  z-index: 2;
   text-align: left;
   background: var(--surface, #fff);
   font-weight: 600;
+  width: 250px;
+  min-width: 240px;
+  max-width: 270px;
+  white-space: normal;
+  box-shadow: 4px 0 12px -4px rgba(15, 23, 42, 0.08);
 }
 
 .cat-matrix tr:hover td:first-child {
@@ -153,6 +165,7 @@
   box-shadow: var(--shadow-pop, 0 25px 50px -12px rgba(0, 0, 0, 0.25));
   padding: 0;
   width: 100%;
+  max-height: min(90dvh, 840px);
   margin: 0;
   overflow: hidden;
   display: flex;
@@ -170,6 +183,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
   background: var(--surface, #ffffff);
 }
 
@@ -198,7 +212,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-height: 72vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -209,7 +224,21 @@
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
+  flex: none;
   background: var(--surface-2, #f8fafc);
+}
+
+.cat-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: end;
+}
+
+@media (max-width: 600px) {
+  .cat-form-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .cat-form-group {
@@ -217,14 +246,16 @@
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  min-width: 0;
 }
 
 .cat-form-group label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--muted, #64748b);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  line-height: 1.3;
 }
 
 .cat-form-group input,

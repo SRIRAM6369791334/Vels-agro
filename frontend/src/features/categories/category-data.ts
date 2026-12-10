@@ -31,6 +31,7 @@ export interface SubCategory {
   order: number;
   active: boolean;
   minHPRange?: string;
+  bannerUrl?: string;
 }
 
 export interface MachineryBrand {

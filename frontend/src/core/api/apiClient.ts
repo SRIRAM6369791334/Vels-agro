@@ -52,53 +52,68 @@ export async function request<T = any>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers,
-    });
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
 
-    let json: any = null;
-    const contentType = res.headers.get('content-type');
-    if (contentType && contentType.includes('application/json')) {
-      json = await res.json();
-    } else {
-      const text = await res.text();
-      try {
-        json = JSON.parse(text);
-      } catch {
-        json = { message: text };
-      }
-    }
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers,
+      });
 
-    if (!res.ok || json?.success === false) {
-      const statusCode = json?.statusCode || res.status;
-      const message = json?.message || 'Request failed';
-      const errors = json?.errors || undefined;
-      const data = json?.data || undefined;
-
-      // Handle session expiration
-      if (statusCode === 401 && !url.includes('/auth/login') && !url.includes('/auth/admin/login')) {
-        localStorage.removeItem('Vels:token');
-        localStorage.removeItem('Vels:active_user');
-        localStorage.setItem('Vels:signedout', '1');
-        if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-          window.location.pathname = '/login';
+      let json: any = null;
+      const contentType = res.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        json = await res.json();
+      } else {
+        const text = await res.text();
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = { message: text };
         }
       }
 
-      throw new ApiError(message, statusCode, errors, data);
-    }
+      if (!res.ok || json?.success === false) {
+        const statusCode = json?.statusCode || res.status;
+        if (attempt < maxAttempts && [502, 503, 504].includes(statusCode)) {
+          await new Promise((r) => window.setTimeout(r, 450));
+          continue;
+        }
+        const message = json?.message || 'Request failed';
+        const errors = json?.errors || undefined;
+        const data = json?.data || undefined;
 
-    return json as ApiResponse<T>;
-  } catch (err: any) {
-    if (err instanceof ApiError) {
-      throw err;
+        // Handle session expiration
+        if (statusCode === 401 && !url.includes('/auth/login') && !url.includes('/auth/admin/login')) {
+          localStorage.removeItem('Vels:token');
+          localStorage.removeItem('Vels:active_user');
+          localStorage.setItem('Vels:signedout', '1');
+          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+            window.location.pathname = '/login';
+          }
+        }
+
+        throw new ApiError(message, statusCode, errors, data);
+      }
+
+      return json as ApiResponse<T>;
+    } catch (err: any) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((r) => window.setTimeout(r, 450));
+        continue;
+      }
+      // Network or connection failure
+      throw new ApiError(
+        err?.message || 'Unable to connect to Vels Agro API server. Please check your network.',
+        0
+      );
     }
-    // Network or connection failure
-    throw new ApiError(
-      err?.message || 'Unable to connect to Vels Agro API server. Please check your network.',
-      0
-    );
   }
+
+  throw new ApiError('Request failed', 0);
 }

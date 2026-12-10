@@ -2836,17 +2836,52 @@ function nl(e, { label: t = `Details`, onMount: n, onClose: r, wide: i = !1 } = 
   );
 }
 var rl = () => G(`#drawer`).__close?.();
+function ensureToastEl(): HTMLElement {
+  let toastEl = document.querySelector<HTMLElement>('.toast');
+  if (!toastEl) {
+    toastEl = document.createElement('div');
+    toastEl.className = 'toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+    toastEl.innerHTML =
+      '<span class="toast__ico"></span><span class="toast__msg"></span><button type="button" class="toast__undo" hidden>Undo</button>';
+    document.body.appendChild(toastEl);
+    toastEl.querySelector('.toast__undo')?.addEventListener('click', () => {
+      const undoFn = al;
+      al = null;
+      H.killTweensOf(toastEl);
+      H.to(toastEl, {
+        opacity: 0,
+        y: 10,
+        duration: W(0.25),
+        onComplete: () => {
+          H.set(toastEl, { visibility: 'hidden' });
+        },
+      });
+      undoFn?.();
+    });
+  }
+  return toastEl;
+}
 function il() {
-  let e = G(`.toast`),
+  let e = ensureToastEl(),
     t =
       [`#modal`, `#finder`, `#drawer`]
-        .map((e) => io(e))
-        .find((e) => e?.open && !e.dataset.closing) ?? document.body;
+        .map((sel) => io(sel))
+        .find((dlg) => dlg?.open && !dlg.dataset.closing) ?? document.body;
   e.parentElement !== t && t.append(e);
 }
+['#modal', '#finder', '#drawer'].forEach((sel) => {
+  io(sel)?.addEventListener('close', () => {
+    const toastEl = document.querySelector<HTMLElement>('.toast');
+    if (toastEl && toastEl.parentElement !== document.body) {
+      document.body.appendChild(toastEl);
+    }
+  });
+});
 var al = null;
 function $(e, { undo: t, ico: n = `check` } = {}) {
-  let r = G(`.toast`),
+  let r = ensureToastEl(),
     i = G(`.toast__undo`, r);
   ((G(`.toast__ico`, r).innerHTML = Tc(n)),
     (G(`.toast__msg`, r).textContent = e),
@@ -5064,7 +5099,11 @@ function xd() {
     btn.setAttribute(`aria-label`, `Notifications, ${e} unread`);
   }
   bd = e;
-  let n = { products: Fs().length, orders: ec().length },
+  const liveProdLow = (window as any).__velsLiveLowStockCount;
+  let n = {
+      products: typeof liveProdLow === 'number' ? liveProdLow : 0,
+      orders: ec().length,
+    },
     r = { products: `low on stock`, orders: `orders to ship` };
   Object.entries(n).forEach(([e, t]) => {
     (K(`[data-count="${e}"], [data-pill-count="${e}"]`).forEach((e) => {
@@ -5077,6 +5116,11 @@ function xd() {
   });
 }
 ([`notices`, `products`, `orders`].forEach((e) => ms(e, xd)),
+  window.addEventListener('vels:live-products-count', (ev: any) => {
+    const lowCount = Number(ev?.detail?.lowCount ?? 0);
+    (window as any).__velsLiveLowStockCount = Number.isFinite(lowCount) ? lowCount : 0;
+    xd();
+  }),
   G(`#btn-bell`).addEventListener(`click`, (e) => {
     let t = e.currentTarget;
     go(t);
@@ -5255,7 +5299,7 @@ function kd() {
   const btnMe = G('#btn-me');
   if (btnMe) {
     btnMe.innerHTML =
-      `<span class="avatar avatar--md" data-initials="${q(initials)}" aria-hidden="true">${q(initials)}</span><span class="me__txt"><small>${Od()} (${q(role)})</small><b>${q(name)}</b></span>${Tc('down', 'me__chev')}`;
+      `<span class="av av--md av--pine" data-initials="${q(initials)}" aria-hidden="true">${q(initials)}</span><span class="me__txt"><small>${Od()} (${q(role)})</small><b>${q(name)}</b></span>${Tc('down', 'me__chev')}`;
   }
 }
 (ms(`settings`, kd),

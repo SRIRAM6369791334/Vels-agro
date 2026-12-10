@@ -6,6 +6,7 @@ import {
   ACTIVE_ORDER_STAGES,
   getAlertItems,
   showToast,
+  confirmDialog,
   closeDrawer,
   getActiveOrdersForLocation,
   ONE_DAY_MS,
@@ -362,6 +363,20 @@ function getFilteredLiveProducts(applyCat = true): ApiProductItem[] {
   return filtered;
 }
 
+function rescueProdToast(): void {
+  const toastEl = document.querySelector<HTMLElement>('.toast');
+  if (toastEl && toastEl.parentElement !== document.body) {
+    document.body.appendChild(toastEl);
+  }
+}
+
+function getCategoriesForBrand(brandIdStr: string): ApiCategoryItem[] {
+  if (!brandIdStr) return liveCatalogCategories;
+  const strict = liveCatalogCategories.filter((c) => String(c.brandId || '') === brandIdStr);
+  if (strict.length) return strict;
+  return liveCatalogCategories.filter((c) => !c.brandId);
+}
+
 async function syncProductsCatalogFromApi(animate = false): Promise<void> {
   if (isSyncingProducts) return;
   isSyncingProducts = true;
@@ -374,6 +389,9 @@ async function syncProductsCatalogFromApi(animate = false): Promise<void> {
     liveProducts = prods;
     liveCatalogBrands = brands;
     liveCatalogCategories = cats;
+    const lowCount = liveProducts.filter((p) => p.stockStatus !== 'in_stock').length;
+    window.dispatchEvent(new CustomEvent('vels:live-products-count', { detail: { lowCount } }));
+    isSyncingProducts = false;
     if (k && j.has('catalog')) {
       Ot();
       if (animate) Pt();
@@ -385,7 +403,11 @@ async function syncProductsCatalogFromApi(animate = false): Promise<void> {
       }
     }
   } catch (err: any) {
+    isSyncingProducts = false;
     showToast(err?.message || 'Failed to sync products catalog from server', { ico: 'alert' });
+    if (k && j.has('catalog')) {
+      Ot();
+    }
   } finally {
     isSyncingProducts = false;
   }
@@ -433,7 +455,7 @@ function Et() {
       icon: `box`,
       label: `Direct Products`,
       value: activeCount,
-      badge: `${liveCatalogCategories.length} categories · ${liveCatalogBrands.length || 1} brand`,
+      badge: `${liveCatalogCategories.length} ${liveCatalogCategories.length === 1 ? 'category' : 'categories'} · ${pluralize(liveCatalogBrands.length || 1, 'brand')}`,
       tone: `plain`,
       ico: `pine`,
     },
@@ -471,6 +493,7 @@ function Et() {
 function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueProdToast();
   const isEdit = !!prodToEdit;
 
   const defaultBrandId = prodToEdit?.brandId
@@ -478,10 +501,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
     : liveCatalogBrands[0]
       ? String(liveCatalogBrands[0].id)
       : '';
-  const matchingCats = defaultBrandId
-    ? liveCatalogCategories.filter((c) => !c.brandId || String(c.brandId) === defaultBrandId)
-    : liveCatalogCategories;
-  const catsForSelect = matchingCats.length ? matchingCats : liveCatalogCategories;
+  const catsForSelect = getCategoriesForBrand(defaultBrandId);
   const defaultCatId = prodToEdit?.categoryId
     ? String(prodToEdit.categoryId)
     : catsForSelect[0]
@@ -680,6 +700,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
   if (dialogContent) animatePop(dialogContent);
 
   const closeModal = () => {
+    rescueProdToast();
     gsap.to(modalEl, {
       opacity: 0,
       y: 10,
@@ -687,17 +708,17 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
       duration: 0.2,
       ease: 'power2.in',
       onComplete: () => {
-        modalEl.close();
+        if (modalEl.open) modalEl.close();
         modalEl.innerHTML = '';
-        gsap.set(modalEl, { opacity: 1, y: 0, scale: 1 });
+        gsap.set(modalEl, { clearProps: 'all' });
       },
     });
   };
 
   domQueryAll('.btn-close-modal', modalEl).forEach((b) => b.addEventListener('click', closeModal));
-  modalEl.addEventListener('click', (e) => {
+  modalEl.onclick = (e) => {
     if (e.target === modalEl) closeModal();
-  });
+  };
 
   // Live Cascade: Brand -> Category -> Subcategory
   const brandSel = queryOne<HTMLSelectElement>('#prod-in-brand', modalEl);
@@ -715,14 +736,10 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
 
   brandSel?.addEventListener('change', () => {
     if (!catSel) return;
-    const bId = brandSel.value;
-    const list = bId
-      ? liveCatalogCategories.filter((c) => !c.brandId || String(c.brandId) === bId)
-      : liveCatalogCategories;
-    const finalCats = list.length ? list : liveCatalogCategories;
+    const finalCats = getCategoriesForBrand(brandSel.value);
     catSel.innerHTML = finalCats.length
       ? finalCats.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')
-      : '<option value="">Create a category first</option>';
+      : '<option value="">No categories under this brand</option>';
     refreshSubOptions();
   });
 
@@ -835,6 +852,7 @@ function showAddEditAgroProductModal(prodToEdit?: ApiProductItem): void {
 function showLiveStockAdjustModal(prod: ApiProductItem): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
+  rescueProdToast();
 
   modalEl.innerHTML = `
     <div class="cat-dialog" style="max-width:460px;">
@@ -868,13 +886,14 @@ function showLiveStockAdjustModal(prod: ApiProductItem): void {
 
   if (!modalEl.open) modalEl.showModal();
   const closeModal = () => {
-    modalEl.close();
+    rescueProdToast();
+    if (modalEl.open) modalEl.close();
     modalEl.innerHTML = '';
   };
   domQueryAll('.btn-close-modal', modalEl).forEach((b) => b.addEventListener('click', closeModal));
-  modalEl.addEventListener('click', (e) => {
+  modalEl.onclick = (e) => {
     if (e.target === modalEl) closeModal();
-  });
+  };
 
   queryOne('#btn-confirm-stk-adj', modalEl)?.addEventListener('click', async () => {
     const btn = queryOne<HTMLButtonElement>('#btn-confirm-stk-adj', modalEl);
@@ -910,6 +929,7 @@ function showProductGalleryModal(prod: ApiProductItem): void {
   if (!modalEl) return;
 
   const renderGalleryBody = (current: ApiProductItem) => {
+    rescueProdToast();
     const imgs = current.images || [];
     modalEl.innerHTML = `
       <div class="cat-dialog" style="max-width:580px;">
@@ -961,10 +981,18 @@ function showProductGalleryModal(prod: ApiProductItem): void {
 
     domQueryAll('.btn-close-modal', modalEl).forEach((b) =>
       b.addEventListener('click', () => {
-        modalEl.close();
+        rescueProdToast();
+        if (modalEl.open) modalEl.close();
         modalEl.innerHTML = '';
       })
     );
+    modalEl.onclick = (e) => {
+      if (e.target === modalEl) {
+        rescueProdToast();
+        if (modalEl.open) modalEl.close();
+        modalEl.innerHTML = '';
+      }
+    };
 
     queryOne<HTMLInputElement>('#gal-add-file', modalEl)?.addEventListener('change', async (ev) => {
       const file = (ev.target as HTMLInputElement).files?.[0];
@@ -1090,8 +1118,8 @@ function Dt(p: ApiProductItem) {
       </div>
       <div class="pcard__loc" role="listitem">
         <span>Alert At</span>
-        <span>Min ${formatInt(p.lowStockThreshold)}</span>
-        <span class="mono">${escapeHtml(p.hsnCode || '-')}</span>
+        <span style="white-space:nowrap;">Min ${formatInt(p.lowStockThreshold)}</span>
+        <span class="mono" style="white-space:nowrap;">${escapeHtml(p.hsnCode || '-')}</span>
       </div>
     </div>
 
@@ -1235,13 +1263,20 @@ function Ot() {
       e.stopPropagation();
       const prod = liveProducts.find((p) => String(p.id) === delBtn.dataset.delId);
       if (!prod) return;
-      if (!window.confirm(`Delete product "${prod.name}" (${prod.sku})?`)) return;
-      void deleteAdminProduct(prod.id)
-        .then(() => {
-          showToast(`Deleted "${prod.name}"`, { ico: 'trash' });
-          return syncProductsCatalogFromApi(true);
-        })
-        .catch((err: any) => showToast(err?.message || 'Failed to delete product', { ico: 'alert' }));
+      void confirmDialog(
+        `Delete product "${prod.name}" (${prod.sku})? Products with existing orders cannot be deleted.`,
+        'Delete Product',
+        'Delete',
+        true
+      ).then((ok) => {
+        if (!ok) return;
+        void deleteAdminProduct(prod.id)
+          .then(() => {
+            showToast(`Deleted "${prod.name}"`, { ico: 'trash' });
+            return syncProductsCatalogFromApi(true);
+          })
+          .catch((err: any) => showToast(err?.message || 'Failed to delete product', { ico: 'alert' }));
+      });
       return;
     }
 
@@ -1396,7 +1431,9 @@ function W(e) {
             )
           : renderEmptyState(
               isSyncingProducts ? `Loading Vels catalog…` : `No products yet`,
-              `Click "Add Product" to create your first item under Brand → Category → Sub-category.`,
+              isSyncingProducts
+                ? `Fetching products, brands & categories from server…`
+                : `Click "Add Product" to create your first item under Brand → Category → Sub-category.`,
               `box`
             )
       }</div>`;
@@ -1490,42 +1527,23 @@ function Nt(e) {
   let n = domQueryAll(`.pcard`, t);
   let r = domQueryAll(`.pcard > *`, t);
   gsap.killTweensOf(n);
-  gsap.set(n, {
-    clearProps: `transform`,
+  gsap.killTweensOf(r);
+  gsap.set([n, r], {
+    clearProps: `all`,
   });
   U = null;
   let i = Flip.getState(n);
   t.dataset.view = e;
   if (!bindMagnetic()) {
-    gsap.set(r, {
-      opacity: 0,
-    });
     Flip.from(i, {
-      duration: 0.6,
-      ease: `power3.inOut`,
-      scale: true,
-      stagger: 0.014,
+      duration: 0.35,
+      ease: `power3.out`,
+      absolute: false,
       onComplete: () =>
         gsap.set(n, {
-          clearProps: `transform`,
+          clearProps: `all`,
         }),
     });
-    gsap.fromTo(
-      r,
-      {
-        opacity: 0,
-        y: 6,
-      },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.4,
-        delay: 0.42,
-        stagger: 0.004,
-        ease: `power3.out`,
-        clearProps: `transform,opacity`,
-      }
-    );
     if (e === `list`) {
       gsap.fromTo(
         domQuery(`.pc-lhead`, t),
@@ -1536,8 +1554,7 @@ function Nt(e) {
         {
           opacity: 1,
           y: 0,
-          duration: 0.4,
-          delay: 0.3,
+          duration: 0.32,
           ease: `power3.out`,
           clearProps: `transform,opacity`,
         }
@@ -3015,6 +3032,13 @@ export const page = {
     let n = params[0] === `item` ? `item` : params[0] === `batches` ? `batches` : `catalog`;
     if ($ && !(n === `batches` && params[1])) {
       closeDrawer();
+    }
+    if (n === `catalog`) {
+      const qs = new URLSearchParams(window.location.search || '');
+      const catParam = qs.get('categoryId');
+      const subParam = qs.get('subcategoryId');
+      if (catParam) z = catParam;
+      if (subParam) liveSubFilter = subParam;
     }
     if (n === `item`) {
       if (params[1]) {

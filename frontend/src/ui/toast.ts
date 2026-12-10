@@ -9,10 +9,24 @@ export interface ToastOptions {
   duration?: number;
 }
 
+function getOrCreateToastEl(): HTMLElement {
+  let toastEl = document.querySelector<HTMLElement>('.toast');
+  if (!toastEl) {
+    toastEl = document.createElement('div');
+    toastEl.className = 'toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+    toastEl.innerHTML =
+      '<span class="toast__ico"></span><span class="toast__msg"></span><button type="button" class="toast__undo" hidden>Undo</button>';
+    document.body.appendChild(toastEl);
+  }
+  return toastEl;
+}
+
 export function showToast(msg: string, options: ToastOptions = {}): void {
-  const toastEl = $<HTMLElement>('.toast');
-  const msgEl = $<HTMLElement>('.toast__msg', toastEl);
-  const undoBtn = $<HTMLButtonElement>('.toast__undo', toastEl);
+  const toastEl = getOrCreateToastEl();
+  const msgEl = toastEl.querySelector<HTMLElement>('.toast__msg') || $<HTMLElement>('.toast__msg', toastEl);
+  const undoBtn = toastEl.querySelector<HTMLButtonElement>('.toast__undo') || $<HTMLButtonElement>('.toast__undo', toastEl);
 
   msgEl.innerHTML = escapeHtml(msg);
 

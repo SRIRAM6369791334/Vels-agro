@@ -9,6 +9,10 @@ export interface ModalOptions {
 
 export function openModal(contentHtml: string, options: ModalOptions = {}): HTMLDialogElement {
   const modal = $<HTMLDialogElement>('#modal');
+  const existingToast = modal.querySelector<HTMLElement>('.toast');
+  if (existingToast) {
+    document.body.appendChild(existingToast);
+  }
   modal.innerHTML = `
     <div class="modal__card">
       ${options.title ? `<header class="modal__head"><h2 class="modal__title">${escapeHtml(options.title)}</h2>${options.sub ? `<p class="modal__sub">${escapeHtml(options.sub)}</p>` : ''}<button type="button" class="ibtn modal__close" data-close aria-label="Close modal"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>` : ''}

@@ -225,8 +225,10 @@
 }
 .pcard__dc {
   justify-items: center;
-  min-width: 52px;
+  min-width: 56px;
+  padding: 0 4px;
   line-height: 1.1;
+  white-space: nowrap;
   display: grid;
 }
 .pcard__dc b {
@@ -1133,8 +1135,10 @@
 
 .pcard-price-row {
   display: flex;
-  align-items: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
+  gap: 6px 10px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line, #e2e8f0);
@@ -1170,6 +1174,8 @@
 .pcard-dealer-price {
   font-size: 11px;
   color: var(--muted, #64748b);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pcard-dealer-price b {
@@ -1216,8 +1222,18 @@
 
 /* Add / Edit Product Dialog */
 .agro-prod-dialog {
-  max-width: 680px;
-  width: min(680px, 94vw);
+  max-width: 720px;
+  width: min(720px, 95vw);
+}
+
+.agro-prod-dialog .cat-dialog__body > div[style*="display:grid"] {
+  align-items: end;
+}
+
+.agro-prod-dialog .cat-form-group label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 :root[data-theme="dark"] .pcard-spec-chip {
