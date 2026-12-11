@@ -2182,9 +2182,13 @@ function Hc(e, t, n, r = !0, i = 999) {
     H.set(e, { opacity: 0 });
     return;
   }
-  let a = t.scrollWidth,
-    o = t.scrollHeight,
-    s = {
+  let a = Math.max(t.scrollWidth, t.clientWidth),
+    o = Math.max(t.scrollHeight, t.clientHeight);
+  e.style.width = `${a}px`;
+  e.style.height = `${o}px`;
+  e.style.right = `auto`;
+  e.style.bottom = `auto`;
+  let s = {
       l: n.offsetLeft,
       r: a - (n.offsetLeft + n.offsetWidth),
       t: n.offsetTop,
@@ -4235,7 +4239,7 @@ var Lu = `modulepreload`,
     },
   },
   Hu = Object.keys(Vu),
-  Uu = [`purchasing`, `analytics`, `customers`, `settings`, `help`],
+  Uu = [`warehouses`, `dealers`, `promotions`, `banners`, `reviews`, `purchasing`, `analytics`, `customers`, `settings`, `help`],
   Wu = {
     dashboard: () => import(`./features/dashboard/dashboard.ts`),
     categories: () => import(`./features/categories/categories.ts`),
