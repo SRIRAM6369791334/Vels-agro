@@ -509,6 +509,11 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
   let txResult;
   try {
     txResult = await prisma.$transaction(async (tx) => {
+      // One checkout per customer at a time (double tap / two phones). Must be the FIRST statement:
+      // reads after this lock see the other checkout's result (empty cart) instead of an old snapshot.
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${BigInt(customerId)} FOR UPDATE`;
+      }
       if (idemKey && typeof tx.idempotencyKey?.findUnique === 'function') {
         const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
         const earlier = await tx.idempotencyKey.findUnique({ where: { scope_ownerId_idemKey: key } });
@@ -617,7 +622,9 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       const paymentDueAt = isCod ? null : new Date(now.getTime() + 15 * 60 * 1000);
       const orderNumber = generateOrderNumber(now);
 
-      for (const line of quote.items) {
+      // Always lock products in the same (id) order, so carts "A+B" and "B+A" cannot deadlock.
+      const linesInLockOrder = [...quote.items].sort((x, y) => x.productId - y.productId);
+      for (const line of linesInLockOrder) {
         let beforeQty;
         let afterQty;
         if (typeof tx.product.updateMany === 'function') {
@@ -851,6 +858,34 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
 }
 
 async function markPaymentCaptured(tx, order, payment, { gatewayPaymentId, gatewayMethod, actorType, actorId, note }) {
+  // Customer cancelled while the payment was still going through: keep the order cancelled,
+  // issue NO invoice, and flag the money for refund (same convention as cancelling a paid order).
+  if (order.status === 'CANCELLED') {
+    if (payment.status !== 'REFUNDED') {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'REFUNDED',
+          gatewayPaymentId,
+          gatewayMethod: gatewayMethod || 'upi',
+          paidAt: payment.paidAt || new Date(),
+          failureReason: 'Paid after the order was cancelled: refund required',
+        },
+      });
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          fromStatus: 'CANCELLED',
+          toStatus: 'CANCELLED',
+          note: `Payment ${gatewayPaymentId} received after cancellation; refund required`,
+          changedByType: actorType,
+          changedById: actorId != null ? BigInt(actorId) : null,
+        },
+      });
+    }
+    const existingOrder = await tx.order.findFirst({ where: { id: order.id }, include: fullOrderInclude });
+    return serializeOrder(existingOrder, { includeHistory: true });
+  }
   if (payment.status === 'PAID' && order.status !== 'PAYMENT_PENDING') {
     const existingOrder = await tx.order.findFirst({ where: { id: order.id }, include: fullOrderInclude });
     return serializeOrder(existingOrder, { includeHistory: true });
@@ -1055,7 +1090,7 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
   if (eventName === 'payment.failed') {
     if (typeof prisma.payment.updateMany === 'function') {
       const updated = await prisma.payment.updateMany({
-        where: { id: payment.id, status: { not: 'PAID' } },
+        where: { id: payment.id, status: { notIn: ['PAID', 'REFUNDED'] } },
         data: {
           status: 'FAILED',
           failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
@@ -1147,14 +1182,16 @@ export async function getCustomerOrderDetail(customerId, orderId, prisma = getPr
 }
 
 export async function cancelOrderInternal(tx, order, reason, { actorType, actorId }) {
+  // Locking read: returns the latest committed status even if this transaction read the order
+  // earlier (a plain read could see an old snapshot and cancel the same order twice).
+  let currentStatus = order.status;
   if (typeof tx.$queryRaw === 'function') {
-    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id} FOR UPDATE`;
+    const locked = await tx.$queryRaw`SELECT status FROM orders WHERE id = ${order.id} FOR UPDATE`;
+    currentStatus = locked?.[0]?.status ?? currentStatus;
+  } else {
+    const latestOrder = await tx.order.findFirst({ where: { id: order.id }, select: { status: true } });
+    currentStatus = latestOrder?.status ?? currentStatus;
   }
-  const latestOrder = await tx.order.findFirst({
-    where: { id: order.id },
-    select: { status: true },
-  });
-  const currentStatus = latestOrder?.status ?? order.status;
   if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(currentStatus)) {
     throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${currentStatus}" cannot be cancelled.`);
   }
@@ -1179,17 +1216,21 @@ export async function cancelOrderInternal(tx, order, reason, { actorType, actorI
     const restoreQty = Math.max(0, Number(item.quantity) - Number(item.cancelledQuantity || 0));
     if (restoreQty <= 0) continue;
 
-    const prod = await tx.product.findFirst({
-      where: { id: item.productId },
-      select: { id: true, stockQty: true },
-    });
+    // Atomic increment: never overwrite stock with an old value (other buyers may have just bought).
+    const restored = typeof tx.product.updateMany === 'function'
+      ? await tx.product.updateMany({ where: { id: item.productId }, data: { stockQty: { increment: restoreQty } } })
+      : await (async () => { // simple clients without updateMany (unit-test doubles)
+        const row = await tx.product.findFirst({ where: { id: item.productId }, select: { id: true, stockQty: true } });
+        if (!row) return { count: 0 };
+        await tx.product.update({ where: { id: row.id }, data: { stockQty: Number(row.stockQty) + restoreQty } });
+        return { count: 1 };
+      })();
+    const prod = restored.count > 0
+      ? await tx.product.findFirst({ where: { id: item.productId }, select: { id: true, stockQty: true } })
+      : null;
     if (prod) {
-      const beforeQty = Number(prod.stockQty);
-      const afterQty = beforeQty + restoreQty;
-      await tx.product.update({
-        where: { id: prod.id },
-        data: { stockQty: afterQty },
-      });
+      const afterQty = Number(prod.stockQty);
+      const beforeQty = afterQty - restoreQty;
       await tx.stockMovement.create({
         data: {
           productId: prod.id,
@@ -1237,7 +1278,7 @@ export async function cancelOrderInternal(tx, order, reason, { actorType, actorI
   await tx.orderStatusHistory.create({
     data: {
       orderId: order.id,
-      fromStatus: order.status,
+      fromStatus: currentStatus,
       toStatus: 'CANCELLED',
       note: reason,
       changedByType: actorType,

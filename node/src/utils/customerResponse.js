@@ -32,6 +32,7 @@ const ERRORS = {
   INVALID_STATE: [409, 'Not allowed in the current status'],
   SIGNATURE_INVALID: [400, 'Signature verification failed'],
   NOT_CONFIGURED: [503, 'This feature is not configured on the server'],
+  SERVICE_BUSY: [503, 'Server is busy. Please try again in a few seconds'],
 };
 
 export class ApiError extends Error {

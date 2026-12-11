@@ -12,24 +12,27 @@ import { productMetadataSelect, serializeProduct } from './productController.js'
 import { couponSelect, serializeCoupon } from './couponController.js';
 import { createOrTouchGuestSession, getActorFromRequest } from '../services/cartWishlistService.js';
 
-/**
- * Combined public Storefront Home feed (banners, brands, category tree with live product counts,
- * featured spare parts, new arrivals, active coupons, plus optional actor cart/wishlist counts).
- */
-export async function getStorefrontHome(req, res) {
-  try {
-    const prisma = getPrisma();
-    const now = new Date();
-    const actor = getActorFromRequest(req);
-    const customerId = actor?.customerId ?? null;
 
+const HOME_TTL_MS = Number(process.env.HOME_CACHE_TTL_MS || 30_000);
+let homeCache = { value: null, expiresAt: 0 };
+let homeInflight = null;
+
+export function clearHomeCache() {
+  homeCache = { value: null, expiresAt: 0 };
+}
+
+/** Home sections that do not depend on who is asking. */
+async function getSharedHome(prisma) {
+  if (process.env.NODE_ENV !== 'test' && homeCache.value && homeCache.expiresAt > Date.now()) return homeCache.value;
+  if (homeInflight) return homeInflight;
+  homeInflight = (async () => {
+    const now = new Date();
     const [
       banners,
       brands,
       categories,
       featuredProducts,
       newArrivals,
-      coupons,
       productCounts,
       dealsOfDay,
     ] = await Promise.all([
@@ -71,18 +74,6 @@ export async function getStorefrontHome(req, res) {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 12,
       }),
-      prisma.coupon.findMany({
-        where: {
-          deletedAt: null,
-          isActive: true,
-          startsAt: { lte: now },
-          endsAt: { gte: now },
-          OR: [{ customerId: null }, ...(customerId ? [{ customerId }] : [])],
-        },
-        select: couponSelect,
-        orderBy: [{ discountValue: 'desc' }, { id: 'desc' }],
-        take: 10,
-      }),
       loadCatalogProductCounts(prisma, { activeOnly: true }),
       // Home "Deals of the Day" (live deals only, biggest discount first)
       prisma.product.findMany({
@@ -97,6 +88,49 @@ export async function getStorefrontHome(req, res) {
         take: 12,
       }),
     ]);
+
+    const value = {
+      banners: banners.map(serializeBanner),
+      brands: brands.map((b) => serializeBrand(b, { includeCategories: false, productCounts })),
+      categories: categories.map((c) => serializeCategory(c, { includeSubcategories: true, productCounts })),
+      featuredProducts: featuredProducts.map((p) => serializeProduct(p, { includeWholesale: false })),
+      newArrivals: newArrivals.map((p) => serializeProduct(p, { includeWholesale: false })),
+      dealsOfDay: (dealsOfDay ?? []).map((p) => serializeProduct(p, { includeWholesale: false })),
+      dealsEndAt: (dealsOfDay ?? []).map((p) => p.dealEndsAt).filter(Boolean).sort((a, b) => a - b)[0]?.toISOString() ?? null,
+    };
+    homeCache = { value, expiresAt: Date.now() + HOME_TTL_MS };
+    return value;
+  })().finally(() => {
+    homeInflight = null;
+  });
+  return homeInflight;
+}
+
+/**
+ * Combined public Storefront Home feed (banners, brands, category tree with live product counts,
+ * featured spare parts, new arrivals, active coupons, plus optional actor cart/wishlist counts).
+ */
+export async function getStorefrontHome(req, res) {
+  try {
+    const prisma = getPrisma();
+    const now = new Date();
+    const actor = getActorFromRequest(req);
+    const customerId = actor?.customerId ?? null;
+
+    // Same for every user: cached 30 s, one DB round for many phones at once
+    const shared = await getSharedHome(prisma);
+    const coupons = await prisma.coupon.findMany({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        startsAt: { lte: now },
+        endsAt: { gte: now },
+        OR: [{ customerId: null }, ...(customerId ? [{ customerId }] : [])],
+      },
+      select: couponSelect,
+      orderBy: [{ discountValue: 'desc' }, { id: 'desc' }],
+      take: 10,
+    });
 
     let cartCount = 0;
     let wishlistCount = 0;
@@ -113,13 +147,7 @@ export async function getStorefrontHome(req, res) {
     }
 
     return sendSuccess(res, 200, 'Storefront home feed fetched successfully.', {
-      banners: banners.map(serializeBanner),
-      brands: brands.map((b) => serializeBrand(b, { includeCategories: false, productCounts })),
-      categories: categories.map((c) => serializeCategory(c, { includeSubcategories: true, productCounts })),
-      featuredProducts: featuredProducts.map((p) => serializeProduct(p, { includeWholesale: false })),
-      newArrivals: newArrivals.map((p) => serializeProduct(p, { includeWholesale: false })),
-      dealsOfDay: (dealsOfDay ?? []).map((p) => serializeProduct(p, { includeWholesale: false })),
-      dealsEndAt: (dealsOfDay ?? []).map((p) => p.dealEndsAt).filter(Boolean).sort((a, b) => a - b)[0]?.toISOString() ?? null,
+      ...shared,
       activeCoupons: coupons.map((c) => serializeCoupon(c)),
       summary: {
         cartCount,

@@ -71,6 +71,15 @@ export const customerGate = [
   express.json({ limit: customerEnv.jsonBodyLimit }),
 ];
 
+// Database overloaded (no free pool connection / transaction could not start / deadlock).
+// The transaction was rolled back, so the app can safely retry (orders also carry Idempotency-Key).
+const DB_BUSY_CODES = new Set(['P2024', 'P2028', 'P2034']);
+const DB_BUSY_TEXT = /Unable to start a transaction|Timed out fetching a new connection|Transaction already closed|deadlock/i;
+export function isDbBusyError(err) {
+  return Boolean(err) && (DB_BUSY_CODES.has(err.code) || DB_BUSY_TEXT.test(String(err.message ?? '')));
+}
+export const DB_BUSY_RETRY_SECONDS = 3;
+
 export function customerErrorMiddleware(err, req, res, next) {
   if (res.headersSent) {
     return next(err);
@@ -84,6 +93,10 @@ export function customerErrorMiddleware(err, req, res, next) {
   }
   if (err?.code === 'P2002') {
     return fail(res, new ApiError('ALREADY_EXISTS'));
+  }
+  if (isDbBusyError(err)) {
+    console.warn(`Customer API busy request=${req.requestId} ${req.method} ${req.path}: ${err.code ?? ''} ${String(err.message).split('\n')[0].slice(0, 160)}`);
+    return fail(res, new ApiError('SERVICE_BUSY', null, DB_BUSY_RETRY_SECONDS));
   }
   if (err?.statusCode === 403 && err?.message?.includes('CORS')) {
     return res.status(403).json({

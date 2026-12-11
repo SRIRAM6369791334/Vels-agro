@@ -145,7 +145,18 @@ const apiLimiter = rateLimit({
   }
 });
 
-app.use('/api/v1/', apiLimiter);
+// Public catalogue reads (cached, same for everyone) get a higher per-IP limit: on Indian mobile
+// networks (CGNAT) hundreds of phones can share one IP, and 100 per 15 min would block real users.
+const CATALOG_READ = /^\/api\/v1\/(products|categories|brands|banners|storefront\/home)(\/|\?|$)/;
+const catalogLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.CATALOG_RATE_LIMIT_MAX) || 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, statusCode: 429, message: 'Too many requests from this network, please try again shortly.' },
+});
+const isCatalogRead = (req) => req.method === 'GET' && CATALOG_READ.test(req.originalUrl);
+app.use('/api/v1/', (req, res, next) => (isCatalogRead(req) ? catalogLimiter(req, res, next) : apiLimiter(req, res, next)));
 app.use('/api/v1/customer', customerGate, customerErrorMiddleware);
 
 // 5. Body Parsers: 10mb strictly for admin base64 image-upload endpoints; 256kb everywhere else

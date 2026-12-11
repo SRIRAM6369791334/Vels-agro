@@ -1,4 +1,5 @@
 import express from 'express';
+import { sharedCache } from '../middlewares/sharedCache.js';
 import {
   listPublicCategories,
   getPublicCategorySubcategories,
@@ -8,9 +9,9 @@ import {
 
 const router = express.Router();
 
-router.get('/', listPublicCategories);
+router.get('/', sharedCache(), listPublicCategories);
 router.get('/subcategories/:id/image', serveSubcategoryImage);
 router.get('/:id/image', serveCategoryImage);
-router.get('/:slugOrId/subcategories', getPublicCategorySubcategories);
+router.get('/:slugOrId/subcategories', sharedCache(), getPublicCategorySubcategories);
 
 export default router;

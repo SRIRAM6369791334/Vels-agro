@@ -1,4 +1,5 @@
 import express from 'express';
+import { sharedCache } from '../middlewares/sharedCache.js';
 import { customerAuthenticate, extractGuestSessionId, resolveCustomerOrGuest } from '../middlewares/customerAuth.js';
 import { customerErrorMiddleware, customerLimit, limit, validate } from '../middlewares/customerHttp.js';
 import { checkoutOrderLimiter, couponValidateLimiter } from '../middlewares/securityLimits.js';
@@ -138,6 +139,7 @@ router.get('/catalog/machines', limit(60, 1), async (req, res) => ok(res, await 
 router.get(
   '/products/:id/reviews',
   limit(120, 1),
+  sharedCache(),
   validate(appSchema.idParamSchema, 'params'),
   validate(appSchema.pageQuerySchema, 'query'),
   async (req, res) => ok(res, await reviews.listProductReviews(id(req), q(req))),

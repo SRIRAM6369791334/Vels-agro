@@ -117,6 +117,8 @@ export const customerOpenApi = {
       '**Existing customer:** 1. `POST /auth/otp/request`  2. `POST /auth/otp/verify`.',
       '',
       'Then press **Authorize** and paste the `accessToken`. In development the OTP is printed in the server terminal.',
+      '',
+      '**Busy server:** any API can return `503 SERVICE_BUSY` with a `Retry-After` header (seconds) when the database is overloaded. Nothing was saved; wait that long and retry the same request (send the same `Idempotency-Key` when placing an order).',
     ].join('\n'),
   },
   servers: [{ url: '/api/v1/customer' }],
@@ -373,7 +375,7 @@ export const customerOpenApi = {
         ],
         requestBody: body(orderSchema.placeOrderSchema, { addressId: 1, couponCode: 'VELS100', paymentMethod: 'ONLINE' }),
         success: 201,
-        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '409 QUOTE_CHANGED', '422 COUPON_INVALID'],
+        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '409 QUOTE_CHANGED', '422 COUPON_INVALID', '503 SERVICE_BUSY'],
       }),
     },
     '/orders/{id}/payment': {
