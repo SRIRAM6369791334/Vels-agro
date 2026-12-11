@@ -211,7 +211,22 @@ export async function getCart(actor, prisma = getPrisma()) {
   return formatCartState(rows);
 }
 
-export async function addCartItem(actor, { productId, quantity = 1 }, meta = {}, prisma = getPrisma()) {
+const isUniqueClash = (err) => err?.code === 'P2002';
+
+/**
+ * "Add to cart" tapped twice at the same moment: both requests try to create the row and the
+ * second hits the unique (customer, product) key. Run it once more; it then updates that row.
+ */
+export async function addCartItem(actor, input, meta = {}, prisma = getPrisma()) {
+  try {
+    return await addCartItemOnce(actor, input, meta, prisma);
+  } catch (err) {
+    if (!isUniqueClash(err)) throw err;
+    return addCartItemOnce(actor, input, meta, prisma);
+  }
+}
+
+async function addCartItemOnce(actor, { productId, quantity = 1 }, meta = {}, prisma = getPrisma()) {
   const prod = await prisma.product.findFirst({
     where: { id: BigInt(productId), deletedAt: null, isActive: true },
     select: { id: true, name: true, sellingPrice: true, stockQty: true, maxPerOrder: true },
@@ -375,13 +390,17 @@ export async function addWishlistItem(actor, { productId }, meta = {}, prisma = 
 
   let created = false;
   if (!existing) {
-    await prisma.wishlistItem.create({
-      data: {
-        ...ownerFilter,
-        productId: prod.id,
-      },
-    });
-    created = true;
+    try {
+      await prisma.wishlistItem.create({
+        data: {
+          ...ownerFilter,
+          productId: prod.id,
+        },
+      });
+      created = true;
+    } catch (err) {
+      if (!isUniqueClash(err)) throw err; // tapped twice at once: it is already in the wishlist
+    }
   }
 
   const list = await getWishlist(actor, prisma);

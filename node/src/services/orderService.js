@@ -6,6 +6,7 @@ import { evaluateCoupon } from '../controllers/couponController.js';
 import { getCart } from './cartWishlistService.js';
 import { appOrderFields } from './orderAppView.js';
 import { cancelProviderOrder } from './shiprocketService.js';
+import { notifyCustomer } from './notificationService.js';
 import {
   createGatewayOrder,
   getRazorpayConfig,
@@ -220,7 +221,7 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
 }
 
 const APP_PAYMENT_STATUS = {
-  PAID: 'success', COD_COLLECTED: 'success', FAILED: 'failed', REFUNDED: 'refunded',
+  PAID: 'success', COD_COLLECTED: 'success', FAILED: 'failed', EXPIRED: 'failed', REFUNDED: 'refunded',
   PENDING: 'pending', CREATED: 'pending', COD_PENDING: 'pending',
 };
 
@@ -1472,4 +1473,79 @@ export function renderGstInvoiceHtml(inv, orderNumber = '') {
   </table>
 </body>
 </html>`;
+}
+
+// ---------------------------------------------------------------------------
+// Unpaid online orders: give the stock back when the payment window closes.
+// ---------------------------------------------------------------------------
+
+/** Minutes after paymentDueAt before cancelling, so a payment that is still being captured can land first. */
+const EXPIRY_GRACE_MS = Number(process.env.UNPAID_ORDER_GRACE_MINUTES ?? 5) * 60 * 1000;
+export const UNPAID_EXPIRY_REASON = 'Payment not completed in time';
+
+/**
+ * Cancels ONLINE orders still PAYMENT_PENDING after paymentDueAt + grace: stock and coupon come back,
+ * open payment rows are marked EXPIRED, the customer gets a notification.
+ * Safe to run on several servers at once: cancelOrderInternal locks the order and re-checks its status,
+ * so an order paid a moment earlier is skipped. Money that still arrives later is flagged for refund
+ * (see markPaymentCaptured).
+ */
+export async function expireUnpaidOrders({ now = new Date(), batchSize = 50 } = {}, prisma = getPrisma()) {
+  const cutoff = new Date(now.getTime() - EXPIRY_GRACE_MS);
+  const due = await prisma.order.findMany({
+    where: { paymentMethod: 'ONLINE', status: 'PAYMENT_PENDING', paymentDueAt: { lt: cutoff } },
+    select: { id: true },
+    orderBy: { paymentDueAt: 'asc' },
+    take: batchSize,
+  });
+  const expired = [];
+  for (const { id } of due) {
+    try {
+      const order = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM orders WHERE id = ${id} FOR UPDATE`;
+        const row = await tx.order.findFirst({ where: { id }, include: { items: true } });
+        if (!row || row.status !== 'PAYMENT_PENDING') return null; // paid or cancelled meanwhile
+        const cancelled = await cancelOrderInternal(tx, row, UNPAID_EXPIRY_REASON, { actorType: 'SYSTEM', actorId: null });
+        await tx.payment.updateMany({
+          where: { orderId: id, status: { in: ['CREATED', 'FAILED'] } },
+          data: { status: 'EXPIRED', failureReason: UNPAID_EXPIRY_REASON },
+        });
+        return cancelled;
+      });
+      if (!order) continue;
+      expired.push(order.orderNumber);
+      notifyCustomer(order.customerId, {
+        type: 'ORDER',
+        title: 'Order cancelled',
+        body: `Payment for order ${order.orderNumber} was not completed, so the order was cancelled. If money was deducted, it will be refunded.`,
+        referenceType: 'ORDER',
+        referenceId: order.id,
+      }, prisma).catch((err) => console.warn('[orders] expiry notify failed:', err?.message));
+    } catch (err) {
+      if (err?.code !== 'NOT_CANCELLABLE') console.warn(`[orders] could not expire order ${id}:`, err?.message);
+    }
+  }
+  return { checked: due.length, expired };
+}
+
+/** Runs expireUnpaidOrders every minute (default). Returns a stop function. Off when UNPAID_ORDER_SWEEP=off. */
+export function startUnpaidOrderSweeper({ intervalMs = Number(process.env.UNPAID_ORDER_SWEEP_MS || 60_000) } = {}) {
+  if (process.env.UNPAID_ORDER_SWEEP === 'off' || process.env.NODE_ENV === 'test') return () => {};
+  let running = false;
+  const tick = async () => {
+    if (running) return; // a slow run is never overlapped
+    running = true;
+    try {
+      const { expired } = await expireUnpaidOrders();
+      if (expired.length) console.log(`[orders] expired ${expired.length} unpaid order(s): ${expired.join(', ')}`);
+    } catch (err) {
+      console.warn('[orders] unpaid order sweep failed:', err?.message);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(tick, intervalMs);
+  timer.unref();
+  setTimeout(tick, 5_000).unref(); // also soon after start-up (orders left over from a restart)
+  return () => clearInterval(timer);
 }

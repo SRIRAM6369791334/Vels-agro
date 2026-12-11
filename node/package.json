@@ -33,7 +33,8 @@
     "test:portal": "node --test tests/portalAuth.test.js tests/portalSettings.test.js",
     "test:app-int": "node --test tests/integration/appMobileApis.int.mjs",
     "perf:security": "node tests/perf/securityProbe.mjs",
-    "perf:load": "node tests/perf/loadTest.mjs"
+    "perf:load": "node tests/perf/loadTest.mjs",
+    "perf:race": "node tests/perf/raceScenarios.mjs"
   },
   "keywords": [],
   "author": "",

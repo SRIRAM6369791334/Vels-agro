@@ -31,6 +31,23 @@ function serializeReview(r, { mine = false } = {}) {
   };
 }
 
+/**
+ * Lock the product row FIRST in every transaction that changes its rating. Reviews for the same
+ * product then run one after another: no deadlock, and the recount sees every committed review.
+ */
+async function lockProduct(tx, productId) {
+  if (typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw`SELECT id FROM products WHERE id = ${BigInt(productId)} FOR UPDATE`;
+  }
+}
+
+/** Same idea for helpful votes: one vote change per review at a time. */
+async function lockReview(tx, reviewId) {
+  if (typeof tx.$queryRaw === 'function') {
+    await tx.$queryRaw`SELECT id FROM product_reviews WHERE id = ${BigInt(reviewId)} FOR UPDATE`;
+  }
+}
+
 async function recalcProductRating(tx, productId) {
   const agg = await tx.productReview.aggregate({
     where: { productId: BigInt(productId), status: 'APPROVED' },
@@ -145,6 +162,7 @@ export async function addReview(customerId, input, prisma = getPrisma()) {
   const item = await findReviewableItem(prisma, customerId, input);
   const status = autoApprove() ? 'APPROVED' : 'PENDING';
   const review = await prisma.$transaction(async (tx) => {
+    await lockProduct(tx, item.productId);
     const row = await tx.productReview.create({
       data: {
         productId: item.productId,
@@ -173,6 +191,7 @@ export async function editReview(customerId, id, input, prisma = getPrisma()) {
   const existing = await ownReview(prisma, customerId, id);
   const status = autoApprove() ? 'APPROVED' : 'PENDING';
   const row = await prisma.$transaction(async (tx) => {
+    await lockProduct(tx, existing.productId);
     const updated = await tx.productReview.update({
       where: { id: existing.id },
       data: {
@@ -192,6 +211,7 @@ export async function editReview(customerId, id, input, prisma = getPrisma()) {
 export async function deleteReview(customerId, id, prisma = getPrisma()) {
   const existing = await ownReview(prisma, customerId, id);
   await prisma.$transaction(async (tx) => {
+    await lockProduct(tx, existing.productId);
     await tx.productReview.delete({ where: { id: existing.id } });
     if (existing.status === 'APPROVED') await recalcProductRating(tx, existing.productId);
   });
@@ -231,6 +251,7 @@ export async function adminModerateReview(id, status, prisma = getPrisma()) {
   const existing = await prisma.productReview.findFirst({ where: { id: BigInt(id) } });
   if (!existing) throw new ApiError('NOT_FOUND');
   await prisma.$transaction(async (tx) => {
+    await lockProduct(tx, existing.productId);
     await tx.productReview.update({ where: { id: existing.id }, data: { status, moderatedAt: new Date() } });
     if (existing.status !== status) await recalcProductRating(tx, existing.productId);
   });
@@ -252,6 +273,7 @@ async function approvedReviewOrThrow(db, reviewId) {
 
 export async function markReviewHelpful(customerId, reviewId, prisma = getPrisma()) {
   return prisma.$transaction(async (tx) => {
+    await lockReview(tx, reviewId);
     const review = await approvedReviewOrThrow(tx, reviewId);
     if (String(review.customerId) === String(customerId)) {
       throw new ApiError('FORBIDDEN', null, null, 'You cannot vote on your own review.');
@@ -269,6 +291,7 @@ export async function markReviewHelpful(customerId, reviewId, prisma = getPrisma
 
 export async function unmarkReviewHelpful(customerId, reviewId, prisma = getPrisma()) {
   return prisma.$transaction(async (tx) => {
+    await lockReview(tx, reviewId);
     const review = await approvedReviewOrThrow(tx, reviewId);
     const removed = await tx.reviewHelpfulVote.deleteMany({ where: { reviewId: review.id, customerId: BigInt(customerId) } });
     const row = removed.count > 0

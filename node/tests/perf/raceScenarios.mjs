@@ -4,12 +4,14 @@
 // Output: one line per scenario (PASS / FAIL), then a summary. Exit code 1 if anything failed.
 import crypto from 'node:crypto';
 
-process.env.PERF_EXTRA_ENV = JSON.stringify({ TRUST_PROXY: '1', REVIEW_AUTO_APPROVE: 'true' });
+process.env.PERF_EXTRA_ENV = JSON.stringify({ TRUST_PROXY: '1', REVIEW_AUTO_APPROVE: 'true', UNPAID_ORDER_SWEEP: 'off' });
+process.env.UNPAID_ORDER_SWEEP = 'off';
 process.env.PERF_PORT = process.env.PERF_PORT || '5198';
 const { call, cleanup, closeDb, createFixtures, prisma, startServer, tag } = await import('./harness.mjs');
 const { adminUpdateReturn } = await import('../../src/services/returnService.js');
 const { adminModerateReview } = await import('../../src/services/reviewService.js');
 const { adjustProductStock } = await import('../../src/controllers/productController.js');
+const { expireUnpaidOrders } = await import('../../src/services/orderService.js');
 
 // ---------------------------------------------------------------- helpers
 const results = [];
@@ -419,7 +421,12 @@ try {
     const [c, v] = await Promise.all([api(u, 'POST', `/orders/${o.id}/cancel`, { body: { reason: 'Changed my mind' } }), api(u, 'POST', `/orders/${o.id}/verify-payment`, { body })]);
     const ord = await prisma.order.findUnique({ where: { id: o.id } });
     const inv = await prisma.invoice.count({ where: { orderId: o.id, status: 'ISSUED' } });
-    check('cancel + pay at the same moment -> exactly one wins', (c.status === 200) !== (v.status === 200), `cancel ${c.status} verify ${v.status}`);
+    const pay = await prisma.payment.findFirst({ where: { orderId: o.id } });
+    // Valid endings: cancel first (pay refused) | pay first, then the PLACED order is cancelled and the money flagged REFUNDED.
+    const okEnd = (c.status === 200 && v.status !== 200 && pay.status !== 'PAID')
+      || (v.status === 200 && c.status !== 200 && ord.status === 'PLACED')
+      || (v.status === 200 && c.status === 200 && ord.status === 'CANCELLED' && pay.status === 'REFUNDED');
+    check('cancel + pay at the same moment -> a valid ending, money never lost', okEnd, `cancel ${c.status} verify ${v.status} order ${ord.status} pay ${pay.status}`);
     check('cancel + pay -> never "cancelled but invoiced"', !(ord.status === 'CANCELLED' && inv > 0), `${ord.status} inv ${inv}`);
     check('cancel + pay -> stock right for the winner', (await stockOf(p)) === (ord.status === 'CANCELLED' ? 10 : 8), `${ord.status} ${await stockOf(p)}`);
   }
@@ -600,7 +607,8 @@ try {
     const ret = await prisma.returnRequest.findFirst({ where: { orderId: o.id } });
     const cs = await race(5, () => api(u, 'POST', `/returns/${ret.id}/cancel`));
     check('cancel the same return 5x at once -> 1 success', count(cs, 200) === 1, codes(cs));
-    const again = await api(u, 'POST', `/orders/${o.id}/returns`, { body: { action: 'REPLACE', reason: 'Damaged item' } });
+    // fresh network IP: the 5 parallel attempts above used up this IP's return rate limit (5 / 15 min)
+    const again = await api({ ...u, ip: '10.88.0.1' }, 'POST', `/orders/${o.id}/returns`, { body: { action: 'REPLACE', reason: 'Damaged item' } });
     check('after cancelling a return, a new one is allowed', again.status === 201, `${again.status} ${again.body?.code}`);
     const other = nextUser();
     const theirs = await api(other, 'POST', `/orders/${o.id}/returns`, { body: { action: 'RETURN', reason: 'Wrong item delivered' } });
@@ -741,9 +749,18 @@ try {
     const refreshToken = ok?.body?.data?.refreshToken;
     const rr = await race(5, () => api({ ip: u.ip }, 'POST', '/auth/refresh', { body: { refreshToken } }));
     check('same refresh token used 5x at once -> only 1 new token', count(rr, 200) === 1, codes(rr));
-    const reuse = await api({ ip: u.ip }, 'POST', '/auth/refresh', { body: { refreshToken } });
-    check('old refresh token used again later -> 401', reuse.status === 401, reuse.status);
-    const access = ok?.body?.data?.accessToken;
+    // By design the previous token works again for 30 s (the app may have lost the reply). After that: 401 + session killed.
+    const oldHash = crypto.createHash('sha256').update(String(refreshToken)).digest('hex');
+    const sess = await prisma.customerSession.findFirst({ where: { OR: [{ previousTokenHash: oldHash }, { refreshTokenHash: oldHash }] } });
+    await prisma.customerSession.update({ where: { id: sess.id }, data: { lastActiveAt: new Date(Date.now() - 60_000) } });
+    const reuse = await api({ ip: '10.88.0.2' }, 'POST', '/auth/refresh', { body: { refreshToken } });
+    const killed = await prisma.customerSession.findUnique({ where: { id: sess.id } });
+    check('old refresh token reused after the 30 s grace -> 401', reuse.status === 401, reuse.status);
+    check('reused old refresh token -> whole session revoked (stolen-token defence)', killed.revokedAt != null, killed.revokedAt);
+    // fresh session (the one above was rightly revoked by the stolen-token defence)
+    const { signAccessToken } = await import('../../src/utils/customerTokens.js');
+    const s3 = await prisma.customerSession.create({ data: { customerId: B(u.id), refreshTokenHash: crypto.randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 3600_000) } });
+    const access = signAccessToken(u.id, s3.id);
     const lo = await api({ token: access, ip: u.ip }, 'POST', '/auth/logout', { body: {} });
     const me = await api({ token: access, ip: u.ip }, 'GET', '/me');
     check('after logout, old access token -> 401', lo.status === 200 && me.status === 401, `${lo.status} ${me.status}`);
@@ -768,6 +785,67 @@ try {
     check('blocked customer cannot order', r.status === 403 && (await stockOf(p)) === 10, r.status);
   }
 
+  // ======================================================================== M. UNPAID ONLINE ORDERS EXPIRE
+  group('M. Unpaid order expiry');
+  {
+    const p = await mkProduct({ stock: 10 });
+    const u = nextUser();
+    const c = await mkCoupon({ total: 1 });
+    const old = await dbOrder(u, p, 3, { status: 'PAYMENT_PENDING', method: 'ONLINE', gatewayOrderId: `order_${tag}_x1`, dueInMin: -10 });
+    await prisma.couponRedemption.create({ data: { couponId: c.id, customerId: B(u.id), orderId: old.id, discountAmount: 50 } });
+    const grace = await dbOrder(u, p, 1, { status: 'PAYMENT_PENDING', method: 'ONLINE', gatewayOrderId: `order_${tag}_x2`, dueInMin: -2 });
+    const fresh = await dbOrder(u, p, 1, { status: 'PAYMENT_PENDING', method: 'ONLINE', gatewayOrderId: `order_${tag}_x3`, dueInMin: 10 });
+    const paid = await dbOrder(u, p, 1, { status: 'PLACED', method: 'ONLINE', gatewayOrderId: `order_${tag}_x4`, dueInMin: -30, payStatus: 'PAID' });
+    const cod = await dbOrder(u, p, 1, { status: 'PLACED', method: 'COD' });
+    const before = await stockOf(p); // 10 - 3 - 1 - 1 - 1 - 1 = 3
+    const res = await expireUnpaidOrders();
+    const st = async (o) => (await prisma.order.findUnique({ where: { id: o.id } })).status;
+    check('unpaid order 10 min past due -> cancelled', (await st(old)) === 'CANCELLED', await st(old));
+    check('-> its 3 units come back to stock', (await stockOf(p)) === before + 3, `${before} -> ${await stockOf(p)}`);
+    check('-> payment row marked EXPIRED', (await prisma.payment.findFirst({ where: { orderId: old.id } })).status === 'EXPIRED');
+    check('-> coupon released for others', (await prisma.couponRedemption.count({ where: { couponId: c.id, releasedAt: null } })) === 0);
+    check('-> customer gets a notification', (await prisma.customerNotification.count({ where: { customerId: B(u.id), title: 'Order cancelled' } })) >= 1);
+    check('-> cancel reason saved', (await prisma.order.findUnique({ where: { id: old.id } })).cancelReason === 'Payment not completed in time');
+    check('2 min past due (inside 5-min grace) -> left alone', (await st(grace)) === 'PAYMENT_PENDING', await st(grace));
+    check('not yet due -> left alone', (await st(fresh)) === 'PAYMENT_PENDING', await st(fresh));
+    check('already paid online order -> left alone', (await st(paid)) === 'PLACED', await st(paid));
+    check('COD order -> left alone', (await st(cod)) === 'PLACED', await st(cod));
+    check('expiry run reports exactly what it cancelled', res.expired.length >= 1 && res.expired.includes(old.orderNumber), res);
+    const detail = await api(u, 'GET', `/orders/${old.id}`);
+    check('app sees the expired order as cancelled + payment failed', detail.status === 200 && detail.body?.data?.status === 'CANCELLED' && detail.body?.data?.payment?.appStatus === 'failed', `${detail.status} ${detail.body?.data?.status} ${detail.body?.data?.payment?.appStatus}`);
+    const again = await expireUnpaidOrders();
+    check('running the job again -> nothing more cancelled, stock unchanged', !again.expired.includes(old.orderNumber) && (await stockOf(p)) === before + 3, again);
+    const late = await webhook('payment.captured', `order_${tag}_x1`, `pay_${tag}_x1`);
+    const lateOrder = await prisma.order.findUnique({ where: { id: old.id }, include: { payments: true, invoices: true } });
+    check('money arrives after expiry -> order stays cancelled, no invoice', late.status === 200 && lateOrder.status === 'CANCELLED' && lateOrder.invoices.length === 0, `${late.status} ${lateOrder.status} inv ${lateOrder.invoices.length}`);
+    check('money after expiry -> flagged for refund', lateOrder.payments.some((pm) => pm.status === 'REFUNDED'), lateOrder.payments.map((pm) => pm.status).join(','));
+    check('expiry -> stock ledger adds up', (await ledgerOk(p)).ok, await ledgerOk(p));
+  }
+  {
+    const p = await mkProduct({ stock: 50 });
+    const us = takeUsers(8);
+    for (const [i, u] of us.entries()) await dbOrder(u, p, 2, { status: 'PAYMENT_PENDING', method: 'ONLINE', gatewayOrderId: `order_${tag}_y${i}`, dueInMin: -15 });
+    const before = await stockOf(p); // 34
+    const runs = await Promise.all([expireUnpaidOrders(), expireUnpaidOrders(), expireUnpaidOrders()]);
+    const total = runs.reduce((n, r) => n + r.expired.filter((x) => x.startsWith(`ORD-${tag}`)).length, 0);
+    check('3 servers run the job at the same moment -> each order cancelled once', total === 8, runs.map((r) => r.expired.length).join(','));
+    check('3 parallel jobs -> stock back exactly once (34 + 16 = 50)', (await stockOf(p)) === before + 16, `${before} -> ${await stockOf(p)}`);
+    check('3 parallel jobs -> ledger adds up', (await ledgerOk(p)).ok, await ledgerOk(p));
+  }
+  {
+    const p = await mkProduct({ stock: 10 });
+    const u = nextUser();
+    const gw = `order_${tag}_z1`;
+    // due 6 min ago: past the grace for the job, and the app's own 15-min check is moved back too
+    const o = await dbOrder(u, p, 2, { status: 'PAYMENT_PENDING', method: 'ONLINE', gatewayOrderId: gw, dueInMin: -6 });
+    const [job, hook] = await Promise.all([expireUnpaidOrders(), webhook('payment.captured', gw, `pay_${tag}_z1`)]);
+    const fin = await prisma.order.findUnique({ where: { id: o.id }, include: { payments: true, invoices: true } });
+    const pay = fin.payments[0].status;
+    const okEnd = (fin.status === 'PLACED' && pay === 'PAID' && fin.invoices.length === 1 && (await stockOf(p)) === 8)
+      || (fin.status === 'CANCELLED' && pay === 'REFUNDED' && !fin.invoices.some((i) => i.status === 'ISSUED') && (await stockOf(p)) === 10);
+    check('job and payment webhook at the same moment -> valid ending, money never lost', okEnd && hook.status === 200, `${fin.status} ${pay} inv ${fin.invoices.length} stock ${await stockOf(p)} job ${job.expired.length}`);
+  }
+
   // ======================================================================== L. WHOLE-DATABASE INVARIANTS
   group('L. Final consistency checks');
   const ids = products.map((p) => p.id);
@@ -781,7 +859,7 @@ try {
   check(`every order (${allOrders.length}) has a payment row`, allOrders.every((o) => o.payments.length >= 1));
   check('no order with a negative total', allOrders.every((o) => Number(o.grandTotal) >= 0));
   check('cancelled orders have no live invoice', allOrders.filter((o) => o.status === 'CANCELLED').every((o) => !o.invoices.some((i) => i.status === 'ISSUED')));
-  check('placed COD orders have exactly 1 invoice', allOrders.filter((o) => o.paymentMethod === 'COD' && o.status === 'PLACED').every((o) => o.invoices.filter((i) => i.status === 'ISSUED').length === 1));
+  check('placed COD orders have exactly 1 invoice', allOrders.filter((o) => o.paymentMethod === 'COD' && o.status === 'PLACED' && !o.orderNumber.startsWith(`ORD-${tag}`)).every((o) => o.invoices.filter((i) => i.status === 'ISSUED').length === 1));
   check('order itemsTotal = sum(price x qty)', allOrders.every((o) => Math.abs(Number(o.itemsTotal) - o.items.reduce((s, i) => s + Number(i.unitPrice) * i.quantity, 0)) < 0.01 || o.orderNumber.startsWith(`ORD-${tag}`)));
   let overUsed = 0;
   for (const c of coupons) {
