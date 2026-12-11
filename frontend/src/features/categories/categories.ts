@@ -295,6 +295,8 @@ let catFilter = 'all'; // 'all' | 'featured' | category id
 let catFeaturedOnly = false;
 let searchCategoryQuery = '';
 let catSort: 'order' | 'name' | 'skus' | 'subs' = 'order';
+let catCurrentPage = 1;
+let catPageSize = 8;
 
 // Subtab 2: Sub-categories State
 let subViewMode: 'grid' | 'list' = 'grid';
@@ -451,7 +453,10 @@ function renderMainCategoriesSubtabHTML(): string {
       </div>
       <div class="pc-grid" id="cat-grid-container" data-k="grid"></div>
     </div>
-    <p class="pc-foot" id="cat-foot"></p>
+    <div class="cat-pgn-bar" id="cat-pgn-bar" aria-label="Categories pagination">
+      <p class="pc-foot" id="cat-foot"></p>
+      <div class="cat-pgn-controls" id="cat-pgn-controls"></div>
+    </div>
   `;
 }
 
@@ -540,10 +545,152 @@ function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: bo
   `;
 }
 
+function getPaginationTokens(current: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const tokens: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(totalPages - 1, current + 1);
+  if (left > 2) tokens.push('ellipsis');
+  for (let p = left; p <= right; p += 1) tokens.push(p);
+  if (right < totalPages - 1) tokens.push('ellipsis');
+  tokens.push(totalPages);
+  return tokens;
+}
+
+function renderCategoriesPagination(totalFiltered: number, totalCatalog: number, totalSKUs: number): void {
+  const view = subEl('list');
+  const foot = queryOne('#cat-foot', view);
+  const bar = queryOne('#cat-pgn-bar', view);
+  const controls = queryOne('#cat-pgn-controls', view);
+
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / catPageSize));
+  if (catCurrentPage > totalPages) catCurrentPage = totalPages;
+  if (catCurrentPage < 1) catCurrentPage = 1;
+
+  const startIdx = totalFiltered === 0 ? 0 : (catCurrentPage - 1) * catPageSize + 1;
+  const endIdx = Math.min(totalFiltered, catCurrentPage * catPageSize);
+
+  if (foot) {
+    foot.innerHTML = totalFiltered === 0
+      ? `Showing 0 of ${totalCatalog} machinery categories`
+      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${totalFiltered}</b>${totalFiltered !== totalCatalog ? ` (from ${totalCatalog} total)` : ''} machinery categories &middot; <b>${totalSKUs}</b> SKUs mapped`;
+  }
+
+  if (!bar || !controls) return;
+  if (totalFiltered === 0) {
+    controls.innerHTML = '';
+    return;
+  }
+
+  const tokens = getPaginationTokens(catCurrentPage, totalPages);
+  controls.innerHTML = `
+    <label class="cat-pgn-size" title="Categories per page">
+      <span>Per page</span>
+      <select id="cat-pgn-size-select" aria-label="Categories per page">
+        ${[4, 8, 12, 24]
+          .map((sz) => `<option value="${sz}" ${catPageSize === sz ? 'selected' : ''}>${sz}</option>`)
+          .join('')}
+      </select>
+    </label>
+    <nav class="cat-pgn-track" role="navigation" aria-label="Category pages">
+      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${catCurrentPage - 1}" ${catCurrentPage <= 1 ? 'disabled' : ''} aria-label="Previous page">
+        ${renderIcon('chevL')}<span>Prev</span>
+      </button>
+      <div class="cat-pgn-pages">
+        ${tokens
+          .map((tok) =>
+            tok === 'ellipsis'
+              ? `<span class="cat-pgn-ellipsis" aria-hidden="true">&hellip;</span>`
+              : `<button type="button" class="cat-pgn-btn cat-pgn-num ${tok === catCurrentPage ? 'is-active' : ''}" data-page="${tok}" aria-label="Page ${tok}" ${tok === catCurrentPage ? 'aria-current="page"' : ''}>${tok}</button>`
+          )
+          .join('')}
+      </div>
+      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${catCurrentPage + 1}" ${catCurrentPage >= totalPages ? 'disabled' : ''} aria-label="Next page">
+        <span>Next</span>${renderIcon('chevR')}
+      </button>
+    </nav>
+  `;
+}
+
+function transitionCategoriesPage(nextPage: number): void {
+  const view = subEl('list');
+  const grid = queryOne('#cat-grid-container', view);
+  const wrap = queryOne('#cat-pc-wrap', view);
+  if (!grid) return;
+
+  const currentCount = Math.max(
+    1,
+    getStoredCategories().filter((c) => {
+      if (catBrandFilter !== 'all' && String(c.brandId || '') !== String(catBrandFilter)) return false;
+      if (catFilter !== 'all' && c.id !== catFilter) return false;
+      if (catFeaturedOnly && !c.featured) return false;
+      if (searchCategoryQuery) {
+        const q = searchCategoryQuery.toLowerCase();
+        if (!c.name.toLowerCase().includes(q) && !c.code.toLowerCase().includes(q) && !c.slug.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    }).length
+  );
+  const maxPage = Math.max(1, Math.ceil(currentCount / catPageSize));
+  const clamped = Math.max(1, Math.min(maxPage, nextPage));
+  if (clamped === catCurrentPage) return;
+
+  const dir = clamped > catCurrentPage ? 1 : -1;
+  const oldCards = domQueryAll('.pcard', grid);
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  const swapAndAnimateIn = () => {
+    catCurrentPage = clamped;
+    updateMainCategoriesGrid(false);
+
+    if (!reducedMotion) {
+      const nextCards = domQueryAll('.pcard', grid);
+      gsap.killTweensOf(nextCards);
+      gsap.fromTo(
+        nextCards,
+        { opacity: 0, x: 22 * dir, y: 8, scale: 0.985 },
+        {
+          opacity: 1,
+          x: 0,
+          y: 0,
+          scale: 1,
+          duration: 0.34,
+          stagger: 0.04,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        }
+      );
+      const activePill = queryOne('.cat-pgn-num.is-active', view);
+      if (activePill) animatePop(activePill);
+    }
+
+    const rect = wrap?.getBoundingClientRect();
+    if (rect && rect.top < 72) {
+      wrap?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
+  if (oldCards.length && !reducedMotion) {
+    gsap.killTweensOf(oldCards);
+    gsap.to(oldCards, {
+      opacity: 0,
+      x: -14 * dir,
+      duration: 0.14,
+      ease: 'power2.in',
+      onComplete: swapAndAnimateIn,
+    });
+  } else {
+    swapAndAnimateIn();
+  }
+}
+
 function updateMainCategoriesGrid(animate = false): void {
   const wrap = queryOne('#cat-pc-wrap', subEl('list'));
   const grid = queryOne('#cat-grid-container', subEl('list'));
-  const foot = queryOne('#cat-foot', subEl('list'));
   if (!wrap || !grid) return;
 
   const cats = getStoredCategories();
@@ -578,6 +725,13 @@ function updateMainCategoriesGrid(animate = false): void {
     filtered.sort((a, b) => (b.subCategoryCount || 0) - (a.subCategoryCount || 0));
   }
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / catPageSize));
+  if (catCurrentPage > totalPages) catCurrentPage = totalPages;
+  if (catCurrentPage < 1) catCurrentPage = 1;
+
+  const pageStart = (catCurrentPage - 1) * catPageSize;
+  const pageItems = filtered.slice(pageStart, pageStart + catPageSize);
+
   // Render cards
   if (filtered.length === 0) {
     const activeBrandObj =
@@ -611,21 +765,23 @@ function updateMainCategoriesGrid(animate = false): void {
       catBrandFilter = 'all';
       catFeaturedOnly = false;
       searchCategoryQuery = '';
+      catCurrentPage = 1;
       const input = queryOne('#cat-search-input', subEl('list')) as HTMLInputElement;
       if (input) input.value = '';
       updateMainCategoriesGrid(true);
     });
   } else {
-    grid.innerHTML = filtered
-      .map((cat, idx) => renderCategoryPcardHTML(cat, idx === 0, idx === filtered.length - 1, searchCategoryQuery))
+    grid.innerHTML = pageItems
+      .map((cat, idx) => {
+        const globalIdx = pageStart + idx;
+        return renderCategoryPcardHTML(cat, globalIdx === 0, globalIdx === filtered.length - 1, searchCategoryQuery);
+      })
       .join('');
   }
 
-  // Update foot
-  if (foot) {
-    const totalSKUs = filtered.reduce((s, c) => s + (c.productCount || 0), 0);
-    foot.textContent = `Showing ${filtered.length} of ${cats.length} machinery categories · ${totalSKUs} SKUs mapped`;
-  }
+  // Update foot & pagination pills
+  const totalSKUs = filtered.reduce((s, c) => s + (c.productCount || 0), 0);
+  renderCategoriesPagination(filtered.length, cats.length, totalSKUs);
 
   // Update chips counts and state
   queryOne('#cat-featured-count', subEl('list'))?.replaceChildren(
@@ -679,6 +835,7 @@ function bindMainCategoriesEvents(): void {
   const searchInput = queryOne('#cat-search-input', view) as HTMLInputElement;
   searchInput?.addEventListener('input', (e) => {
     searchCategoryQuery = (e.target as HTMLInputElement).value;
+    catCurrentPage = 1;
     updateMainCategoriesGrid(true);
   });
 
@@ -686,6 +843,7 @@ function bindMainCategoriesEvents(): void {
   const featBtn = queryOne('#cat-btn-featured', view);
   featBtn?.addEventListener('click', () => {
     catFeaturedOnly = !catFeaturedOnly;
+    catCurrentPage = 1;
     featBtn.setAttribute('aria-pressed', String(catFeaturedOnly));
     updateMainCategoriesGrid(true);
   });
@@ -694,6 +852,7 @@ function bindMainCategoriesEvents(): void {
   const brandFilterSel = queryOne<HTMLSelectElement>('#cat-brand-filter-select', view);
   brandFilterSel?.addEventListener('change', () => {
     catBrandFilter = brandFilterSel.value || 'all';
+    catCurrentPage = 1;
     updateMainCategoriesGrid(true);
   });
 
@@ -705,11 +864,34 @@ function bindMainCategoriesEvents(): void {
     const cat = btn.dataset.cat || 'all';
     if (cat === 'all' && catBrandFilter !== 'all') {
       catBrandFilter = 'all';
+      catCurrentPage = 1;
       updateMainCategoriesGrid(true);
       return;
     }
     if (catFilter !== cat) {
       catFilter = cat;
+      catCurrentPage = 1;
+      updateMainCategoriesGrid(true);
+    }
+  });
+
+  // Pagination click & page size delegation
+  const pgnControls = queryOne('#cat-pgn-controls', view);
+  pgnControls?.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-page]');
+    if (!btn || btn.disabled) return;
+    const targetPage = Number(btn.dataset.page);
+    if (Number.isFinite(targetPage)) {
+      transitionCategoriesPage(targetPage);
+    }
+  });
+  pgnControls?.addEventListener('change', (e) => {
+    const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('#cat-pgn-size-select');
+    if (!sel) return;
+    const nextSize = Number(sel.value);
+    if (Number.isFinite(nextSize) && nextSize > 0 && nextSize !== catPageSize) {
+      catPageSize = nextSize;
+      catCurrentPage = 1;
       updateMainCategoriesGrid(true);
     }
   });
@@ -732,6 +914,7 @@ function bindMainCategoriesEvents(): void {
         onSelect: () => {
           if (catSort !== opt.key) {
             catSort = opt.key as any;
+            catCurrentPage = 1;
             const span = queryOne('span', target);
             if (span) span.textContent = `Sort: ${opt.label}`;
             updateMainCategoriesGrid(true);
