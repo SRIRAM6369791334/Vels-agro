@@ -345,12 +345,18 @@ export async function refresh({ refreshToken }) {
   return tokens(session.customerId, session.id, next);
 }
 
-export async function logout(current, { pushToken }) {
+export async function logout(current, { pushToken, allDevices = false }) {
   await getPrisma().$transaction(async (tx) => {
+    // allDevices: sign out every phone of this customer (all sessions revoked)
     await tx.customerSession.updateMany({
-      where: { id: current.sessionId, customerId: current.id },
+      where: allDevices
+        ? { customerId: current.id, revokedAt: null }
+        : { id: current.sessionId, customerId: current.id },
       data: { revokedAt: new Date() },
     });
+    if (allDevices) {
+      await tx.customerDevice.updateMany({ where: { customerId: current.id }, data: { isActive: false } });
+    }
     if (pushToken) {
       await tx.customerDevice.updateMany({ where: { pushToken, customerId: current.id }, data: { isActive: false } });
     }

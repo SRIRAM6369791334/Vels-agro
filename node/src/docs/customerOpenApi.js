@@ -231,7 +231,7 @@ export const customerOpenApi = {
     '/auth/logout': {
       post: operation(LOGIN, 'API-C007', 'Logout', ACCESS, {
         requestBody: body(schema.logoutSchema, {}),
-        note: 'Send `pushToken` to stop notifications on this device.',
+        note: 'Send `pushToken` to stop notifications on this device. Send `allDevices: true` to sign out from every device.',
       }),
     },
     '/me': {
@@ -340,12 +340,15 @@ export const customerOpenApi = {
       }),
     },
     '/coupons': {
-      get: operation(COUPONS, 'API-C037', 'List active customer coupons', PUBLIC),
+      get: operation(COUPONS, 'API-C037', 'List active customer coupons', PUBLIC, {
+        note: 'Each coupon also has the app names: `type` (percent / flat / freeShipping), `value`, `minOrder`, `maxDiscount`, `validTill`.',
+      }),
     },
     '/checkout/quote': {
       post: operation(ORDERS, 'API-C038', 'Calculate checkout quote with GST & shipping', ACCESS, {
         requestBody: body(orderSchema.checkoutQuoteSchema, { addressId: 1, couponCode: 'VELS100', paymentMethod: 'ONLINE' }),
-        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '422 COUPON_INVALID'],
+        errors: ['404 NOT_FOUND', '409 CART_EMPTY', '409 OUT_OF_STOCK', '422 COUPON_INVALID', '422 VALIDATION_FAILED'],
+        note: 'A FREE_SHIPPING coupon makes `shippingCharge` 0 and returns the saved amount in `shippingDiscount`. `codAvailable` is false when any cart product has COD switched off (`codUnavailableItems`). Place order also accepts `billingAddressId` and `gstin` for a GST invoice.',
       }),
     },
     '/orders': {
@@ -354,6 +357,8 @@ export const customerOpenApi = {
           { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } },
           { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
           { name: 'status', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'filter', in: 'query', required: false, schema: { type: 'string', enum: ['all', 'active', 'delivered', 'closed'], default: 'all' }, description: 'App Orders tabs. Closed = cancelled, returned or delivery failed' },
+          { name: 'q', in: 'query', required: false, schema: { type: 'string', maxLength: 60 }, description: 'Search by order number, product name or part number' },
         ],
       }),
       post: operation(ORDERS, 'API-C039', 'Place order (ONLINE or COD) and reserve stock', ACCESS, {
@@ -404,6 +409,7 @@ export const customerOpenApi = {
       get: operation(ORDERS, 'API-C043', 'Get order detail, items, payments & status history', ACCESS, {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
         errors: ['404 NOT_FOUND'],
+        note: 'Mobile app fields: `appStatus` (placed, paymentConfirmed, processing, packed, shipped, outForDelivery, delivered, cancelled, returnRequested, returned, deliveryFailed), `timeline[]` (7 steps), `canCancel`, `canReturn`, `returnWindowEndsAt`, `shipment`, `returnRequest`, `billingAddress`, `gstin`, `summary` (app PriceSummary), `payment.appStatus` (pending / success / failed / refunded), `payment.appMethod` (upi / card / netBanking / cod), `items[].imageUrl`, `items[].reviewed`.',
       }),
     },
     '/orders/{id}/cancel': {

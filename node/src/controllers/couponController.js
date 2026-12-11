@@ -54,6 +54,12 @@ export function serializeCoupon(row, { includeAdminRelations = false } = {}) {
     discountValue: round2(row.discountValue),
     minOrderAmount: round2(row.minOrderAmount),
     maxDiscountAmount: row.maxDiscountAmount != null ? round2(row.maxDiscountAmount) : null,
+    // Mobile app names (Coupon model: type percent | flat | freeShipping, value, minOrder, maxDiscount, validTill)
+    type: row.discountType === 'PERCENT' ? 'percent' : row.discountType === 'FREE_SHIPPING' ? 'freeShipping' : 'flat',
+    value: round2(row.discountValue),
+    minOrder: round2(row.minOrderAmount),
+    maxDiscount: row.maxDiscountAmount != null ? round2(row.maxDiscountAmount) : null,
+    validTill: new Date(row.endsAt).toISOString(),
     audience: row.audience,
     customerId: row.customerId ? Number(row.customerId) : null,
     partnerId: row.partnerId ? Number(row.partnerId) : null,
@@ -198,7 +204,9 @@ export async function evaluateCoupon(
   }
 
   const val = round2(coupon.discountValue);
-  let discountAmount = coupon.discountType === 'PERCENT' ? round2((eligibleSubtotal * val) / 100) : val;
+  const freeShipping = coupon.discountType === 'FREE_SHIPPING';
+  // FREE_SHIPPING takes nothing off the items; checkout makes the shipping charge 0.
+  let discountAmount = freeShipping ? 0 : coupon.discountType === 'PERCENT' ? round2((eligibleSubtotal * val) / 100) : val;
   if (coupon.maxDiscountAmount != null) {
     discountAmount = Math.min(discountAmount, round2(coupon.maxDiscountAmount));
   }
@@ -215,6 +223,7 @@ export async function evaluateCoupon(
     eligibleSubtotal,
     cartSubtotal: totalCartSubtotal,
     discountAmount,
+    freeShipping,
     finalTotal,
     coupon: serializeCoupon(coupon),
   };
@@ -438,6 +447,9 @@ export async function updateCoupon(req, res) {
     const effectiveValue = body.discountValue ?? Number(existing.discountValue);
     if (effectiveType === 'PERCENT' && effectiveValue > 100) {
       return sendError(res, 422, 'Percentage discount cannot exceed 100%.');
+    }
+    if (effectiveType !== 'FREE_SHIPPING' && !(effectiveValue > 0)) {
+      return sendError(res, 422, 'Discount value must be greater than 0.');
     }
 
     const effectiveStart = body.startsAt ? new Date(body.startsAt) : new Date(existing.startsAt);

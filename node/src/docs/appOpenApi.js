@@ -444,6 +444,7 @@ export const appOpenApi = {
       get: {
         tags: ['Storefront'],
         summary: 'Combined storefront home payload (banners, brands, categories with live productCount, featured, new arrivals, coupons)',
+        description: 'Also returns `dealsOfDay` (live Deals of the Day, biggest discount first) and `dealsEndAt` for the countdown. Banners carry `cta`, brands carry `tagline`.',
         security: PUBLIC,
         responses: {
           200: { description: 'Storefront home payload returned cleanly' },

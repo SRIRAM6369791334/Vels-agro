@@ -99,3 +99,17 @@ export const adminUpdateReturnSchema = z
     message: 'Refund reference (Razorpay refund id / UTR) is required',
   })
   .refine((v) => v.status !== 'REJECTED' || Boolean(v.note), { path: ['note'], message: 'Give a reason for rejecting' });
+
+// Admin: Machine Finder details
+const machineFields = {
+  make: z.string().trim().min(1).max(60),
+  model: z.string().trim().min(1).max(80),
+  type: z.string().trim().max(40).nullable().optional(),
+  years: z.string().trim().max(30).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+  isActive: z.boolean().optional(),
+};
+export const adminCreateMachineSchema = z.strictObject(machineFields);
+export const adminUpdateMachineSchema = z
+  .strictObject({ ...machineFields, make: machineFields.make.optional(), model: machineFields.model.optional() })
+  .refine((v) => Object.keys(v).length > 0, 'Send at least one field');

@@ -48,6 +48,7 @@ export function serializeBanner(row) {
     imageHeight: row.imageHeight,
     imageSizeBytes: row.imageSizeBytes ?? null,
     buttonText: row.buttonText ?? null,
+    cta: row.buttonText ?? null, // app PromoBanner.cta
     linkType: row.linkType,
     linkTargetId: row.linkTargetId ?? null,
     deepLink: row.deepLink ?? null,

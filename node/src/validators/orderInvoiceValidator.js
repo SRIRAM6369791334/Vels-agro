@@ -81,6 +81,9 @@ export const customerOrdersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   status: z.enum(['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED']).optional(),
+  // App Orders tabs + search box
+  filter: z.enum(['all', 'active', 'delivered', 'closed']).default('all'),
+  q: z.string().trim().max(60).optional(),
 });
 
 export const adminOrderTransitionSchema = z.strictObject({

@@ -1,7 +1,7 @@
 import { getPrisma } from '../config/prismaClient.js';
 import { ApiError } from '../utils/customerResponse.js';
 import { createNotification, pushStored } from './notificationService.js';
-import { machineNamesOf, parseMachine } from '../utils/machineModels.js';
+import { machineNamesOf, machineSlug, parseMachine } from '../utils/machineModels.js';
 
 /**
  * Small catalogue helpers that only the mobile app needs:
@@ -54,21 +54,90 @@ export async function searchSuggestions(q, prisma = getPrisma()) {
 const MACHINE_CACHE_TTL_MS = 5 * 60 * 1000;
 const machineCache = { value: null, expiresAt: 0 };
 
-/** Machine models for the Machine Finder screen (cached 5 minutes). */
+export function clearMachineCache() {
+  machineCache.value = null;
+  machineCache.expiresAt = 0;
+}
+
+/**
+ * Machine models for the Machine Finder screen (cached 5 minutes).
+ * Names come from products; make / type / years come from machine_models when the admin added them.
+ */
 export async function listMachineModels(prisma = getPrisma()) {
   if (machineCache.value && machineCache.expiresAt > Date.now()) return machineCache.value;
-  const rows = await prisma.product.findMany({
-    where: { deletedAt: null, isActive: true },
-    select: { modelCode: true, compatibleModels: true },
-  });
+  const [rows, details] = await Promise.all([
+    prisma.product.findMany({
+      where: { deletedAt: null, isActive: true },
+      select: { modelCode: true, compatibleModels: true },
+    }),
+    typeof prisma.machineModel?.findMany === 'function'
+      ? prisma.machineModel.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] })
+      : [],
+  ]);
   const counts = new Map();
   for (const r of rows) for (const n of machineNamesOf(r)) counts.set(n, (counts.get(n) ?? 0) + 1);
+  const bySlug = new Map(details.map((d, i) => [d.slug, { ...d, order: i }]));
+
   const value = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, productCount]) => ({ ...parseMachine(name), type: null, years: null, productCount }));
+    .map(([name, productCount]) => {
+      const base = parseMachine(name);
+      const d = bySlug.get(base.id);
+      return {
+        ...base,
+        ...(d && { make: d.make, model: d.model, label: `${d.make} ${d.model}` }),
+        type: d?.type ?? null,
+        years: d?.years ?? null,
+        productCount,
+        _order: d ? d.order : Number.MAX_SAFE_INTEGER,
+      };
+    })
+    .sort((a, b) => a._order - b._order || b.productCount - a.productCount || a.name.localeCompare(b.name))
+    .map(({ _order, ...m }) => m);
   machineCache.value = value;
   machineCache.expiresAt = Date.now() + MACHINE_CACHE_TTL_MS;
   return value;
+}
+
+// Admin: machine details used by the Machine Finder ------------------------------------
+
+function serializeMachineModel(m) {
+  return {
+    id: Number(m.id), slug: m.slug, make: m.make, model: m.model, label: `${m.make} ${m.model}`,
+    type: m.type ?? null, years: m.years ?? null, sortOrder: m.sortOrder, isActive: Boolean(m.isActive),
+  };
+}
+
+export async function adminListMachineModels(prisma = getPrisma()) {
+  const rows = await prisma.machineModel.findMany({ orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] });
+  return rows.map(serializeMachineModel);
+}
+
+export async function adminSaveMachineModel(id, input, prisma = getPrisma()) {
+  const data = { ...input };
+  if (data.make !== undefined || data.model !== undefined) {
+    const current = id ? await prisma.machineModel.findUnique({ where: { id: BigInt(id) } }) : null;
+    if (id && !current) throw Object.assign(new Error('Machine model not found.'), { statusCode: 404 });
+    // slug must match how products name the machine: "<make> <model>"
+    data.slug = machineSlug(`${data.make ?? current.make} ${data.model ?? current.model}`);
+  }
+  try {
+    const row = id
+      ? await prisma.machineModel.update({ where: { id: BigInt(id) }, data })
+      : await prisma.machineModel.create({ data });
+    clearMachineCache();
+    return serializeMachineModel(row);
+  } catch (err) {
+    if (err?.code === 'P2002') throw Object.assign(new Error('This machine already exists.'), { statusCode: 409 });
+    if (err?.code === 'P2025') throw Object.assign(new Error('Machine model not found.'), { statusCode: 404 });
+    throw err;
+  }
+}
+
+export async function adminDeleteMachineModel(id, prisma = getPrisma()) {
+  const removed = await prisma.machineModel.deleteMany({ where: { id: BigInt(id) } });
+  if (removed.count === 0) throw Object.assign(new Error('Machine model not found.'), { statusCode: 404 });
+  clearMachineCache();
+  return { id: Number(id), deleted: true };
 }
 
 /** Accepts a machine id ("kubota-spv-6md") or name and returns the stored name, or null. */

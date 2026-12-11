@@ -106,7 +106,7 @@ export const registerSchema = z
 
 export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).max(200) });
 
-export const logoutSchema = z.strictObject({ pushToken: text(1, 255).optional() });
+export const logoutSchema = z.strictObject({ pushToken: text(1, 255).optional(), allDevices: z.boolean().optional() });
 
 const optionalUpper = (re, message) =>
   z

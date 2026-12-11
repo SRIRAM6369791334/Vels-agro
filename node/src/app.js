@@ -41,6 +41,7 @@ import { handleRazorpayWebhook } from './services/orderService.js';
 import { handleCourierWebhook } from './services/courierService.js';
 import adminReviewRoutes from './routes/adminReviewRoutes.js';
 import adminReturnRoutes from './routes/adminReturnRoutes.js';
+import adminMachineModelRoutes from './routes/adminMachineModelRoutes.js';
 
 const app = express();
 
@@ -310,6 +311,7 @@ app.use('/api/v1/admin/products', adminProductRoutes);
 app.use('/api/v1/admin/coupons', adminCouponRoutes);
 app.use('/api/v1/admin/reviews', adminReviewRoutes);
 app.use('/api/v1/admin/returns', adminReturnRoutes);
+app.use('/api/v1/admin/machine-models', adminMachineModelRoutes);
 app.use('/api/v1/admin', adminOrderRoutes);
 app.use('/api/v1/admin', auditRoutes);
 

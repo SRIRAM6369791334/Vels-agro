@@ -158,8 +158,22 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
           gatewayPaymentId: latestPayment.gatewayPaymentId ?? null,
           gatewayMethod: latestPayment.gatewayMethod ?? null,
           paidAt: latestPayment.paidAt ? new Date(latestPayment.paidAt).toISOString() : null,
+          // App names: PaymentStatus pending | success | failed | refunded, PaymentMethod upi | card | netBanking | cod
+          appStatus: APP_PAYMENT_STATUS[latestPayment.status] ?? 'pending',
+          appMethod: appPaymentMethod(latestPayment),
+          transactionId: latestPayment.gatewayPaymentId ?? null,
         }
       : null,
+    // App PriceSummary
+    summary: {
+      mrpTotal: round2(order.itemsMrpTotal),
+      itemsTotal: round2(order.itemsTotal),
+      couponDiscount: round2(order.couponDiscountTotal),
+      shipping: round2(order.shippingCharge),
+      gstIncluded: round2(order.taxTotal),
+      codFee: 0,
+      total: round2(order.grandTotal),
+    },
     invoice: includeInvoices ? serializeInvoice(activeInvoice) : null,
     items: Array.isArray(order.items)
       ? order.items.map((it) => ({
@@ -203,6 +217,19 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
     // Mobile app view: app status, timeline, cancel/return flags, shipment, return request
     ...(Array.isArray(order.shipments) || Array.isArray(order.returnRequests) ? appOrderFields(order) : {}),
   };
+}
+
+const APP_PAYMENT_STATUS = {
+  PAID: 'success', COD_COLLECTED: 'success', FAILED: 'failed', REFUNDED: 'refunded',
+  PENDING: 'pending', CREATED: 'pending', COD_PENDING: 'pending',
+};
+
+function appPaymentMethod(p) {
+  if (p.method === 'COD') return 'cod';
+  const m = String(p.gatewayMethod ?? '').toLowerCase();
+  if (m === 'card' || m === 'emi') return 'card';
+  if (m === 'netbanking') return 'netBanking';
+  return 'upi';
 }
 
 function orderItemImage(item) {
@@ -331,7 +358,14 @@ async function computeQuoteInternal(db, customerId, { addressId, couponCode, pay
     };
   });
 
-  const { shippingCharge, shippingRateSource } = computeShipping(cartState.itemsTotal, totalWeightKg, address.state);
+  const shipping = computeShipping(cartState.itemsTotal, totalWeightKg, address.state);
+  let { shippingCharge, shippingRateSource } = shipping;
+  let shippingDiscount = 0;
+  if (appliedCoupon?.discountType === 'FREE_SHIPPING' && shippingCharge > 0) {
+    shippingDiscount = shippingCharge;
+    shippingCharge = 0;
+    shippingRateSource = 'FREE_COUPON';
+  }
   // Products can switch off Cash on Delivery (app shows "COD available" per product).
   const codBlocked = cartState.items
     .filter((i) => i.isAvailable && i.product && i.product.codAvailable === false)
@@ -368,6 +402,8 @@ async function computeQuoteInternal(db, customerId, { addressId, couponCode, pay
       couponCode: appliedCoupon?.code ?? null,
       couponDiscount: couponDiscountTotal,
       shippingCharge,
+      shippingDiscount,
+      freeShipping: shippingCharge === 0,
       shippingRateSource,
       taxIncluded: taxTotal,
       grandTotal,
@@ -710,7 +746,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
           couponId: BigInt(appliedCoupon.id),
           customerId: BigInt(customerId),
           orderId: createdOrder.id,
-          discountAmount: quote.couponDiscount,
+          discountAmount: round2(quote.couponDiscount + (quote.shippingDiscount ?? 0)),
         },
       });
     }
@@ -1043,10 +1079,39 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
   return { handled: true, event: eventName, ignored: true };
 }
 
-export async function listCustomerOrders(customerId, { page = 1, limit = 20, status } = {}, prisma = getPrisma()) {
+const OPEN_RETURN_STATUSES = ['REQUESTED', 'APPROVED', 'PICKED_UP', 'RECEIVED', 'REFUNDED', 'REPLACED'];
+
+export async function listCustomerOrders(customerId, { page = 1, limit = 20, status, filter = 'all', q } = {}, prisma = getPrisma()) {
+  const and = [];
+  // App tabs: Active = still moving, Delivered, Closed = cancelled / returned / RTO
+  if (filter === 'active') {
+    and.push({ status: { in: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED'] } });
+    and.push({ NOT: { shipments: { some: { status: { in: ['RTO', 'RTO_DELIVERED', 'LOST', 'DAMAGED'] } } } } });
+  } else if (filter === 'delivered') {
+    and.push({ status: 'DELIVERED' }, { NOT: { returnRequests: { some: { status: { in: OPEN_RETURN_STATUSES } } } } });
+  } else if (filter === 'closed') {
+    and.push({
+      OR: [
+        { status: 'CANCELLED' },
+        { returnRequests: { some: { status: { in: OPEN_RETURN_STATUSES } } } },
+        { shipments: { some: { status: { in: ['RTO', 'RTO_DELIVERED', 'LOST', 'DAMAGED'] } } } },
+      ],
+    });
+  }
+  const text = String(q ?? '').trim();
+  if (text) {
+    and.push({
+      OR: [
+        { orderNumber: { contains: text.toUpperCase() } },
+        { items: { some: { productName: { contains: text } } } },
+        { items: { some: { partNumber: { contains: text } } } },
+      ],
+    });
+  }
   const where = {
     customerId: BigInt(customerId),
     ...(status ? { status } : {}),
+    ...(and.length && { AND: and }),
   };
   const skip = (page - 1) * limit;
   const [total, rows] = await Promise.all([

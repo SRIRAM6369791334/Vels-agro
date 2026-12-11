@@ -22,10 +22,15 @@ const PREF_FOR_TYPE = {
 
 const DEFAULT_PREFS = { orderUpdates: true, offers: true, stockAlerts: true, accountAlerts: true };
 
+// The app knows 5 kinds (NotificationKind: order, payment, shipment, offer, account).
+const APP_KIND = { ORDER: 'order', PAYMENT: 'payment', SHIPMENT: 'shipment', OFFER: 'offer', STOCK: 'offer', ACCOUNT: 'account' };
+
 function serialize(n) {
   return {
     id: Number(n.id),
     type: n.type,
+    kind: APP_KIND[n.type] ?? 'account',
+    orderId: n.referenceType === 'ORDER' && n.referenceId != null ? Number(n.referenceId) : null,
     title: n.title,
     body: n.body,
     referenceType: n.referenceType ?? null,

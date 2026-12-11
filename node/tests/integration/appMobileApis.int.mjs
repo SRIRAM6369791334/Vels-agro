@@ -126,6 +126,11 @@ after(async () => {
     await prisma.invoice.deleteMany({ where: orderFilter });
     await prisma.order.deleteMany({ where: { customerId: { in: customers } } }); // cascades items, shipments, events
     await prisma.customer.deleteMany({ where: { id: { in: customers } } }); // cascades sessions, reviews, alerts, notifications
+    await prisma.couponRedemption.deleteMany({ where: { coupon: { code: { startsWith: `FS${tag}`.toUpperCase() } } } });
+    await prisma.coupon.deleteMany({ where: { code: { startsWith: `FS${tag}`.toUpperCase() } } });
+    await prisma.machineModel.deleteMany({ where: { slug: { contains: tag } } });
+    await prisma.cartItem.deleteMany({ where: { customerId: { in: customers } } });
+    await prisma.customerAddress.deleteMany({ where: { customerId: { in: customers } } });
     await prisma.product.deleteMany({ where: { sku: { startsWith: `SKU-${tag}` } } });
     await prisma.category.deleteMany({ where: { id: ids.category } });
   } finally {
@@ -406,5 +411,74 @@ describe('mobile app APIs on the real test database', () => {
     assert.equal(r.status, 200);
     assert.ok(r.body.data.faqs.length >= 5);
     assert.ok(r.body.data.returns.reasons.includes('Wrong item delivered'));
+  });
+  it('free-shipping coupon: shipping becomes 0 in the quote, coupon has app names', async () => {
+    const addr = await prisma.customerAddress.create({
+      data: { customerId: ids.other.id, fullName: 'Other Person', phone: '+919800000002', pincode: '625001', addressLine: '1 Main Rd', area: 'Town', cityDistrict: 'Madurai', state: 'Tamil Nadu' },
+    });
+    const code = `FS${tag}`.toUpperCase();
+    await prisma.coupon.create({
+      data: { code, title: 'Free delivery', discountType: 'FREE_SHIPPING', discountValue: 0, startsAt: new Date(Date.now() - 60000), endsAt: new Date(Date.now() + 86400000) },
+    });
+    await prisma.product.update({ where: { id: ids.inStock.id }, data: { maxPerOrder: 10 } });
+    assert.equal((await api('POST', '/customer/cart/items', { token: ids.other.token, body: { productId: Number(ids.inStock.id), quantity: 1 } })).status, 201);
+
+    const plain = await api('POST', '/customer/checkout/quote', { token: ids.other.token, body: { addressId: Number(addr.id) } });
+    assert.equal(plain.status, 200);
+    assert.ok(plain.body.data.shippingCharge > 0, 'normal shipping below 2000');
+    const free = await api('POST', '/customer/checkout/quote', { token: ids.other.token, body: { addressId: Number(addr.id), couponCode: code } });
+    assert.equal(free.status, 200);
+    assert.equal(free.body.data.shippingCharge, 0);
+    assert.equal(free.body.data.shippingDiscount, plain.body.data.shippingCharge);
+    assert.equal(free.body.data.couponDiscount, 0);
+    assert.equal(free.body.data.grandTotal, plain.body.data.grandTotal - plain.body.data.shippingCharge);
+
+    const list = await api('GET', '/customer/coupons', { token: ids.other.token });
+    const c = (list.body.data.items ?? list.body.data).find((x) => x.code === code);
+    assert.equal(c.type, 'freeShipping');
+    assert.ok(c.validTill);
+  });
+
+  it('machine finder: admin details (make / type / years) merge into the list', async () => {
+    const { adminSaveMachineModel, clearMachineCache } = await import('../../src/services/appCatalogService.js');
+    await prisma.product.update({ where: { id: ids.inStock.id }, data: { compatibleModels: `Kubota NSP${tag}` } });
+    clearMachineCache();
+    await adminSaveMachineModel(null, { make: 'Kubota', model: `NSP${tag}`, type: 'Rice Transplanter', years: '2015–2024' });
+    const m = await api('GET', '/customer/catalog/machines');
+    const hit = m.body.data.find((x) => x.id === `kubota-nsp${tag}`);
+    assert.deepEqual([hit.make, hit.type, hit.years], ['Kubota', 'Rice Transplanter', '2015–2024']);
+  });
+
+  it('order detail: app payment status / method and price summary', async () => {
+    const r = await api('GET', `/customer/orders/${ids.delivered.id}`, { token: ids.kumar.token });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.payment.appMethod, 'cod');
+    assert.ok(['pending', 'success'].includes(r.body.data.payment.appStatus));
+    assert.equal(r.body.data.summary.total, 450);
+    assert.equal(r.body.data.summary.codFee, 0);
+  });
+  it('orders list: app tabs and search', async () => {
+    const all = await api('GET', '/customer/orders?filter=all', { token: ids.kumar.token });
+    assert.equal(all.status, 200);
+    const closed = await api('GET', '/customer/orders?filter=closed', { token: ids.kumar.token });
+    assert.ok(closed.body.data.items.every((o) => ['cancelled', 'returned', 'returnRequested', 'deliveryFailed'].includes(o.appStatus)));
+    assert.ok(closed.body.data.items.some((o) => o.appStatus === 'returned'), 'refunded return shows in Closed');
+    const delivered = await api('GET', '/customer/orders?filter=delivered', { token: ids.kumar.token });
+    assert.ok(delivered.body.data.items.every((o) => o.appStatus === 'delivered'));
+    const byName = await api('GET', `/customer/orders?q=${encodeURIComponent(`Claw RH ${tag}`)}`, { token: ids.kumar.token });
+    assert.equal(byName.body.data.meta.total, all.body.data.meta.total, 'every kumar order has the RH claw');
+    const byNumber = await api('GET', `/customer/orders?q=${ids.delivered.orderNumber.slice(-8)}`, { token: ids.kumar.token });
+    assert.equal(byNumber.body.data.meta.total, 1);
+  });
+
+  it('logout from all devices revokes every session', async () => {
+    const extra = await prisma.customerSession.create({
+      data: { customerId: ids.other.id, refreshTokenHash: crypto.randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 3600_000) },
+    });
+    const r = await api('POST', '/customer/auth/logout', { token: ids.other.token, body: { allDevices: true } });
+    assert.equal(r.status, 200);
+    const live = await prisma.customerSession.count({ where: { customerId: ids.other.id, revokedAt: null } });
+    assert.equal(live, 0);
+    assert.ok(extra.id);
   });
 });

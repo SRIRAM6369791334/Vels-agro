@@ -45,6 +45,7 @@ export function serializeBrand(row, { includeCategories = false, productCounts =
     origin: row.origin ?? null,
     tier: row.tier || 'OEM',
     description: row.description ?? null,
+    tagline: row.description ? String(row.description).split(/(?<=[.!?])\s/)[0].slice(0, 80) : null, // app Brand.tagline
     imageUrl: hasUploadedImage ? `/api/v1/brands/${numericId}/image?v=${version}` : row.imageUrl ?? null,
     hasUploadedImage,
     imageMime: row.imageMime ?? null,

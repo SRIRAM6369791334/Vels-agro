@@ -48,8 +48,9 @@ export const createCouponSchema = z
       .transform((v) => v.toUpperCase()),
     title: z.string().trim().min(2).max(150),
     description: z.string().trim().max(255).nullable().optional(),
-    discountType: z.enum(['FLAT', 'PERCENT']),
-    discountValue: z.coerce.number().positive('Discount value must be greater than 0'),
+    discountType: z.enum(['FLAT', 'PERCENT', 'FREE_SHIPPING']),
+    // FREE_SHIPPING coupons need no value (send 0); FLAT / PERCENT need a value above 0
+    discountValue: z.coerce.number().min(0).default(0),
     minOrderAmount: z.coerce.number().min(0).default(0),
     maxDiscountAmount: z.union([z.coerce.number().positive(), z.null()]).optional(),
     audience: z.enum(['ALL', 'CUSTOMER', 'PARTNER_REFERRALS']).default('ALL'),
@@ -64,6 +65,9 @@ export const createCouponSchema = z
     isActive: z.boolean().default(true),
   })
   .superRefine((data, ctx) => {
+    if (data.discountType !== 'FREE_SHIPPING' && !(data.discountValue > 0)) {
+      ctx.addIssue({ code: 'custom', path: ['discountValue'], message: 'Discount value must be greater than 0' });
+    }
     if (data.discountType === 'PERCENT' && data.discountValue > 100) {
       ctx.addIssue({
         code: 'custom',
@@ -96,8 +100,8 @@ export const updateCouponSchema = z
       .optional(),
     title: z.string().trim().min(2).max(150).optional(),
     description: z.string().trim().max(255).nullable().optional(),
-    discountType: z.enum(['FLAT', 'PERCENT']).optional(),
-    discountValue: z.coerce.number().positive().max(9999999).optional(),
+    discountType: z.enum(['FLAT', 'PERCENT', 'FREE_SHIPPING']).optional(),
+    discountValue: z.coerce.number().min(0).max(9999999).optional(),
     minOrderAmount: z.coerce.number().min(0).max(9999999).optional(),
     maxDiscountAmount: z.union([z.coerce.number().positive().max(9999999), z.null()]).optional(),
     audience: z.enum(['ALL', 'CUSTOMER', 'PARTNER_REFERRALS']).optional(),
