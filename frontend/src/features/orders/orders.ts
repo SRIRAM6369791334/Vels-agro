@@ -82,6 +82,7 @@ import "./payments-shipments.css";
 
 const liveCustomerRegistry = new Map<string, any>();
 let activeOrdersSyncPromise: Promise<void> | null = null;
+let pendingDeepLinkOrderId: string | null = null;
 
 function mapApiStatusToUi(status: ApiOrderItem['status']): string {
   switch (status) {
@@ -174,6 +175,11 @@ async function syncOrdersFromApi(): Promise<void> {
         } else if (I('board')) {
           Mt(false);
         }
+      }
+      if (pendingDeepLinkOrderId && (I('all') || I('board'))) {
+        const targetId = pendingDeepLinkOrderId;
+        pendingDeepLinkOrderId = null;
+        st(targetId);
       }
     } catch {
       // Retain local reference orders cleanly if offline
@@ -2124,10 +2130,16 @@ export const page = {
     if (!(same && n === Re && ze.has(n))) {
       sn(n);
     }
-    cn(n, params[1]);
+    if (params[1] && n !== `returns` && !findOrderById(params[1])) {
+      pendingDeepLinkOrderId = params[1];
+    } else {
+      pendingDeepLinkOrderId = null;
+      cn(n, params[1]);
+    }
     void syncOrdersFromApi();
   },
   leave() {
+    pendingDeepLinkOrderId = null;
     It();
     Wt();
     if (B && z().open) {

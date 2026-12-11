@@ -444,20 +444,47 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
 
       if (appliedCoupon && typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM coupons WHERE id = ${BigInt(appliedCoupon.id)} FOR UPDATE`;
-        if (appliedCoupon.usageLimit && tx.couponRedemption?.count) {
-          const totalUsed = await tx.couponRedemption.count({
-            where: { couponId: BigInt(appliedCoupon.id), releasedAt: null },
-          });
-          if (totalUsed >= appliedCoupon.usageLimit) {
-            throw new ApiError('COUPON_USAGE_LIMIT');
+        // Locking read bypasses stale REPEATABLE READ MVCC snapshots on concurrent checkouts.
+        const lockedRedemptions = await tx.$queryRaw`
+          SELECT id, customer_id AS customerId
+          FROM coupon_redemptions
+          WHERE coupon_id = ${BigInt(appliedCoupon.id)} AND released_at IS NULL
+          FOR UPDATE
+        `;
+        const lockedRows = Array.isArray(lockedRedemptions) ? lockedRedemptions : [];
+        const totalCap = appliedCoupon.usageLimitTotal ?? appliedCoupon.usageLimit ?? null;
+        if (totalCap != null && (lockedRows.length > 0 || tx.couponRedemption?.count)) {
+          const ormUsed = tx.couponRedemption?.count
+            ? await tx.couponRedemption.count({
+                where: { couponId: BigInt(appliedCoupon.id), releasedAt: null },
+              })
+            : 0;
+          const totalUsed = Math.max(lockedRows.length, ormUsed);
+          if (totalUsed >= totalCap) {
+            throw new ApiError(
+              'COUPON_INVALID',
+              [{ field: 'couponCode', message: 'This coupon has reached its maximum usage limit.' }],
+              null,
+              'This coupon has reached its maximum usage limit.'
+            );
           }
         }
-        if (appliedCoupon.perUserLimit && tx.couponRedemption?.count) {
-          const userUsed = await tx.couponRedemption.count({
-            where: { couponId: BigInt(appliedCoupon.id), customerId: BigInt(customerId), releasedAt: null },
-          });
-          if (userUsed >= appliedCoupon.perUserLimit) {
-            throw new ApiError('COUPON_USER_LIMIT');
+        const userCap = appliedCoupon.usageLimitPerCustomer ?? appliedCoupon.perUserLimit ?? null;
+        if (userCap != null && (lockedRows.length > 0 || tx.couponRedemption?.count)) {
+          const lockedUserUsed = lockedRows.filter((r) => String(r.customerId) === String(customerId)).length;
+          const ormUserUsed = tx.couponRedemption?.count
+            ? await tx.couponRedemption.count({
+                where: { couponId: BigInt(appliedCoupon.id), customerId: BigInt(customerId), releasedAt: null },
+              })
+            : 0;
+          const userUsed = Math.max(lockedUserUsed, ormUserUsed);
+          if (userUsed >= userCap) {
+            throw new ApiError(
+              'COUPON_INVALID',
+              [{ field: 'couponCode', message: 'You have already reached the usage limit for this coupon.' }],
+              null,
+              'You have already reached the usage limit for this coupon.'
+            );
           }
         }
       }
