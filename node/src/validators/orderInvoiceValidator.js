@@ -37,6 +37,15 @@ export const placeOrderSchema = z.strictObject({
   paymentMethod: z.enum(['ONLINE', 'COD']).default('ONLINE'),
   quoteHash: z.string().trim().min(8).max(128).optional(),
   notes: z.string().trim().max(255).nullable().optional(),
+  // Mobile app: separate billing address + GST invoice
+  billingAddressId: positiveId.optional(),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'Invalid GSTIN')
+    .nullable()
+    .optional(),
 });
 
 export const verifyPaymentSchema = z

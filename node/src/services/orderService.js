@@ -4,6 +4,8 @@ import { ApiError } from '../utils/customerResponse.js';
 import { sha256 } from '../utils/customerTokens.js';
 import { evaluateCoupon } from '../controllers/couponController.js';
 import { getCart } from './cartWishlistService.js';
+import { appOrderFields } from './orderAppView.js';
+import { cancelProviderOrder } from './shiprocketService.js';
 import {
   createGatewayOrder,
   getRazorpayConfig,
@@ -128,6 +130,18 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
       state: order.shipState,
       pincode: order.shipPincode,
     },
+    billingAddress: order.billingSnapshot ?? {
+      fullName: order.shipName,
+      phone: order.shipPhone,
+      addressLine: order.shipAddressLine,
+      area: order.shipArea,
+      landmark: order.shipLandmark ?? null,
+      cityDistrict: order.shipCityDistrict,
+      state: order.shipState,
+      pincode: order.shipPincode,
+    },
+    billingSameAsShipping: !order.billingSnapshot,
+    gstin: order.buyerGstin ?? null,
     tracking: {
       courierName: order.courierName ?? null,
       trackingNumber: order.trackingNumber ?? null,
@@ -163,6 +177,8 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
           lineTotal: round2(it.lineTotal),
           cancelledQuantity: Number(it.cancelledQuantity || 0),
           returnWindowDays: it.returnWindowDays ?? null,
+          imageUrl: orderItemImage(it),
+          ...(it.review !== undefined && { reviewed: Boolean(it.review) }),
         }))
       : [],
     ...(includeHistory &&
@@ -184,12 +200,40 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
     shippedAt: order.shippedAt ? new Date(order.shippedAt).toISOString() : null,
     deliveredAt: order.deliveredAt ? new Date(order.deliveredAt).toISOString() : null,
     cancelledAt: order.cancelledAt ? new Date(order.cancelledAt).toISOString() : null,
+    // Mobile app view: app status, timeline, cancel/return flags, shipment, return request
+    ...(Array.isArray(order.shipments) || Array.isArray(order.returnRequests) ? appOrderFields(order) : {}),
   };
+}
+
+function orderItemImage(item) {
+  const img = item.product?.images?.[0];
+  if (!img) return null;
+  if (img.imageMime) {
+    const v = img.updatedAt ? new Date(img.updatedAt).getTime() : 0;
+    return `/api/v1/products/images/${Number(img.id)}?v=${v}`;
+  }
+  return img.imageUrl ?? null;
 }
 
 const fullOrderInclude = {
   customer: { select: { id: true, fullName: true, mobile: true, email: true } },
-  items: { orderBy: { id: 'asc' } },
+  items: {
+    orderBy: { id: 'asc' },
+    include: {
+      product: {
+        select: {
+          images: {
+            select: { id: true, imageUrl: true, imageMime: true, updatedAt: true },
+            orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+            take: 1,
+          },
+        },
+      },
+      review: { select: { id: true } },
+    },
+  },
+  shipments: { orderBy: { id: 'desc' }, take: 1 },
+  returnRequests: { orderBy: { id: 'desc' }, take: 1 },
   payments: { orderBy: { id: 'asc' } },
   invoices: { include: { items: { orderBy: { id: 'asc' } } }, orderBy: { id: 'desc' } },
   statusHistory: { orderBy: { createdAt: 'asc' } },
@@ -288,6 +332,18 @@ async function computeQuoteInternal(db, customerId, { addressId, couponCode, pay
   });
 
   const { shippingCharge, shippingRateSource } = computeShipping(cartState.itemsTotal, totalWeightKg, address.state);
+  // Products can switch off Cash on Delivery (app shows "COD available" per product).
+  const codBlocked = cartState.items
+    .filter((i) => i.isAvailable && i.product && i.product.codAvailable === false)
+    .map((i) => ({ productId: Number(i.product.id), name: i.product.name }));
+  if (paymentMethod === 'COD' && codBlocked.length > 0) {
+    throw new ApiError(
+      'VALIDATION_FAILED',
+      [{ field: 'paymentMethod', message: `Cash on Delivery is not available for: ${codBlocked.map((c) => c.name).join(', ')}` }],
+      null,
+      'Cash on Delivery is not available for some items in your cart.',
+    );
+  }
   const grandTotal = round2(Math.max(0, cartState.itemsTotal - couponDiscountTotal + shippingCharge));
 
   const quoteHash = sha256(
@@ -315,7 +371,9 @@ async function computeQuoteInternal(db, customerId, { addressId, couponCode, pay
       shippingRateSource,
       taxIncluded: taxTotal,
       grandTotal,
-      codAvailable: true,
+      codAvailable: codBlocked.length === 0,
+      codUnavailableItems: codBlocked,
+      codFee: 0,
       estimatedDays: address.state === 'Tamil Nadu' || address.state === 'Puducherry' ? 2 : 5,
       items: lines,
     },
@@ -383,15 +441,18 @@ export async function issueOrderInvoice(tx, orderId) {
       sellerGstin,
       supplyState,
       placeOfSupply,
-      billingSnapshot: {
-        name: order.shipName,
-        phone: order.shipPhone,
-        addressLine: order.shipAddressLine,
-        area: order.shipArea,
-        cityDistrict: order.shipCityDistrict,
-        state: order.shipState,
-        pincode: order.shipPincode,
-      },
+      billingSnapshot: order.billingSnapshot
+        ? { ...order.billingSnapshot, name: order.billingSnapshot.fullName, gstin: order.buyerGstin ?? null }
+        : {
+            name: order.shipName,
+            phone: order.shipPhone,
+            addressLine: order.shipAddressLine,
+            area: order.shipArea,
+            cityDistrict: order.shipCityDistrict,
+            state: order.shipState,
+            pincode: order.shipPincode,
+            gstin: order.buyerGstin ?? null,
+          },
       taxableAmount: totalTaxable,
       cgstAmount,
       sgstAmount,
@@ -494,6 +555,26 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
         select: { id: true, referrerPartnerId: true },
       });
 
+      let billingSnapshot = null;
+      if (input.billingAddressId && Number(input.billingAddressId) !== Number(address.id)) {
+        const billing = await tx.customerAddress.findFirst({
+          where: { id: BigInt(input.billingAddressId), customerId: BigInt(customerId), deletedAt: null },
+        });
+        if (!billing) {
+          throw new ApiError('NOT_FOUND', [{ field: 'billingAddressId', message: 'Billing address not found' }]);
+        }
+        billingSnapshot = {
+          fullName: billing.fullName,
+          phone: billing.phone,
+          addressLine: billing.addressLine,
+          area: billing.area,
+          landmark: billing.landmark ?? null,
+          cityDistrict: billing.cityDistrict,
+          state: billing.state,
+          pincode: billing.pincode,
+        };
+      }
+
       const isCod = quote.paymentMethod === 'COD';
       const initialStatus = isCod ? 'PLACED' : 'PAYMENT_PENDING';
       const now = new Date();
@@ -577,6 +658,8 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
         shipState: address.state,
         shipPincode: address.pincode,
         notes: input.notes ?? null,
+        billingSnapshot: billingSnapshot ?? undefined,
+        buyerGstin: input.gstin ?? null,
         paymentDueAt,
         placedAt: now,
         items: {
@@ -1010,6 +1093,22 @@ export async function cancelOrderInternal(tx, order, reason, { actorType, actorI
   if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(currentStatus)) {
     throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${currentStatus}" cannot be cancelled.`);
   }
+  // A shipment that the courier has already picked up cannot be cancelled from here.
+  if (typeof tx.shipment?.findMany === 'function') {
+    const openShipments = await tx.shipment.findMany({
+      where: { orderId: order.id, status: { notIn: ['CANCELLED'] } },
+      select: { id: true, status: true },
+    });
+    if (openShipments.some((sh) => !['CREATED', 'AWB_ASSIGNED', 'PICKUP_SCHEDULED'].includes(sh.status))) {
+      throw new ApiError('NOT_CANCELLABLE', null, null, 'This order has already been picked up by the courier.');
+    }
+    if (openShipments.length > 0) {
+      await tx.shipment.updateMany({
+        where: { id: { in: openShipments.map((sh) => sh.id) } },
+        data: { status: 'CANCELLED' },
+      });
+    }
+  }
 
   for (const item of order.items || []) {
     const restoreQty = Math.max(0, Number(item.quantity) - Number(item.cancelledQuantity || 0));
@@ -1088,7 +1187,7 @@ export async function cancelOrderInternal(tx, order, reason, { actorType, actorI
 }
 
 export async function cancelCustomerOrder(customerId, orderId, reason, prisma = getPrisma()) {
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: BigInt(orderId), customerId: BigInt(customerId) },
       include: { items: true },
@@ -1102,6 +1201,17 @@ export async function cancelCustomerOrder(customerId, orderId, reason, prisma = 
     });
     return serializeOrder(updated, { includeHistory: true });
   });
+  cancelCourierBooking(orderId, prisma);
+  return result;
+}
+
+/** Best effort: tell Shiprocket the order is cancelled (after our DB commit). Never throws. */
+function cancelCourierBooking(orderId, prisma) {
+  if (typeof prisma.shipment?.findMany !== 'function') return;
+  prisma.shipment
+    .findMany({ where: { orderId: BigInt(orderId), status: 'CANCELLED', providerOrderId: { not: null } }, select: { providerOrderId: true } })
+    .then((rows) => Promise.all(rows.map((r) => cancelProviderOrder(r.providerOrderId))))
+    .catch((err) => console.warn('[courier] cancel booking failed:', err?.message));
 }
 
 export async function trackPublicOrder(orderNumber, contact, prisma = getPrisma()) {

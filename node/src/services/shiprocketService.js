@@ -288,6 +288,13 @@ export async function trackAwb(awb) {
   };
 }
 
+/** Cancel a Shiprocket order (before pickup). Uses the Shiprocket order id saved on the shipment. */
+export async function cancelProviderOrder(providerOrderId) {
+  if (!providerOrderId) return false;
+  await call('/orders/cancel', { method: 'POST', body: { ids: [Number(providerOrderId)] } });
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Webhook
 // ---------------------------------------------------------------------------

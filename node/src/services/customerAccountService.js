@@ -8,17 +8,45 @@ import { consumeOtp } from './customerAuthService.js';
 const DAY = 24 * 60 * 60 * 1000;
 
 export async function getProfile(customerId) {
-  const customer = await getPrisma().customer.findUnique({
+  const prisma = getPrisma();
+  const customer = await prisma.customer.findUnique({
     where: { id: customerId },
     include: { referrer: { include: { user: { select: { fullName: true } } } } },
   });
+  const counts = await accountCounts(prisma, customerId);
   return {
     id: Number(customer.id),
     fullName: customer.fullName,
     mobile: customer.mobile,
     email: customer.email,
+    mobileVerified: Boolean(customer.mobileVerifiedAt),
+    emailVerified: Boolean(customer.emailVerifiedAt),
+    memberSince: customer.createdAt ? new Date(customer.createdAt).toISOString() : null,
+    business: customer.gstin || customer.businessName || customer.pan
+      ? {
+          businessName: customer.businessName ?? null,
+          gstin: customer.gstin ?? null,
+          pan: customer.pan ?? null,
+          businessType: customer.businessType ?? null,
+        }
+      : null,
+    counts,
     referredBy: customer.referrer?.user.fullName ?? null,
   };
+}
+
+/** Badges on the app's Account screen. Counts run in parallel and fall back to 0. */
+async function accountCounts(prisma, customerId) {
+  const safe = (fn) => (typeof fn === 'function' ? fn().catch(() => 0) : Promise.resolve(0));
+  const id = BigInt(customerId);
+  const [orders, wishlist, cart, addresses, unreadNotifications] = await Promise.all([
+    safe(prisma.order?.count && (() => prisma.order.count({ where: { customerId: id } }))),
+    safe(prisma.wishlistItem?.count && (() => prisma.wishlistItem.count({ where: { customerId: id } }))),
+    safe(prisma.cartItem?.count && (() => prisma.cartItem.count({ where: { customerId: id } }))),
+    safe(prisma.customerAddress?.count && (() => prisma.customerAddress.count({ where: { customerId: id, deletedAt: null } }))),
+    safe(prisma.customerNotification?.count && (() => prisma.customerNotification.count({ where: { customerId: id, readAt: null } }))),
+  ]);
+  return { orders, wishlist, cart, addresses, unreadNotifications };
 }
 
 export async function updateProfile(customerId, changes) {

@@ -34,6 +34,7 @@ const { getPrisma, disconnectPrisma } = await import('../../src/config/prismaCli
 const { signAccessToken } = await import('../../src/utils/customerTokens.js');
 const { setShiprocketTransport } = await import('../../src/services/shiprocketService.js');
 const { adminModerateReview } = await import('../../src/services/reviewService.js');
+const { adminUpdateReturn } = await import('../../src/services/returnService.js');
 const { notifyBackInStock } = await import('../../src/services/appCatalogService.js');
 const { closePool } = await import('../../src/config/db.js');
 const { default: app } = await import('../../src/app.js');
@@ -119,6 +120,8 @@ after(async () => {
     const customers = [ids.kumar?.id, ids.other?.id].filter(Boolean);
     await prisma.webhookEvent.deleteMany({ where: { reference: { startsWith: `AWB${tag}` } } });
     const orderFilter = { order: { customerId: { in: customers } } };
+    await prisma.returnRequest.deleteMany({ where: { customerId: { in: customers } } }); // cascades return items
+    await prisma.stockMovement.deleteMany({ where: { product: { sku: { startsWith: `SKU-${tag}` } } } });
     await prisma.invoiceItem.deleteMany({ where: { invoice: orderFilter } }); // invoices are issued on delivery
     await prisma.invoice.deleteMany({ where: orderFilter });
     await prisma.order.deleteMany({ where: { customerId: { in: customers } } }); // cascades items, shipments, events
@@ -292,5 +295,116 @@ describe('mobile app APIs on the real test database', () => {
     assert.equal(down.status, 200);
     assert.equal(down.body.data.serviceable, null);
     setShiprocketTransport(null);
+  });
+  it('product: app fields, deals / rating / discount / brands filters, home deals', async () => {
+    await prisma.product.update({
+      where: { id: ids.inStock.id },
+      data: { isDealOfDay: true, discountPct: 10, highlights: ['Genuine part', 'Fits RH side'], warranty: '6 Months Warranty', maxPerOrder: 2, unit: 'Piece' },
+    });
+    const r = await api('GET', `/products?dealsOnly=true&minDiscount=5&q=${encodeURIComponent(tag)}&sort=discount`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.meta.total, 1);
+    const p = r.body.data[0];
+    assert.equal(p.isDealOfDay, true);
+    assert.equal(p.maxPerOrder, 2);
+    assert.deepEqual(p.highlights, ['Genuine part', 'Fits RH side']);
+    assert.equal(p.warranty, '6 Months Warranty');
+    assert.equal(p.codAvailable, true);
+    assert.ok(p.compatibleModelIds.includes(`yanmar-${tag}`));
+
+    const rated = await api('GET', `/products?minRating=4&q=${encodeURIComponent(tag)}`);
+    assert.ok(rated.body.data.every((x) => x.rating.average >= 4));
+    const byMachineId = await api('GET', `/products?machineId=yanmar-${tag}`);
+    assert.equal(byMachineId.body.meta.total, 2);
+
+    const home = await api('GET', '/storefront/home');
+    assert.equal(home.status, 200);
+    assert.ok(home.body.data.dealsOfDay.some((d) => d.id === Number(ids.inStock.id)));
+  });
+
+  it('cart: max per order is enforced', async () => {
+    const ok2 = await api('POST', '/customer/cart/items', { token: ids.other.token, body: { productId: Number(ids.inStock.id), quantity: 2 } });
+    assert.equal(ok2.status, 201);
+    const over = await api('POST', '/customer/cart/items', { token: ids.other.token, body: { productId: Number(ids.inStock.id), quantity: 1 } });
+    assert.equal(over.status, 409);
+    assert.equal(over.body.code, 'LIMIT_REACHED');
+    await prisma.cartItem.deleteMany({ where: { customerId: ids.other.id } });
+  });
+
+  it('profile: business details (GSTIN / PAN), member since, counts', async () => {
+    const bad = await api('PATCH', '/customer/me', { token: ids.kumar.token, body: { gstin: 'ABC' } });
+    assert.equal(bad.status, 422);
+    const r = await api('PATCH', '/customer/me', {
+      token: ids.kumar.token,
+      body: { businessName: 'Raja Agro Works', gstin: '33aabcr1234f1z5', pan: 'AABCR1234F', businessType: 'WORKSHOP' },
+    });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.data.business, { businessName: 'Raja Agro Works', gstin: '33AABCR1234F1Z5', pan: 'AABCR1234F', businessType: 'WORKSHOP' });
+    assert.ok(r.body.data.memberSince);
+    assert.equal(r.body.data.mobileVerified, true);
+    assert.ok(r.body.data.counts.orders >= 2);
+  });
+
+  it('returns: request, duplicate blocked, admin flow restocks and refunds, app status follows', async () => {
+    const order = await makeOrder(ids.kumar.id, ids.inStock, 'DELIVERED');
+    await prisma.orderItem.updateMany({ where: { orderId: order.id }, data: { returnWindowDays: 7 } });
+
+    const before = await api('GET', `/customer/orders/${order.id}`, { token: ids.kumar.token });
+    assert.equal(before.body.data.appStatus, 'delivered');
+    assert.equal(before.body.data.canReturn, true);
+    assert.equal(before.body.data.timeline.filter((t) => t.done).length, 7);
+
+    assert.equal((await api('POST', `/customer/orders/${order.id}/returns`, { token: ids.other.token, body: { action: 'RETURN', reason: 'Wrong item delivered' } })).status, 404);
+    assert.equal((await api('POST', `/customer/orders/${ids.confirmed.id}/returns`, { token: ids.kumar.token, body: { action: 'RETURN', reason: 'Wrong item delivered' } })).status, 409);
+
+    const created = await api('POST', `/customer/orders/${order.id}/returns`, { token: ids.kumar.token, body: { action: 'RETURN', reason: 'Received damaged product' } });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.data.status, 'REQUESTED');
+    assert.equal(created.body.data.refundAmount, 450);
+    const dup = await api('POST', `/customer/orders/${order.id}/returns`, { token: ids.kumar.token, body: { action: 'REPLACE', reason: 'Wrong item delivered' } });
+    assert.equal(dup.status, 409);
+
+    const mid = await api('GET', `/customer/orders/${order.id}`, { token: ids.kumar.token });
+    assert.equal(mid.body.data.appStatus, 'returnRequested');
+    assert.equal(mid.body.data.canReturn, false);
+
+    const rid = BigInt(created.body.data.id);
+    await assert.rejects(adminUpdateReturn(rid, { status: 'REFUNDED', refundReference: 'rfnd_x' }), /Cannot move/);
+    const stockBefore = (await prisma.product.findUnique({ where: { id: ids.inStock.id } })).stockQty;
+    await adminUpdateReturn(rid, { status: 'APPROVED' });
+    await adminUpdateReturn(rid, { status: 'PICKED_UP' });
+    await adminUpdateReturn(rid, { status: 'RECEIVED' });
+    const stockAfter = (await prisma.product.findUnique({ where: { id: ids.inStock.id } })).stockQty;
+    assert.equal(stockAfter, stockBefore + 1, 'returned unit goes back to stock');
+    const done = await adminUpdateReturn(rid, { status: 'REFUNDED', refundReference: 'rfnd_TEST123' });
+    assert.equal(done.refundStatus, 'REFUNDED');
+
+    const after = await api('GET', `/customer/orders/${order.id}`, { token: ids.kumar.token });
+    assert.equal(after.body.data.appStatus, 'returned');
+    const mine = await api('GET', '/customer/returns', { token: ids.kumar.token });
+    assert.equal(mine.body.data.items[0].status, 'REFUNDED');
+    assert.equal((await api('GET', `/customer/returns/${rid}`, { token: ids.other.token })).status, 404);
+  });
+
+  it('reviews: helpful vote once per customer, not on own review', async () => {
+    const order = await makeOrder(ids.kumar.id, ids.inStock, 'DELIVERED');
+    const review = await prisma.productReview.create({
+      data: { productId: ids.inStock.id, customerId: ids.kumar.id, orderItemId: order.items[0].id, rating: 5, comment: 'Good', status: 'APPROVED' },
+    });
+    const v1 = await api('POST', `/customer/reviews/${review.id}/helpful`, { token: ids.other.token });
+    assert.equal(v1.status, 200);
+    assert.equal(v1.body.data.helpful, 1);
+    assert.equal((await api('POST', `/customer/reviews/${review.id}/helpful`, { token: ids.other.token })).body.data.helpful, 1);
+    assert.equal((await api('POST', `/customer/reviews/${review.id}/helpful`, { token: ids.kumar.token })).status, 403);
+    const list = await api('GET', `/customer/products/${review.productId}/reviews`);
+    assert.equal(list.body.data.items.find((x) => x.id === Number(review.id)).helpful, 1);
+    assert.equal((await api('DELETE', `/customer/reviews/${review.id}/helpful`, { token: ids.other.token })).body.data.helpful, 0);
+  });
+
+  it('app-config is public', async () => {
+    const r = await api('GET', '/customer/app-config');
+    assert.equal(r.status, 200);
+    assert.ok(r.body.data.faqs.length >= 5);
+    assert.ok(r.body.data.returns.reasons.includes('Wrong item delivered'));
   });
 });

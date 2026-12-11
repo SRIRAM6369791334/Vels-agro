@@ -66,6 +66,16 @@ const COURIER = 'Delivery & Courier Tracking';
 const REVIEWS = 'Reviews';
 const NOTIFY = 'Notifications';
 const CATALOG = 'App Catalogue Extras';
+const RETURNS = 'Return / Replace';
+const APPCFG = 'App settings';
+
+const returnExample = {
+  id: 31, returnNumber: 'RET-20261218-4F2A9C', orderId: 9001, orderNumber: 'ORD-2612-A1B2C3',
+  action: 'RETURN', reason: 'Received damaged product', comments: 'Box was broken', status: 'REQUESTED',
+  refundAmount: 1180, refundStatus: 'PENDING', refundReference: null, adminNote: null,
+  items: [{ orderItemId: 15001, productName: 'Planting Claw RH', quantity: 2, amount: 1180 }],
+  createdAt: '2026-12-18T05:00:00.000Z', decidedAt: null, completedAt: null,
+};
 
 const pathId = (description = 'Id') => ({ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 }, description });
 const pageParams = [
@@ -116,6 +126,8 @@ export const customerOpenApi = {
     { name: REVIEWS, description: 'Verified-buyer product reviews. New and edited reviews wait for admin approval' },
     { name: NOTIFY, description: 'Bell screen alerts, unread badge and push preferences' },
     { name: CATALOG, description: 'Search suggestions, machine finder list and back-in-stock alerts' },
+    { name: RETURNS, description: 'Return & refund or replacement of delivered items, inside each item\'s return window' },
+    { name: APPCFG, description: 'Help Center contacts, FAQs, checkout / return rules and forced update' },
   ],
   components: {
     securitySchemes: {
@@ -484,6 +496,65 @@ export const customerOpenApi = {
       }),
       delete: operation(REVIEWS, 'API-C027', 'Delete my review', ACCESS, { parameters: [pathId('Review id')], errors: ['404 NOT_FOUND'] }),
     },
+    '/reviews/{id}/helpful': {
+      post: operation(REVIEWS, 'API-C028', 'Mark a review helpful (thumbs up)', ACCESS, {
+        parameters: [pathId('Review id')],
+        example: { reviewId: 7, helpful: 13, voted: true },
+        errors: ['403 FORBIDDEN', '404 NOT_FOUND'],
+        note: 'One vote per customer. Calling again does not add a second vote. You cannot vote on your own review.',
+      }),
+      delete: operation(REVIEWS, 'API-C029', 'Remove my helpful vote', ACCESS, {
+        parameters: [pathId('Review id')],
+        example: { reviewId: 7, helpful: 12, voted: false },
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/orders/{id}/returns': {
+      post: operation(RETURNS, 'API-C049', 'Request return & refund or replacement', ACCESS, {
+        parameters: [pathId('Order id')],
+        requestBody: body(appSchema.createReturnSchema, {
+          examples: {
+            wholeOrder: { summary: 'Whole order (app default)', value: { action: 'RETURN', reason: 'Received damaged product', comments: 'Box was broken' } },
+            someItems: { summary: 'Selected items', value: { action: 'REPLACE', reason: 'Wrong item delivered', items: [{ orderItemId: 15001, quantity: 1 }] } },
+          },
+        }),
+        success: 201,
+        example: returnExample,
+        errors: ['404 NOT_FOUND', '409 INVALID_STATE', '409 ALREADY_EXISTS', '422 VALIDATION_FAILED'],
+        note: 'Order must be DELIVERED and inside the item return window. Without `items`, every returnable item is included. Reasons list: `GET /app-config` -> `returns.reasons`. Refund = amount actually paid for those items (after coupon). Limit: 5 per 15 minutes.',
+      }),
+    },
+    '/returns': {
+      get: operation(RETURNS, 'API-C050', 'My return / replace requests', ACCESS, { parameters: pageParams, example: { items: [returnExample], meta: page1(1) } }),
+    },
+    '/returns/{id}': {
+      get: operation(RETURNS, 'API-C051', 'One return request', ACCESS, {
+        parameters: [pathId('Return id')],
+        example: returnExample,
+        errors: ['404 NOT_FOUND'],
+        note: 'Status: REQUESTED, APPROVED, PICKED_UP, RECEIVED, REFUNDED / REPLACED, or REJECTED / CANCELLED.',
+      }),
+    },
+    '/returns/{id}/cancel': {
+      post: operation(RETURNS, 'API-C052', 'Cancel my return request (only while REQUESTED)', ACCESS, {
+        parameters: [pathId('Return id')],
+        example: { ...returnExample, status: 'CANCELLED', refundStatus: null },
+        errors: ['404 NOT_FOUND', '409 INVALID_STATE'],
+      }),
+    },
+    '/app-config': {
+      get: operation(APPCFG, 'API-C057', 'App settings for Help Center, checkout and returns', PUBLIC, {
+        example: {
+          storeName: 'Vels Agro Spares',
+          support: { phone: '+91 44 0000 0000', whatsapp: '+91 90000 00000', email: 'support@example.com', hours: 'Mon–Sat, 9 AM – 7 PM' },
+          checkout: { freeShippingAbove: 2000, codFee: 0, paymentMethods: ['ONLINE', 'COD'], maxQtyPerLine: 99 },
+          returns: { defaultWindowDays: 7, actions: ['RETURN', 'REPLACE'], reasons: ['Part does not fit my machine', 'Received damaged product'] },
+          app: { minVersion: '1.0.0', latestVersion: '1.0.0', forceUpdate: false },
+          faqs: [{ question: 'Can I cancel my order?', answer: 'Yes, until the courier picks up the parcel.' }],
+        },
+        note: 'Contacts come from SUPPORT_PHONE / SUPPORT_WHATSAPP / SUPPORT_EMAIL env (fallback: dealership hub phone / email). Cached 5 minutes.',
+      }),
+    },
     '/notifications': {
       get: operation(NOTIFY, 'API-C053', 'List my alerts (newest first)', ACCESS, {
         parameters: [...pageParams, { name: 'unreadOnly', in: 'query', required: false, schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }],
@@ -520,8 +591,8 @@ export const customerOpenApi = {
     },
     '/catalog/machines': {
       get: operation(CATALOG, 'API-C062', 'Machine models for the Machine Finder', PUBLIC, {
-        example: [{ name: 'Kubota NSP-4W', productCount: 12 }],
-        note: 'Built from product model code and compatible models. Then call `GET /api/v1/products?machine=<name>`.',
+        example: [{ id: 'kubota-nsp-4w', name: 'Kubota NSP-4W', make: 'Kubota', model: 'NSP-4W', label: 'Kubota NSP-4W', type: null, years: null, productCount: 12 }],
+        note: 'Built from product model code and compatible models (cached 5 minutes). Then call `GET /api/v1/products?machineId=<id>`. Each product also returns `compatibleModelIds`.',
       }),
     },
     '/products/{productId}/stock-alert': {

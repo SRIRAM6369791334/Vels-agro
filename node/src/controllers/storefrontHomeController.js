@@ -31,6 +31,7 @@ export async function getStorefrontHome(req, res) {
       newArrivals,
       coupons,
       productCounts,
+      dealsOfDay,
     ] = await Promise.all([
       prisma.banner.findMany({
         where: { isActive: true, deletedAt: null },
@@ -83,6 +84,18 @@ export async function getStorefrontHome(req, res) {
         take: 10,
       }),
       loadCatalogProductCounts(prisma, { activeOnly: true }),
+      // Home "Deals of the Day" (live deals only, biggest discount first)
+      prisma.product.findMany({
+        where: {
+          isActive: true,
+          deletedAt: null,
+          isDealOfDay: true,
+          OR: [{ dealEndsAt: null }, { dealEndsAt: { gt: now } }],
+        },
+        select: productMetadataSelect,
+        orderBy: [{ discountPct: 'desc' }, { id: 'asc' }],
+        take: 12,
+      }),
     ]);
 
     let cartCount = 0;
@@ -105,6 +118,8 @@ export async function getStorefrontHome(req, res) {
       categories: categories.map((c) => serializeCategory(c, { includeSubcategories: true, productCounts })),
       featuredProducts: featuredProducts.map((p) => serializeProduct(p, { includeWholesale: false })),
       newArrivals: newArrivals.map((p) => serializeProduct(p, { includeWholesale: false })),
+      dealsOfDay: (dealsOfDay ?? []).map((p) => serializeProduct(p, { includeWholesale: false })),
+      dealsEndAt: (dealsOfDay ?? []).map((p) => p.dealEndsAt).filter(Boolean).sort((a, b) => a - b)[0]?.toISOString() ?? null,
       activeCoupons: coupons.map((c) => serializeCoupon(c)),
       summary: {
         cartCount,

@@ -52,6 +52,7 @@ export const PUBLIC_ALLOWLIST = [
   { method: 'GET', pattern: /^\/api\/v1\/customer\/products\/[^/]+\/reviews$/ },
   { method: 'GET', pattern: /^\/api\/v1\/customer\/products\/[^/]+\/delivery$/ },
   { method: 'GET', pattern: /^\/api\/v1\/customer\/delivery\/check$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/app-config$/ },
   { method: 'GET', pattern: /^\/api\/v1\/orders\/track$/ },
 ];
 

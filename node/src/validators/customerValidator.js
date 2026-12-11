@@ -108,8 +108,26 @@ export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).m
 
 export const logoutSchema = z.strictObject({ pushToken: text(1, 255).optional() });
 
+const optionalUpper = (re, message) =>
+  z
+    .string()
+    .trim()
+    .toUpperCase()
+    .transform((v) => (v === '' ? null : v))
+    .refine((v) => v === null || re.test(v), message)
+    .nullable()
+    .optional();
+
 export const profileUpdateSchema = z
-  .strictObject({ fullName: text(2, 150).optional(), email: email.nullable().optional() })
+  .strictObject({
+    fullName: text(2, 150).optional(),
+    email: email.nullable().optional(),
+    // Business details (GST invoice) shown on the app's Edit Profile screen
+    businessName: z.string().trim().max(150).transform((v) => v || null).nullable().optional(),
+    gstin: optionalUpper(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, 'Invalid GSTIN'),
+    pan: optionalUpper(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'Invalid PAN'),
+    businessType: z.enum(['FARMER', 'DEALER', 'WORKSHOP', 'CONTRACTOR', 'OTHER']).nullable().optional(),
+  })
   .refine((value) => Object.keys(value).length > 0, 'Send at least one field');
 
 export const deletionSchema = z.strictObject({ otp, channel: otpChannel });

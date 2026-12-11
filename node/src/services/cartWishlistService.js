@@ -4,6 +4,25 @@ import { productMetadataSelect, serializeProduct } from '../controllers/productC
 import { ApiError } from '../utils/customerResponse.js';
 
 const MAX_LINE_QTY = 99;
+
+/** Per-line cap: stock, the product's "max per order" (mobile app), and the global 99. */
+function lineCap(product) {
+  const perOrder = Number(product.maxPerOrder ?? MAX_LINE_QTY) || MAX_LINE_QTY;
+  return Math.min(MAX_LINE_QTY, perOrder, Number(product.stockQty));
+}
+
+function capError(product, cap) {
+  const perOrder = Number(product.maxPerOrder ?? MAX_LINE_QTY);
+  if (perOrder < Number(product.stockQty) && cap === Math.min(MAX_LINE_QTY, perOrder)) {
+    return new ApiError('LIMIT_REACHED', [{ field: 'quantity', message: `Maximum ${perOrder} per order` }], null, `Maximum ${perOrder} per order for ${product.name}.`);
+  }
+  return new ApiError(
+    'INSUFFICIENT_STOCK',
+    [{ field: 'quantity', message: `Only ${product.stockQty} unit(s) available (max ${cap} allowed).` }],
+    null,
+    `Only ${product.stockQty} unit(s) available in stock for ${product.name}.`,
+  );
+}
 const GUEST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function getActorFromRequest(req) {
@@ -195,7 +214,7 @@ export async function getCart(actor, prisma = getPrisma()) {
 export async function addCartItem(actor, { productId, quantity = 1 }, meta = {}, prisma = getPrisma()) {
   const prod = await prisma.product.findFirst({
     where: { id: BigInt(productId), deletedAt: null, isActive: true },
-    select: { id: true, name: true, sellingPrice: true, stockQty: true },
+    select: { id: true, name: true, sellingPrice: true, stockQty: true, maxPerOrder: true },
   });
   if (!prod) {
     throw new ApiError('NOT_FOUND', null, null, 'Product not found or inactive.');
@@ -218,14 +237,9 @@ export async function addCartItem(actor, { productId, quantity = 1 }, meta = {},
   });
 
   const targetQty = (existing ? Number(existing.quantity) : 0) + Number(quantity);
-  const maxAllowed = Math.min(MAX_LINE_QTY, Number(prod.stockQty));
+  const maxAllowed = lineCap(prod);
   if (targetQty > maxAllowed) {
-    throw new ApiError(
-      'INSUFFICIENT_STOCK',
-      [{ field: 'quantity', message: `Only ${prod.stockQty} unit(s) available (max ${maxAllowed} allowed).` }],
-      null,
-      `Only ${prod.stockQty} unit(s) available in stock for ${prod.name}.`
-    );
+    throw capError(prod, maxAllowed);
   }
 
   if (existing) {
@@ -254,7 +268,7 @@ export async function updateCartItem(actor, itemId, { quantity }, prisma = getPr
   const existing = await prisma.cartItem.findFirst({
     where: { id: BigInt(itemId), ...actorWhere(actor) },
     include: {
-      product: { select: { id: true, name: true, sellingPrice: true, stockQty: true, isActive: true, deletedAt: true } },
+      product: { select: { id: true, name: true, sellingPrice: true, stockQty: true, maxPerOrder: true, isActive: true, deletedAt: true } },
     },
   });
   if (!existing) {
@@ -272,14 +286,9 @@ export async function updateCartItem(actor, itemId, { quantity }, prisma = getPr
   if (existing.product.stockQty <= 0) {
     throw new ApiError('OUT_OF_STOCK', null, null, `${existing.product.name} is out of stock.`);
   }
-  const maxAllowed = Math.min(MAX_LINE_QTY, Number(existing.product.stockQty));
+  const maxAllowed = lineCap(existing.product);
   if (Number(quantity) > maxAllowed) {
-    throw new ApiError(
-      'INSUFFICIENT_STOCK',
-      [{ field: 'quantity', message: `Only ${existing.product.stockQty} unit(s) available.` }],
-      null,
-      `Only ${existing.product.stockQty} unit(s) available in stock for ${existing.product.name}.`
-    );
+    throw capError(existing.product, maxAllowed);
   }
 
   await prisma.cartItem.update({
@@ -416,7 +425,7 @@ export async function mergeGuestDataToCustomer(prisma, guestSessionId, customerI
   const [guestCartRows, guestWishlistRows] = await Promise.all([
     prisma.cartItem.findMany({
       where: { guestSessionId: cleanedGuestId },
-      include: { product: { select: { id: true, sellingPrice: true, stockQty: true, isActive: true, deletedAt: true } } },
+      include: { product: { select: { id: true, sellingPrice: true, stockQty: true, maxPerOrder: true, isActive: true, deletedAt: true } } },
     }),
     prisma.wishlistItem.findMany({
       where: { guestSessionId: cleanedGuestId },
@@ -433,7 +442,7 @@ export async function mergeGuestDataToCustomer(prisma, guestSessionId, customerI
     const existingCustomerRow = await prisma.cartItem.findFirst({
       where: { customerId: targetCustomerId, productId: row.productId },
     });
-    const maxCap = Math.min(MAX_LINE_QTY, Math.max(1, Number(row.product.stockQty)));
+    const maxCap = Math.max(1, lineCap(row.product));
 
     if (existingCustomerRow) {
       const mergedQty = Math.min(maxCap, Number(existingCustomerRow.quantity) + Number(row.quantity));

@@ -1,6 +1,7 @@
 import { getPrisma } from '../config/prismaClient.js';
 import { ApiError } from '../utils/customerResponse.js';
 import { createNotification, pushStored } from './notificationService.js';
+import { machineNamesOf, parseMachine } from '../utils/machineModels.js';
 
 /**
  * Small catalogue helpers that only the mobile app needs:
@@ -50,24 +51,33 @@ export async function searchSuggestions(q, prisma = getPrisma()) {
   return value;
 }
 
-/** Distinct machine models from products.model_code / compatible_models, for the Machine Finder screen. */
+const MACHINE_CACHE_TTL_MS = 5 * 60 * 1000;
+const machineCache = { value: null, expiresAt: 0 };
+
+/** Machine models for the Machine Finder screen (cached 5 minutes). */
 export async function listMachineModels(prisma = getPrisma()) {
+  if (machineCache.value && machineCache.expiresAt > Date.now()) return machineCache.value;
   const rows = await prisma.product.findMany({
     where: { deletedAt: null, isActive: true },
     select: { modelCode: true, compatibleModels: true },
   });
   const counts = new Map();
-  for (const r of rows) {
-    const names = new Set(
-      [r.modelCode, ...(r.compatibleModels ?? '').split(/[,;\n]/)]
-        .map((s) => String(s ?? '').trim())
-        .filter((s) => s.length >= 2 && s.length <= 80),
-    );
-    for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
-  }
-  return [...counts.entries()]
+  for (const r of rows) for (const n of machineNamesOf(r)) counts.set(n, (counts.get(n) ?? 0) + 1);
+  const value = [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, productCount]) => ({ name, productCount }));
+    .map(([name, productCount]) => ({ ...parseMachine(name), type: null, years: null, productCount }));
+  machineCache.value = value;
+  machineCache.expiresAt = Date.now() + MACHINE_CACHE_TTL_MS;
+  return value;
+}
+
+/** Accepts a machine id ("kubota-spv-6md") or name and returns the stored name, or null. */
+export async function resolveMachineName(idOrName, prisma = getPrisma()) {
+  const text = String(idOrName ?? '').trim();
+  if (!text) return null;
+  const list = await listMachineModels(prisma);
+  const hit = list.find((m) => m.id === text || m.name.toLowerCase() === text.toLowerCase());
+  return hit ? hit.name : text;
 }
 
 // ---------------------------------------------------------------------------

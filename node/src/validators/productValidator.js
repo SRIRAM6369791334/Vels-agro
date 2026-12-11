@@ -64,6 +64,22 @@ const productImageInputSchema = z.object({
   sortOrder: z.coerce.number().int().min(0).max(999).optional(),
 });
 
+
+// Mobile app product fields
+const highlightsField = z.array(z.string().trim().min(1).max(150)).max(10).nullable();
+const appFields = (optional) => {
+  const o = (schema, def) => (optional ? schema.optional() : def === undefined ? schema.optional() : schema.default(def));
+  return {
+    maxPerOrder: o(z.coerce.number().int().min(1).max(999), 10),
+    unit: o(z.string().trim().min(1).max(20), 'Piece'),
+    highlights: highlightsField.optional(),
+    warranty: optionalTrimmed(80),
+    isDealOfDay: o(z.boolean(), false),
+    dealEndsAt: z.coerce.date().nullable().optional(),
+    codAvailable: o(z.boolean(), true),
+  };
+};
+
 export const productIdParamSchema = z.object({
   id: positiveIdString,
 });
@@ -111,6 +127,7 @@ export const createProductSchema = z
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
     imageUrl: optionalHttpsUrl(500, 'Image URL'),
     images: z.array(productImageInputSchema).max(8).optional(),
+    ...appFields(false),
   })
   .superRefine((data, ctx) => {
     if (data.sellingPrice > data.mrp) {
@@ -160,6 +177,7 @@ export const updateProductSchema = z
     imageDataUrl: z.string().trim().min(1).optional().nullable(),
     imageUrl: optionalHttpsUrl(500, 'Image URL'),
     clearImage: z.boolean().optional(),
+    ...appFields(true),
   })
   .refine((val) => Object.keys(val).length > 0, { message: 'Provide at least one field to update.' })
   .superRefine((data, ctx) => {

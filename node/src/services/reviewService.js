@@ -25,6 +25,7 @@ function serializeReview(r, { mine = false } = {}) {
     comment: r.comment ?? null,
     ...(mine ? { status: r.status } : { author: firstName(r.customer?.fullName) }),
     verifiedBuyer: true,
+    helpful: Number(r.helpfulCount ?? 0),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -234,4 +235,45 @@ export async function adminModerateReview(id, status, prisma = getPrisma()) {
     if (existing.status !== status) await recalcProductRating(tx, existing.productId);
   });
   return { id: Number(existing.id), status };
+}
+
+// ---------------------------------------------------------------------------
+// "Helpful" votes (app Reviews screen thumbs-up). One vote per customer per review.
+// ---------------------------------------------------------------------------
+
+async function approvedReviewOrThrow(db, reviewId) {
+  const review = await db.productReview.findFirst({
+    where: { id: BigInt(reviewId), status: 'APPROVED' },
+    select: { id: true, customerId: true },
+  });
+  if (!review) throw new ApiError('NOT_FOUND');
+  return review;
+}
+
+export async function markReviewHelpful(customerId, reviewId, prisma = getPrisma()) {
+  return prisma.$transaction(async (tx) => {
+    const review = await approvedReviewOrThrow(tx, reviewId);
+    if (String(review.customerId) === String(customerId)) {
+      throw new ApiError('FORBIDDEN', null, null, 'You cannot vote on your own review.');
+    }
+    const created = await tx.reviewHelpfulVote.createMany({
+      data: [{ reviewId: review.id, customerId: BigInt(customerId) }],
+      skipDuplicates: true,
+    });
+    const row = created.count > 0
+      ? await tx.productReview.update({ where: { id: review.id }, data: { helpfulCount: { increment: 1 } }, select: { helpfulCount: true } })
+      : await tx.productReview.findUnique({ where: { id: review.id }, select: { helpfulCount: true } });
+    return { reviewId: Number(review.id), helpful: Number(row.helpfulCount), voted: true };
+  });
+}
+
+export async function unmarkReviewHelpful(customerId, reviewId, prisma = getPrisma()) {
+  return prisma.$transaction(async (tx) => {
+    const review = await approvedReviewOrThrow(tx, reviewId);
+    const removed = await tx.reviewHelpfulVote.deleteMany({ where: { reviewId: review.id, customerId: BigInt(customerId) } });
+    const row = removed.count > 0
+      ? await tx.productReview.update({ where: { id: review.id }, data: { helpfulCount: { decrement: 1 } }, select: { helpfulCount: true } })
+      : await tx.productReview.findUnique({ where: { id: review.id }, select: { helpfulCount: true } });
+    return { reviewId: Number(review.id), helpful: Math.max(0, Number(row.helpfulCount)), voted: false };
+  });
 }

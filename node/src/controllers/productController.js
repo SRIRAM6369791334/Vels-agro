@@ -1,4 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { getPrisma } from '../config/prismaClient.js';
+import { machineIdsOf } from '../utils/machineModels.js';
+import { resolveMachineName } from '../services/appCatalogService.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
 import { notifyBackInStock } from '../services/appCatalogService.js';
@@ -27,6 +30,14 @@ export const productMetadataSelect = {
   id: true,
   ratingAvg: true,
   ratingCount: true,
+  discountPct: true,
+  maxPerOrder: true,
+  unit: true,
+  highlights: true,
+  warranty: true,
+  isDealOfDay: true,
+  dealEndsAt: true,
+  codAvailable: true,
   brandId: true,
   brand: { select: { id: true, name: true, slug: true, code: true } },
   categoryId: true,
@@ -75,7 +86,7 @@ function buildSearchText(parts) {
   return `${joined} ${compact}`.trim().slice(0, 4000);
 }
 
-function serializeProductImage(img) {
+export function serializeProductImage(img) {
   const numericId = Number(img.id);
   const hasUploadedImage = Boolean(img.imageMime);
   const version = img.updatedAt ? new Date(img.updatedAt).getTime() : Date.now();
@@ -91,6 +102,17 @@ function serializeProductImage(img) {
     sortOrder: img.sortOrder ?? 0,
     isPrimary: Boolean(img.isPrimary),
   };
+}
+
+export function computeDiscountPct(mrp, sellingPrice) {
+  const m = Number(mrp);
+  const p = Number(sellingPrice);
+  return m > 0 && m > p ? Math.round(((m - p) / m) * 10000) / 100 : 0;
+}
+
+/** A deal counts only while its end time (if any) is in the future. */
+function isLiveDeal(row) {
+  return Boolean(row.isDealOfDay) && (!row.dealEndsAt || new Date(row.dealEndsAt) > new Date());
 }
 
 function toNum(v) {
@@ -156,6 +178,14 @@ export function serializeProduct(row, { related = undefined, includeWholesale = 
     isFeatured: Boolean(row.isFeatured),
     isActive: Boolean(row.isActive),
     rating: { average: Number(row.ratingAvg ?? 0), count: Number(row.ratingCount ?? 0) },
+    maxPerOrder: Number(row.maxPerOrder ?? 10),
+    unit: row.unit ?? 'Piece',
+    highlights: Array.isArray(row.highlights) ? row.highlights : [],
+    warranty: row.warranty ?? null,
+    isDealOfDay: isLiveDeal(row),
+    dealEndsAt: row.dealEndsAt ? new Date(row.dealEndsAt).toISOString() : null,
+    codAvailable: row.codAvailable !== false,
+    compatibleModelIds: machineIdsOf(row),
     imageUrl: primaryImage?.imageUrl ?? null,
     images,
     ...(related !== undefined && { related }),
@@ -414,6 +444,14 @@ export async function createProduct(req, res) {
         sortOrder: body.sortOrder ?? 0,
         isFeatured: body.isFeatured ?? false,
         isActive: body.isActive ?? true,
+        discountPct: computeDiscountPct(body.mrp, body.sellingPrice),
+        maxPerOrder: body.maxPerOrder ?? 10,
+        unit: body.unit ?? 'Piece',
+        highlights: body.highlights ?? undefined,
+        warranty: body.warranty ?? null,
+        isDealOfDay: body.isDealOfDay ?? false,
+        dealEndsAt: body.dealEndsAt ?? null,
+        codAvailable: body.codAvailable ?? true,
         ...(imgPrep.items.length > 0 && {
           images: { create: imgPrep.items },
         }),
@@ -523,9 +561,19 @@ export async function updateProduct(req, res) {
       'sortOrder',
       'isFeatured',
       'isActive',
+      'maxPerOrder',
+      'unit',
+      'warranty',
+      'isDealOfDay',
+      'dealEndsAt',
+      'codAvailable',
     ];
     for (const key of directFields) {
       if (body[key] !== undefined) updateData[key] = body[key];
+    }
+    if (body.highlights !== undefined) updateData.highlights = body.highlights ?? Prisma.DbNull;
+    if (body.mrp !== undefined || body.sellingPrice !== undefined) {
+      updateData.discountPct = computeDiscountPct(effectiveMrp, effectiveSelling);
     }
 
     updateData.searchText = buildSearchText([
@@ -832,7 +880,12 @@ export async function listPublicProducts(req, res) {
       maxPrice,
       inStock,
       featured,
+      brandIds,
       machine,
+      machineId,
+      dealsOnly,
+      minRating,
+      minDiscount,
       sort = 'relevance',
       page = '1',
       limit = '20',
@@ -844,14 +897,30 @@ export async function listPublicProducts(req, res) {
 
     const where = { deletedAt: null, isActive: true };
     if (brandId && /^[1-9]\d{0,17}$/.test(String(brandId))) where.brandId = BigInt(brandId);
+    // App filter sheet: several brands at once (?brandIds=1,4,7)
+    const brandList = String(brandIds ?? '')
+      .split(',')
+      .map((b) => b.trim())
+      .filter((b) => /^[1-9]\d{0,17}$/.test(b))
+      .slice(0, 20);
+    if (brandList.length > 0) where.brandId = { in: brandList.map((b) => BigInt(b)) };
     if (categoryId && /^[1-9]\d{0,17}$/.test(String(categoryId))) where.categoryId = BigInt(categoryId);
     if (subcategoryId && /^[1-9]\d{0,17}$/.test(String(subcategoryId))) where.subcategoryId = BigInt(subcategoryId);
     if (featured === 'true') where.isFeatured = true;
     if (inStock === 'true') where.stockQty = { gt: 0 };
-    if (machine && String(machine).trim()) {
-      const m = String(machine).trim().slice(0, 80);
-      where.AND = [{ OR: [{ modelCode: m }, { compatibleModels: { contains: m } }] }];
+    const machineInput = String(machineId || machine || '').trim().slice(0, 80);
+    if (machineInput) {
+      const m = await resolveMachineName(machineInput);
+      where.AND = [...(where.AND ?? []), { OR: [{ modelCode: m }, { compatibleModels: { contains: m } }] }];
     }
+    if (dealsOnly === 'true') {
+      where.isDealOfDay = true;
+      where.AND = [...(where.AND ?? []), { OR: [{ dealEndsAt: null }, { dealEndsAt: { gt: new Date() } }] }];
+    }
+    const minRatingNum = Number(minRating);
+    if (Number.isFinite(minRatingNum) && minRatingNum > 0) where.ratingAvg = { gte: Math.min(5, minRatingNum) };
+    const minDiscountNum = Number(minDiscount);
+    if (Number.isFinite(minDiscountNum) && minDiscountNum > 0) where.discountPct = { gte: Math.min(100, minDiscountNum) };
 
     const minP = minPrice !== undefined && minPrice !== '' ? Number(minPrice) : NaN;
     const maxP = maxPrice !== undefined && maxPrice !== '' ? Number(maxPrice) : NaN;
@@ -881,6 +950,8 @@ export async function listPublicProducts(req, res) {
             ? [{ id: 'desc' }]
             : sort === 'rating'
               ? [{ ratingAvg: 'desc' }, { ratingCount: 'desc' }, { id: 'asc' }]
+              : sort === 'discount'
+                ? [{ discountPct: 'desc' }, { id: 'asc' }]
               : [{ isFeatured: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }];
 
     const [total, rows] = await Promise.all([

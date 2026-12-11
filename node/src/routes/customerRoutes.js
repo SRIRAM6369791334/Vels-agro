@@ -16,6 +16,8 @@ import * as courier from '../services/courierService.js';
 import * as reviews from '../services/reviewService.js';
 import * as notifications from '../services/notificationService.js';
 import * as appCatalog from '../services/appCatalogService.js';
+import * as returns from '../services/returnService.js';
+import { getAppConfig } from '../services/appConfigService.js';
 
 // Express 5 forwards rejected promises to the error middleware.
 const router = express.Router();
@@ -171,6 +173,29 @@ router.put('/reviews/:id', signedIn, validate(appSchema.idParamSchema, 'params')
   ok(res, await reviews.editReview(req.customer.id, id(req), body(req))));
 router.delete('/reviews/:id', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
   ok(res, await reviews.deleteReview(req.customer.id, id(req))));
+router.post('/reviews/:id/helpful', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await reviews.markReviewHelpful(req.customer.id, id(req))));
+router.delete('/reviews/:id/helpful', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await reviews.unmarkReviewHelpful(req.customer.id, id(req))));
+
+// Return / Replace (API-C049 to C052)
+router.post(
+  '/orders/:id/returns',
+  limit(5, 15),
+  signedIn,
+  validate(appSchema.idParamSchema, 'params'),
+  validate(appSchema.createReturnSchema),
+  async (req, res) => ok(res, await returns.createReturn(req.customer.id, id(req), body(req)), 201),
+);
+router.get('/returns', signedIn, validate(appSchema.pageQuerySchema, 'query'), async (req, res) =>
+  ok(res, await returns.listMyReturns(req.customer.id, q(req))));
+router.get('/returns/:id', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await returns.getMyReturn(req.customer.id, id(req))));
+router.post('/returns/:id/cancel', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await returns.cancelMyReturn(req.customer.id, id(req))));
+
+// App settings: support contacts, FAQs, checkout + return rules, forced update (public)
+router.get('/app-config', async (req, res) => ok(res, await getAppConfig()));
 
 // Notifications (API-C053 to C056 + delete + preferences)
 router.get('/notifications', signedIn, validate(appSchema.notificationsQuerySchema, 'query'), async (req, res) =>

@@ -63,3 +63,39 @@ export const adminModerateReviewSchema = z.strictObject({ status: z.enum(['APPRO
 export const adminCreateShipmentSchema = z.strictObject({
   courierId: z.coerce.number().int().positive().optional(),
 });
+
+// Return / Replace (app Order Details > "Return or replace")
+export const createReturnSchema = z.strictObject({
+  action: z.enum(['RETURN', 'REPLACE']),
+  reason: cleanText(120).pipe(z.string().min(3, 'Choose a reason')),
+  comments: cleanText(500).optional(),
+  items: z
+    .array(
+      z.strictObject({
+        orderItemId: z.coerce.number().int().positive(),
+        quantity: z.coerce.number().int().min(1).max(999),
+      }),
+    )
+    .max(50)
+    .refine((list) => new Set(list.map((i) => i.orderItemId)).size === list.length, 'Each item can appear only once')
+    .optional(),
+});
+
+export const adminReturnsQuerySchema = z.object({
+  page,
+  limit,
+  status: z.enum(['REQUESTED', 'APPROVED', 'REJECTED', 'PICKED_UP', 'RECEIVED', 'REFUNDED', 'REPLACED', 'CANCELLED']).optional(),
+});
+
+export const adminUpdateReturnSchema = z
+  .strictObject({
+    status: z.enum(['APPROVED', 'REJECTED', 'PICKED_UP', 'RECEIVED', 'REFUNDED', 'REPLACED']),
+    note: cleanText(255).optional(),
+    refundReference: z.string().trim().min(3).max(64).optional(),
+    refundAmount: z.coerce.number().positive().max(9999999).optional(),
+  })
+  .refine((v) => v.status !== 'REFUNDED' || Boolean(v.refundReference), {
+    path: ['refundReference'],
+    message: 'Refund reference (Razorpay refund id / UTR) is required',
+  })
+  .refine((v) => v.status !== 'REJECTED' || Boolean(v.note), { path: ['note'], message: 'Give a reason for rejecting' });

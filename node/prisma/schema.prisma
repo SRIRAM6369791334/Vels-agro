@@ -173,6 +173,10 @@ model Customer {
   status            String          @default("ACTIVE") @db.VarChar(20)
   mobileVerifiedAt  DateTime?       @map("mobile_verified_at")
   emailVerifiedAt   DateTime?       @map("email_verified_at")
+  businessName      String?         @map("business_name") @db.VarChar(150)
+  gstin             String?         @db.VarChar(15)
+  pan               String?         @db.VarChar(10)
+  businessType      String?         @map("business_type") @db.VarChar(40)
   deletedAt         DateTime?       @map("deleted_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
@@ -189,6 +193,8 @@ model Customer {
   notifications     CustomerNotification[]
   notificationPrefs CustomerNotificationPreference?
   stockAlerts       StockAlert[]
+  returnRequests    ReturnRequest[]
+  helpfulVotes      ReviewHelpfulVote[]
 
   @@index([deletedAt, status])
   @@index([referrerPartnerId])
@@ -452,6 +458,14 @@ model Product {
   isActive          Boolean      @default(true) @map("is_active")
   ratingAvg         Decimal      @default(0) @map("rating_avg") @db.Decimal(3, 2)
   ratingCount       Int          @default(0) @map("rating_count") @db.UnsignedInt
+  discountPct       Decimal      @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  maxPerOrder       Int          @default(10) @map("max_per_order") @db.UnsignedSmallInt
+  unit              String       @default("Piece") @db.VarChar(20)
+  highlights        Json?
+  warranty          String?      @db.VarChar(80)
+  isDealOfDay       Boolean      @default(false) @map("is_deal_of_day")
+  dealEndsAt        DateTime?    @map("deal_ends_at")
+  codAvailable      Boolean      @default(true) @map("cod_available")
   deletedAt         DateTime?    @map("deleted_at")
   createdAt         DateTime     @default(now()) @map("created_at")
   updatedAt         DateTime     @default(now()) @updatedAt @map("updated_at")
@@ -469,6 +483,9 @@ model Product {
   @@index([categoryId, subcategoryId, isActive])
   @@index([isActive, sellingPrice])
   @@index([isFeatured, isActive])
+  @@index([isDealOfDay, isActive])
+  @@index([isActive, discountPct])
+  @@index([isActive, ratingAvg])
   @@index([partNumber])
   @@index([deletedAt, isActive, sortOrder])
   @@index([deletedAt])
@@ -650,6 +667,8 @@ model Order {
   shipState           String          @map("ship_state") @db.VarChar(80)
   shipPincode         String          @map("ship_pincode") @db.Char(6)
   notes               String?         @db.VarChar(255)
+  billingSnapshot     Json?           @map("billing_snapshot")
+  buyerGstin          String?         @map("buyer_gstin") @db.VarChar(15)
   courierName         String?         @map("courier_name") @db.VarChar(100)
   trackingNumber      String?         @map("tracking_number") @db.VarChar(100)
   trackingUrl         String?         @map("tracking_url") @db.VarChar(500)
@@ -669,6 +688,7 @@ model Order {
   invoices          Invoice[]
   couponRedemptions CouponRedemption[]
   shipments         Shipment[]
+  returnRequests    ReturnRequest[]
 
   @@index([customerId, placedAt])
   @@index([referrerPartnerId, placedAt])
@@ -701,6 +721,7 @@ model OrderItem {
 
   invoiceItems InvoiceItem[]
   review       ProductReview?
+  returnItems  ReturnItem[]
 
   @@index([orderId])
   @@index([productId, createdAt])
@@ -858,10 +879,12 @@ model ProductReview {
   customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
   orderItemId BigInt    @unique @map("order_item_id") @db.UnsignedBigInt
   orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  helpfulVotes ReviewHelpfulVote[]
   rating      Int       @db.UnsignedTinyInt
   title       String?   @db.VarChar(120)
   comment     String?   @db.VarChar(1000)
   status      String    @default("PENDING") @db.VarChar(12)
+  helpfulCount Int      @default(0) @map("helpful_count") @db.UnsignedInt
   moderatedAt DateTime? @map("moderated_at")
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
@@ -913,4 +936,58 @@ model StockAlert {
   @@unique([customerId, productId])
   @@index([productId, notifiedAt])
   @@map("stock_alerts")
+}
+
+model ReviewHelpfulVote {
+  reviewId   BigInt        @map("review_id") @db.UnsignedBigInt
+  review     ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  customerId BigInt        @map("customer_id") @db.UnsignedBigInt
+  customer   Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@id([reviewId, customerId])
+  @@index([customerId])
+  @@map("review_helpful_votes")
+}
+
+model ReturnRequest {
+  id              BigInt       @id @default(autoincrement()) @db.UnsignedBigInt
+  returnNumber    String       @unique @map("return_number") @db.VarChar(32)
+  orderId         BigInt       @map("order_id") @db.UnsignedBigInt
+  order           Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  customerId      BigInt       @map("customer_id") @db.UnsignedBigInt
+  customer        Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  action          String       @db.VarChar(12)
+  reason          String       @db.VarChar(120)
+  comments        String?      @db.VarChar(500)
+  status          String       @default("REQUESTED") @db.VarChar(20)
+  refundAmount    Decimal?     @map("refund_amount") @db.Decimal(12, 2)
+  refundStatus    String?      @map("refund_status") @db.VarChar(20)
+  refundReference String?      @map("refund_reference") @db.VarChar(64)
+  adminNote       String?      @map("admin_note") @db.VarChar(255)
+  decidedAt       DateTime?    @map("decided_at")
+  completedAt     DateTime?    @map("completed_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  items ReturnItem[]
+
+  @@index([customerId, createdAt])
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("return_requests")
+}
+
+model ReturnItem {
+  id          BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  returnId    BigInt        @map("return_id") @db.UnsignedBigInt
+  request     ReturnRequest @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItemId BigInt        @map("order_item_id") @db.UnsignedBigInt
+  orderItem   OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  quantity    Int           @db.UnsignedInt
+  amount      Decimal       @db.Decimal(12, 2)
+
+  @@index([returnId])
+  @@index([orderItemId])
+  @@map("return_items")
 }
