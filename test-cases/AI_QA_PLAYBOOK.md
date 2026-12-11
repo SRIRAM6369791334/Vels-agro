@@ -8,6 +8,7 @@
 ## 1. Quick-Start Bootstrap for Any New AI Session (Takes 30 Seconds)
 
 When the user asks you to start or resume testing:
+0. **MANDATORY LIVE DEPLOY GATE (Check Previous Pushed Fixes First):** Check **"Pending Live Render Verification (Since Last Push)"** in [QA_PROGRESS_TRACKER.md](./QA_PROGRESS_TRACKER.md). If the user confirms they pushed the previous commits (`git push origin main`), you **MUST FIRST check the live production URLs** (`https://vels-agro-1.onrender.com/` + `https://vels-agro.onrender.com/`) using **Section 2 Safe Live Rules** (3-Layer visual + DevTools + screenshot proof, NO brute-force lockouts/floods/destructive mutations) to confirm those previously pushed fixes actually deployed and work in production **BEFORE** moving on to the next localhost bug fix or test batch!
 1. Open [QA_PROGRESS_TRACKER.md](./QA_PROGRESS_TRACKER.md) and read the **Current Handoff Snapshot** table at the top to find the exact **`Next Resume Batch / Case ID`**.
 2. Open the target suite file (`01` through `07` listed in [00-README-master-index.md](./00-README-master-index.md)).
 3. Pick **1–2 small batches** (around 10–25 cases per batch) so you can finish cleanly, clean up temp DB records, and update `QA_PROGRESS_TRACKER.md` **before** your context/token window runs low.
@@ -94,7 +95,7 @@ Whenever running manual/AI browser QA on any screen, mix in at least 2 of these 
 1. **Clean DB / Workspace State:** Delete any leftover `QA-*` test rows you created. Ensure no production `.js`/`.ts` files were unintentionally left dirty (`git status --short`).
 2. **Record Exact Failures (if any):** Log bug ID, exact Case ID (`TC-...`), `file:line`, reproduction step, HTTP status / console error, and screenshot path in [QA_PROGRESS_TRACKER.md](./QA_PROGRESS_TRACKER.md). Do **NOT** mark a failing case as `PASS`.
 3. **Update `QA_PROGRESS_TRACKER.md`:**
-   - Update **Current Handoff Snapshot** (AI Tool Name, Date, Exact Last Completed Batch, **Exact Next Batch/Case ID to Resume**, Environment Tested, Blockers).
+   - Update **Current Handoff Snapshot** (AI Tool Name, Date, Exact Last Completed Batch, **Exact Next Batch/Case ID to Resume**, **Pending Live Render Verification (Since Last Push)** listing any local bug fixes/commits that still need live Render confirmation after the user pushes, Environment Tested, Blockers).
    - Mark tested batches `PASS`, `FAIL`, `PARTIAL`, or `BLOCKED` with evidence summary.
 4. **Give User a Short Resume Prompt:** End your chat reply with a 1-line copy-paste prompt the user can paste directly into the next AI tool:
    > *"Read `test-cases/AI_QA_PLAYBOOK.md` and `test-cases/QA_PROGRESS_TRACKER.md`, then resume testing from the Next Resume Point."*

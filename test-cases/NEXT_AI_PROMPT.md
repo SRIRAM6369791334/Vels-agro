@@ -4,10 +4,10 @@
 
 ---
 
-## Prompt 1 — Resume QA Testing on Localhost (Standard Handoff)
+## Prompt 1 — Resume QA Testing (Checks Previous Live Push First, Then Next Localhost Work)
 
 ```text
-Read test-cases/AI_QA_PLAYBOOK.md and test-cases/QA_PROGRESS_TRACKER.md first. Follow the 3-Layer Human QA rules and resume testing from the "Next Resume Point" batch on localhost without repeating completed batches. Update QA_PROGRESS_TRACKER.md when done or before your tokens run out.
+Read test-cases/AI_QA_PLAYBOOK.md and test-cases/QA_PROGRESS_TRACKER.md first. First verify on the live Render URLs (https://vels-agro-1.onrender.com/ and https://vels-agro.onrender.com/) using safe non-destructive 3-Layer QA that any previously pushed fixes/commits actually work in production. Then follow the 3-Layer Human QA rules and resume testing from the "Next Resume Point" batch on localhost without repeating completed batches. Update QA_PROGRESS_TRACKER.md when done or before your tokens run out.
 ```
 
 ---
