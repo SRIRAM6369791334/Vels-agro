@@ -10,7 +10,7 @@
 |---|---|
 | **Last AI Tool / Model** | Antigravity (`gemini-4-neon-medium`) |
 | **Last Updated** | `2026-12-11` |
-| **Pending Live Render Verification (Since Last Push)** | **`Pending User Push`** — Verify `/categories/list` theme-matched animated pagination (`Per page 4/8/12/24`, `Prev`/`Next`/page pills, Light/Dark/Mobile `390×844` chevron buttons) on `https://vels-agro-1.onrender.com/categories/list` right after user runs `git push origin main`! (Earlier commits `d800381`–`c4bba3f` already live-verified clean). |
+| **Pending Live Render Verification (Since Last Push)** | **`Pending User Push`** — Verify `/categories/list`, `/categories/sub`, and `/categories/brands` theme-matched GSAP animated pagination (`Per page 4/8/12/24`, `< Prev` / `Next >` / pill track, Light/Dark/Mobile `390×844`, plus `/categories/brands` Matrix paging) on `https://vels-agro-1.onrender.com/` right after user runs `git push origin main`! (Earlier commits `d800381`–`c4bba3f` already live-verified clean). |
 | **Target Environment Last Used** | Live Render Production (Safe Smoke) + Local (`http://localhost:5173` + `http://localhost:5000` + `DB-vels`) |
 | **Automated Baseline Status** | `npm test`: **536/536 PASS** (`45` suites) · `tsc --noEmit` + `vite build`: **PASS (`112` modules)** · Live Render & Local 3-Layer QA: **PASS (0 errors)** |
 | **Next Resume Point** | Push docs update (`AI_QA_PLAYBOOK.md`, `NEXT_AI_PROMPT.md`, `QA_PROGRESS_TRACKER.md`); all core 460 QA batches are `HUMAN-PASS` / `AUTO-PASS` — ready for next feature module (**Shiprocket / Customers / Dashboard KPIs / Reviews / Dealers**) |

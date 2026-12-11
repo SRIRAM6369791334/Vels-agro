@@ -304,6 +304,8 @@ let subParentFilter = 'all'; // 'all' | parentId
 let searchSubQuery = '';
 let subSort: 'parent' | 'name' | 'products' = 'parent';
 let subActiveOnly = false;
+let subCurrentPage = 1;
+let subPageSize = 8;
 
 // Subtab 3: Brands State
 let brandViewMode: 'grid' | 'list' | 'matrix' = 'grid';
@@ -311,6 +313,10 @@ let brandFilter = 'all'; // 'all' | brandId
 let searchBrandQuery = '';
 let brandFlaggedOnly = false;
 let brandSort: 'hp' | 'name' | 'brand' | 'price' = 'hp';
+let brandCurrentPage = 1;
+let brandPageSize = 8;
+let liveBrandCurrentPage = 1;
+const LIVE_BRAND_PAGE_SIZE = 4;
 
 const subEl = (key: string) => domQuery(`[data-sub="${key}"]`, containerEl);
 
@@ -559,43 +565,60 @@ function getPaginationTokens(current: number, totalPages: number): Array<number 
   return tokens;
 }
 
-function renderCategoriesPagination(totalFiltered: number, totalCatalog: number, totalSKUs: number): void {
-  const view = subEl('list');
-  const foot = queryOne('#cat-foot', view);
-  const bar = queryOne('#cat-pgn-bar', view);
-  const controls = queryOne('#cat-pgn-controls', view);
+function clampPage(currentPage: number, totalFiltered: number, pageSize: number): { page: number; totalPages: number } {
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  return {
+    page: Math.max(1, Math.min(totalPages, currentPage)),
+    totalPages,
+  };
+}
 
-  const totalPages = Math.max(1, Math.ceil(totalFiltered / catPageSize));
-  if (catCurrentPage > totalPages) catCurrentPage = totalPages;
-  if (catCurrentPage < 1) catCurrentPage = 1;
-
-  const startIdx = totalFiltered === 0 ? 0 : (catCurrentPage - 1) * catPageSize + 1;
-  const endIdx = Math.min(totalFiltered, catCurrentPage * catPageSize);
+function renderPaginationWidget(opts: {
+  view: HTMLElement | null;
+  footSelector: string;
+  controlsSelector: string;
+  sizeSelectId: string;
+  ariaLabel: string;
+  summaryHtml: string;
+  currentPage: number;
+  pageSize: number;
+  totalFiltered: number;
+  showSizeSelect?: boolean;
+  pageSizes?: number[];
+}): void {
+  const foot = queryOne(opts.footSelector, opts.view);
+  const controls = queryOne(opts.controlsSelector, opts.view);
+  const { page, totalPages } = clampPage(opts.currentPage, opts.totalFiltered, opts.pageSize);
 
   if (foot) {
-    foot.innerHTML = totalFiltered === 0
-      ? `Showing 0 of ${totalCatalog} machinery categories`
-      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${totalFiltered}</b>${totalFiltered !== totalCatalog ? ` (from ${totalCatalog} total)` : ''} machinery categories &middot; <b>${totalSKUs}</b> SKUs mapped`;
+    foot.innerHTML = opts.summaryHtml;
   }
 
-  if (!bar || !controls) return;
-  if (totalFiltered === 0) {
+  if (!controls) return;
+  if (opts.totalFiltered === 0) {
     controls.innerHTML = '';
     return;
   }
 
-  const tokens = getPaginationTokens(catCurrentPage, totalPages);
-  controls.innerHTML = `
-    <label class="cat-pgn-size" title="Categories per page">
+  const tokens = getPaginationTokens(page, totalPages);
+  const sizes = opts.pageSizes ?? [4, 8, 12, 24];
+  const sizeHtml =
+    opts.showSizeSelect === false
+      ? ''
+      : `
+    <label class="cat-pgn-size" title="Items per page">
       <span>Per page</span>
-      <select id="cat-pgn-size-select" aria-label="Categories per page">
-        ${[4, 8, 12, 24]
-          .map((sz) => `<option value="${sz}" ${catPageSize === sz ? 'selected' : ''}>${sz}</option>`)
+      <select id="${opts.sizeSelectId}" aria-label="Items per page">
+        ${sizes
+          .map((sz) => `<option value="${sz}" ${opts.pageSize === sz ? 'selected' : ''}>${sz}</option>`)
           .join('')}
       </select>
-    </label>
-    <nav class="cat-pgn-track" role="navigation" aria-label="Category pages">
-      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${catCurrentPage - 1}" ${catCurrentPage <= 1 ? 'disabled' : ''} aria-label="Previous page">
+    </label>`;
+
+  controls.innerHTML = `
+    ${sizeHtml}
+    <nav class="cat-pgn-track" role="navigation" aria-label="${escapeHtml(opts.ariaLabel)}">
+      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''} aria-label="Previous page">
         ${renderIcon('chevL')}<span>Prev</span>
       </button>
       <div class="cat-pgn-pages">
@@ -603,55 +626,49 @@ function renderCategoriesPagination(totalFiltered: number, totalCatalog: number,
           .map((tok) =>
             tok === 'ellipsis'
               ? `<span class="cat-pgn-ellipsis" aria-hidden="true">&hellip;</span>`
-              : `<button type="button" class="cat-pgn-btn cat-pgn-num ${tok === catCurrentPage ? 'is-active' : ''}" data-page="${tok}" aria-label="Page ${tok}" ${tok === catCurrentPage ? 'aria-current="page"' : ''}>${tok}</button>`
+              : `<button type="button" class="cat-pgn-btn cat-pgn-num ${tok === page ? 'is-active' : ''}" data-page="${tok}" aria-label="Page ${tok}" ${tok === page ? 'aria-current="page"' : ''}>${tok}</button>`
           )
           .join('')}
       </div>
-      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${catCurrentPage + 1}" ${catCurrentPage >= totalPages ? 'disabled' : ''} aria-label="Next page">
+      <button type="button" class="cat-pgn-btn cat-pgn-nav" data-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''} aria-label="Next page">
         <span>Next</span>${renderIcon('chevR')}
       </button>
     </nav>
   `;
 }
 
-function transitionCategoriesPage(nextPage: number): void {
-  const view = subEl('list');
-  const grid = queryOne('#cat-grid-container', view);
-  const wrap = queryOne('#cat-pc-wrap', view);
-  if (!grid) return;
+function animatePagedTransition(opts: {
+  view: HTMLElement | null;
+  containerSelector: string;
+  itemSelector: string;
+  wrapSelector?: string;
+  nextPage: number;
+  currentPage: number;
+  totalFiltered: number;
+  pageSize: number;
+  setPage: (p: number) => void;
+  rerender: () => void;
+}): void {
+  const container = queryOne(opts.containerSelector, opts.view);
+  const wrap = opts.wrapSelector ? queryOne(opts.wrapSelector, opts.view) : container;
+  if (!container) return;
 
-  const currentCount = Math.max(
-    1,
-    getStoredCategories().filter((c) => {
-      if (catBrandFilter !== 'all' && String(c.brandId || '') !== String(catBrandFilter)) return false;
-      if (catFilter !== 'all' && c.id !== catFilter) return false;
-      if (catFeaturedOnly && !c.featured) return false;
-      if (searchCategoryQuery) {
-        const q = searchCategoryQuery.toLowerCase();
-        if (!c.name.toLowerCase().includes(q) && !c.code.toLowerCase().includes(q) && !c.slug.toLowerCase().includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    }).length
-  );
-  const maxPage = Math.max(1, Math.ceil(currentCount / catPageSize));
-  const clamped = Math.max(1, Math.min(maxPage, nextPage));
-  if (clamped === catCurrentPage) return;
+  const { page: clamped } = clampPage(opts.nextPage, Math.max(1, opts.totalFiltered), opts.pageSize);
+  if (clamped === opts.currentPage) return;
 
-  const dir = clamped > catCurrentPage ? 1 : -1;
-  const oldCards = domQueryAll('.pcard', grid);
+  const dir = clamped > opts.currentPage ? 1 : -1;
+  const oldItems = domQueryAll(opts.itemSelector, container);
   const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   const swapAndAnimateIn = () => {
-    catCurrentPage = clamped;
-    updateMainCategoriesGrid(false);
+    opts.setPage(clamped);
+    opts.rerender();
 
     if (!reducedMotion) {
-      const nextCards = domQueryAll('.pcard', grid);
-      gsap.killTweensOf(nextCards);
+      const nextItems = domQueryAll(opts.itemSelector, container);
+      gsap.killTweensOf(nextItems);
       gsap.fromTo(
-        nextCards,
+        nextItems,
         { opacity: 0, x: 22 * dir, y: 8, scale: 0.985 },
         {
           opacity: 1,
@@ -664,7 +681,7 @@ function transitionCategoriesPage(nextPage: number): void {
           clearProps: 'transform,opacity',
         }
       );
-      const activePill = queryOne('.cat-pgn-num.is-active', view);
+      const activePill = queryOne('.cat-pgn-num.is-active', opts.view);
       if (activePill) animatePop(activePill);
     }
 
@@ -674,9 +691,9 @@ function transitionCategoriesPage(nextPage: number): void {
     }
   };
 
-  if (oldCards.length && !reducedMotion) {
-    gsap.killTweensOf(oldCards);
-    gsap.to(oldCards, {
+  if (oldItems.length && !reducedMotion) {
+    gsap.killTweensOf(oldItems);
+    gsap.to(oldItems, {
       opacity: 0,
       x: -14 * dir,
       duration: 0.14,
@@ -686,6 +703,102 @@ function transitionCategoriesPage(nextPage: number): void {
   } else {
     swapAndAnimateIn();
   }
+}
+
+function bindPaginationControls(opts: {
+  view: HTMLElement | null;
+  controlsSelector: string;
+  sizeSelectId?: string;
+  getPageSize?: () => number;
+  setPageSize?: (sz: number) => void;
+  onPageChange: (nextPage: number) => void;
+  onSizeChange?: () => void;
+}): void {
+  const controls = queryOne(opts.controlsSelector, opts.view);
+  if (!controls) return;
+  controls.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-page]');
+    if (!btn || btn.disabled) return;
+    const targetPage = Number(btn.dataset.page);
+    if (Number.isFinite(targetPage)) {
+      opts.onPageChange(targetPage);
+    }
+  });
+  if (opts.sizeSelectId && opts.getPageSize && opts.setPageSize && opts.onSizeChange) {
+    controls.addEventListener('change', (e) => {
+      const sel = (e.target as HTMLElement).closest<HTMLSelectElement>(`#${opts.sizeSelectId}`);
+      if (!sel) return;
+      const nextSize = Number(sel.value);
+      if (Number.isFinite(nextSize) && nextSize > 0 && nextSize !== opts.getPageSize!()) {
+        opts.setPageSize!(nextSize);
+        opts.onSizeChange!();
+      }
+    });
+  }
+}
+
+function getFilteredCategories(): MainCategory[] {
+  const cats = getStoredCategories();
+  const filtered = cats.filter((c) => {
+    if (catBrandFilter !== 'all' && String(c.brandId || '') !== String(catBrandFilter)) return false;
+    if (catFilter !== 'all' && c.id !== catFilter) return false;
+    if (catFeaturedOnly && !c.featured) return false;
+    if (searchCategoryQuery) {
+      const q = searchCategoryQuery.toLowerCase();
+      if (!c.name.toLowerCase().includes(q) && !c.code.toLowerCase().includes(q) && !c.slug.toLowerCase().includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+  if (catSort === 'order') {
+    filtered.sort((a, b) => a.order - b.order);
+  } else if (catSort === 'name') {
+    filtered.sort((a, b) => a.name.localeCompare(b.name));
+  } else if (catSort === 'skus') {
+    filtered.sort((a, b) => (b.productCount || 0) - (a.productCount || 0));
+  } else if (catSort === 'subs') {
+    filtered.sort((a, b) => (b.subCategoryCount || 0) - (a.subCategoryCount || 0));
+  }
+  return filtered;
+}
+
+function renderCategoriesPagination(totalFiltered: number, totalCatalog: number, totalSKUs: number): void {
+  const { page } = clampPage(catCurrentPage, totalFiltered, catPageSize);
+  catCurrentPage = page;
+  const startIdx = totalFiltered === 0 ? 0 : (page - 1) * catPageSize + 1;
+  const endIdx = Math.min(totalFiltered, page * catPageSize);
+  const summaryHtml =
+    totalFiltered === 0
+      ? `Showing 0 of ${totalCatalog} machinery categories`
+      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${totalFiltered}</b>${totalFiltered !== totalCatalog ? ` (from ${totalCatalog} total)` : ''} machinery categories &middot; <b>${totalSKUs}</b> SKUs mapped`;
+
+  renderPaginationWidget({
+    view: subEl('list'),
+    footSelector: '#cat-foot',
+    controlsSelector: '#cat-pgn-controls',
+    sizeSelectId: 'cat-pgn-size-select',
+    ariaLabel: 'Category pages',
+    summaryHtml,
+    currentPage: page,
+    pageSize: catPageSize,
+    totalFiltered,
+  });
+}
+
+function transitionCategoriesPage(nextPage: number): void {
+  animatePagedTransition({
+    view: subEl('list'),
+    containerSelector: '#cat-grid-container',
+    itemSelector: '.pcard',
+    wrapSelector: '#cat-pc-wrap',
+    nextPage,
+    currentPage: catCurrentPage,
+    totalFiltered: getFilteredCategories().length,
+    pageSize: catPageSize,
+    setPage: (p) => { catCurrentPage = p; },
+    rerender: () => updateMainCategoriesGrid(false),
+  });
 }
 
 function updateMainCategoriesGrid(animate = false): void {
@@ -876,24 +989,17 @@ function bindMainCategoriesEvents(): void {
   });
 
   // Pagination click & page size delegation
-  const pgnControls = queryOne('#cat-pgn-controls', view);
-  pgnControls?.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-page]');
-    if (!btn || btn.disabled) return;
-    const targetPage = Number(btn.dataset.page);
-    if (Number.isFinite(targetPage)) {
-      transitionCategoriesPage(targetPage);
-    }
-  });
-  pgnControls?.addEventListener('change', (e) => {
-    const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('#cat-pgn-size-select');
-    if (!sel) return;
-    const nextSize = Number(sel.value);
-    if (Number.isFinite(nextSize) && nextSize > 0 && nextSize !== catPageSize) {
-      catPageSize = nextSize;
+  bindPaginationControls({
+    view,
+    controlsSelector: '#cat-pgn-controls',
+    sizeSelectId: 'cat-pgn-size-select',
+    getPageSize: () => catPageSize,
+    setPageSize: (sz) => { catPageSize = sz; },
+    onPageChange: transitionCategoriesPage,
+    onSizeChange: () => {
       catCurrentPage = 1;
       updateMainCategoriesGrid(true);
-    }
+    },
   });
 
   // Sort dropdown menu using createCustomElement
@@ -1224,7 +1330,10 @@ function renderSubCategoriesSubtabHTML(): string {
       </div>
       <div class="pc-grid" id="sub-grid-container" data-k="grid"></div>
     </div>
-    <p class="pc-foot" id="sub-foot"></p>
+    <div class="cat-pgn-bar" id="sub-pgn-bar" aria-label="Sub-categories pagination">
+      <p class="pc-foot" id="sub-foot"></p>
+      <div class="cat-pgn-controls" id="sub-pgn-controls"></div>
+    </div>
   `;
 }
 
@@ -1304,17 +1413,9 @@ function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], quer
   `;
 }
 
-function updateSubCategoriesTable(animate = false): void {
-  const wrap = queryOne('#sub-pc-wrap', subEl('sub'));
-  const grid = queryOne('#sub-grid-container', subEl('sub'));
-  const foot = queryOne('#sub-foot', subEl('sub'));
-  if (!wrap || !grid) return;
-
-  const cats = getStoredCategories();
+function getFilteredSubCategories(): SubCategory[] {
   const subs = getStoredSubCategories();
-
-  // Filter
-  let filtered = subs.filter((s) => {
+  const filtered = subs.filter((s) => {
     if (subParentFilter !== 'all' && s.parentId !== subParentFilter) return false;
     if (subActiveOnly && !s.active) return false;
     if (searchSubQuery) {
@@ -1331,7 +1432,6 @@ function updateSubCategoriesTable(animate = false): void {
     return true;
   });
 
-  // Sort
   if (subSort === 'parent') {
     filtered.sort((a, b) => a.parentName.localeCompare(b.parentName));
   } else if (subSort === 'name') {
@@ -1339,6 +1439,38 @@ function updateSubCategoriesTable(animate = false): void {
   } else if (subSort === 'products') {
     filtered.sort((a, b) => (b.productCount || 0) - (a.productCount || 0));
   }
+  return filtered;
+}
+
+function transitionSubCategoriesPage(nextPage: number): void {
+  animatePagedTransition({
+    view: subEl('sub'),
+    containerSelector: '#sub-grid-container',
+    itemSelector: '.pcard',
+    wrapSelector: '#sub-pc-wrap',
+    nextPage,
+    currentPage: subCurrentPage,
+    totalFiltered: getFilteredSubCategories().length,
+    pageSize: subPageSize,
+    setPage: (p) => { subCurrentPage = p; },
+    rerender: () => updateSubCategoriesTable(false),
+  });
+}
+
+function updateSubCategoriesTable(animate = false): void {
+  const view = subEl('sub');
+  const wrap = queryOne('#sub-pc-wrap', view);
+  const grid = queryOne('#sub-grid-container', view);
+  if (!wrap || !grid) return;
+
+  const cats = getStoredCategories();
+  const subs = getStoredSubCategories();
+  const filtered = getFilteredSubCategories();
+
+  const { page } = clampPage(subCurrentPage, filtered.length, subPageSize);
+  subCurrentPage = page;
+  const pageStart = (page - 1) * subPageSize;
+  const pageItems = filtered.slice(pageStart, pageStart + subPageSize);
 
   // Render cards
   if (filtered.length === 0) {
@@ -1372,18 +1504,34 @@ function updateSubCategoriesTable(animate = false): void {
       subParentFilter = 'all';
       subActiveOnly = false;
       searchSubQuery = '';
+      subCurrentPage = 1;
       const input = queryOne('#sub-search-input', subEl('sub')) as HTMLInputElement;
       if (input) input.value = '';
       updateSubCategoriesTable(true);
     });
   } else {
-    grid.innerHTML = filtered.map((sub) => renderSubCategoryPcardHTML(sub, cats, searchSubQuery)).join('');
+    grid.innerHTML = pageItems.map((sub) => renderSubCategoryPcardHTML(sub, cats, searchSubQuery)).join('');
   }
 
-  // Update foot
-  if (foot) {
-    foot.textContent = `Showing ${filtered.length} of ${subs.length} sub-categories & implement types`;
-  }
+  // Update foot & pagination pills
+  const startIdx = filtered.length === 0 ? 0 : pageStart + 1;
+  const endIdx = Math.min(filtered.length, pageStart + pageItems.length);
+  const summaryHtml =
+    filtered.length === 0
+      ? `Showing 0 of ${subs.length} sub-categories &amp; implement types`
+      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${filtered.length}</b>${filtered.length !== subs.length ? ` (from ${subs.length} total)` : ''} sub-categories &amp; implement types`;
+
+  renderPaginationWidget({
+    view,
+    footSelector: '#sub-foot',
+    controlsSelector: '#sub-pgn-controls',
+    sizeSelectId: 'sub-pgn-size-select',
+    ariaLabel: 'Sub-category pages',
+    summaryHtml,
+    currentPage: page,
+    pageSize: subPageSize,
+    totalFiltered: filtered.length,
+  });
 
   // Update chips state
   domQueryAll('#sub-parent-chips button', subEl('sub')).forEach((btn) => {
@@ -1434,6 +1582,7 @@ function bindSubCategoriesEvents(): void {
   const searchInput = queryOne('#sub-search-input', view) as HTMLInputElement;
   searchInput?.addEventListener('input', (e) => {
     searchSubQuery = (e.target as HTMLInputElement).value;
+    subCurrentPage = 1;
     updateSubCategoriesTable(true);
   });
 
@@ -1441,6 +1590,7 @@ function bindSubCategoriesEvents(): void {
   const activeBtn = queryOne('#sub-btn-active', view);
   activeBtn?.addEventListener('click', () => {
     subActiveOnly = !subActiveOnly;
+    subCurrentPage = 1;
     activeBtn.setAttribute('aria-pressed', String(subActiveOnly));
     updateSubCategoriesTable(true);
   });
@@ -1453,8 +1603,23 @@ function bindSubCategoriesEvents(): void {
     const parent = btn.dataset.parent || 'all';
     if (subParentFilter !== parent) {
       subParentFilter = parent;
+      subCurrentPage = 1;
       updateSubCategoriesTable(true);
     }
+  });
+
+  // Sub-categories pagination events
+  bindPaginationControls({
+    view,
+    controlsSelector: '#sub-pgn-controls',
+    sizeSelectId: 'sub-pgn-size-select',
+    getPageSize: () => subPageSize,
+    setPageSize: (sz) => { subPageSize = sz; },
+    onPageChange: transitionSubCategoriesPage,
+    onSizeChange: () => {
+      subCurrentPage = 1;
+      updateSubCategoriesTable(true);
+    },
   });
 
   // Sort dropdown menu
@@ -1474,6 +1639,7 @@ function bindSubCategoriesEvents(): void {
         onSelect: () => {
           if (subSort !== opt.key) {
             subSort = opt.key as any;
+            subCurrentPage = 1;
             const span = queryOne('span', target);
             if (span) span.textContent = `Sort: ${opt.label}`;
             updateSubCategoriesTable(true);
@@ -1687,46 +1853,10 @@ function renderBrandCompatibilitySubtabHTML(): string {
     </div>
 
     <!-- Live Brands Directory Cards (Synced with MySQL / TiDB) -->
-    <div id="live-brands-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; margin-bottom:20px;">
-      ${
-        liveBrands.length === 0
-          ? `<div class="card" style="grid-column:1/-1; padding:28px; text-align:center;">
-               <b>No catalog brands loaded yet</b>
-               <p style="font-size:13px; color:var(--muted, #64748b); margin:6px 0 12px;">Create your Vels brand with its 1:1 logo to organize Categories → Sub-categories → Products.</p>
-               <button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-brand">${renderIcon('plus')}<span>Add Brand</span></button>
-             </div>`
-          : liveBrands
-              .map((b) => {
-                const logoSrc = resolveCategoryImageUrl(b.imageUrl);
-                const tierColor = b.tier === 'OEM' ? '#009140' : b.tier === 'PARTNER' ? '#0284c7' : '#d97706';
-                return `
-                  <article class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px; border:1px solid var(--border, #e2e8f0);" data-brand-card="${b.id}">
-                    <div style="display:flex; align-items:center; gap:12px;">
-                      <span style="width:54px; height:54px; border-radius:12px; overflow:hidden; border:1px solid var(--border, #e2e8f0); flex-shrink:0; display:flex; align-items:center; justify-content:center; background:#f8fafc;">
-                        ${renderImageOrIconHtml(logoSrc, b.name, 'award', tierColor, 'width:100%;height:100%;object-fit:cover;')}
-                      </span>
-                      <div style="min-width:0; flex:1;">
-                        <div style="display:flex; align-items:center; gap:6px;">
-                          <b style="font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.name)}</b>
-                          <span class="tag" style="--c:${tierColor}; font-size:10px;">${b.tier}</span>
-                        </div>
-                        <small style="color:var(--muted, #64748b); display:block;">${escapeHtml(b.code || b.slug)} · ${escapeHtml(b.origin || 'India')}</small>
-                      </div>
-                    </div>
-                    <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.4; min-height:32px;">${escapeHtml(b.description || 'Verified machinery & spare-parts brand line')}</div>
-                    <div style="display:flex; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border, #f1f5f9); font-size:12px;">
-                      <span><b>${b.categoryCount}</b> Categories</span>
-                      <span style="margin-left:auto; display:flex; gap:6px; align-items:center;">
-                        <button type="button" class="btn btn--ghost btn--xs" data-act="view-brand-cats" data-id="${b.id}">Categories →</button>
-                        ${renderIconButton('edit', `Edit ${b.name}`, `data-act="edit-brand" data-id="${b.id}"`, 'ibtn--sm')}
-                        ${renderIconButton('trash', `Delete ${b.name}`, `data-act="del-brand" data-id="${b.id}"`, 'ibtn--sm')}
-                      </span>
-                    </div>
-                  </article>
-                `;
-              })
-              .join('')
-      }
+    <div id="live-brands-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; margin-bottom:20px;"></div>
+    <div class="cat-pgn-bar" id="live-brands-pgn-bar" aria-label="Live brands pagination" style="margin-top:-6px; margin-bottom:20px;" hidden>
+      <p class="pc-foot" id="live-brands-foot"></p>
+      <div class="cat-pgn-controls" id="live-brands-pgn-controls"></div>
     </div>
 
     <!-- Products Catalog Clone Toolbar (.pc-bar) -->
@@ -1805,7 +1935,10 @@ function renderBrandCompatibilitySubtabHTML(): string {
         <tbody id="brand-matrix-tbody"></tbody>
       </table>
     </div>
-    <p class="pc-foot" id="brand-foot"></p>
+    <div class="cat-pgn-bar" id="brand-pgn-bar" aria-label="Brand models pagination">
+      <p class="pc-foot" id="brand-foot"></p>
+      <div class="cat-pgn-controls" id="brand-pgn-controls"></div>
+    </div>
   `;
 }
 
@@ -1903,19 +2036,85 @@ function renderBrandModelPcardHTML(
   `;
 }
 
-function updateCompatibilityMatrix(animate = false): void {
-  const wrap = queryOne('#brand-pc-wrap', subEl('brands'));
-  const cardsContainer = queryOne('#brand-cards-container', subEl('brands'));
-  const matrixTbody = queryOne('#brand-matrix-tbody', subEl('brands'));
-  const foot = queryOne('#brand-foot', subEl('brands'));
-  if (!wrap || !cardsContainer || !matrixTbody) return;
+function renderLiveBrandsDirectory(): void {
+  const view = subEl('brands');
+  const grid = queryOne('#live-brands-grid', view);
+  const bar = queryOne('#live-brands-pgn-bar', view);
+  if (!grid) return;
 
+  if (liveBrands.length === 0) {
+    grid.innerHTML = `<div class="card" style="grid-column:1/-1; padding:28px; text-align:center;">
+      <b>No catalog brands loaded yet</b>
+      <p style="font-size:13px; color:var(--muted, #64748b); margin:6px 0 12px;">Create your Vels brand with its 1:1 logo to organize Categories → Sub-categories → Products.</p>
+      <button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-brand">${renderIcon('plus')}<span>Add Brand</span></button>
+    </div>`;
+    if (bar) bar.hidden = true;
+    return;
+  }
+
+  const { page } = clampPage(liveBrandCurrentPage, liveBrands.length, LIVE_BRAND_PAGE_SIZE);
+  liveBrandCurrentPage = page;
+  const start = (page - 1) * LIVE_BRAND_PAGE_SIZE;
+  const pageBrands = liveBrands.slice(start, start + LIVE_BRAND_PAGE_SIZE);
+
+  grid.innerHTML = pageBrands
+    .map((b) => {
+      const logoSrc = resolveCategoryImageUrl(b.imageUrl);
+      const tierColor = b.tier === 'OEM' ? '#009140' : b.tier === 'PARTNER' ? '#0284c7' : '#d97706';
+      return `
+        <article class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px; border:1px solid var(--border, #e2e8f0);" data-brand-card="${b.id}">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <span style="width:54px; height:54px; border-radius:12px; overflow:hidden; border:1px solid var(--border, #e2e8f0); flex-shrink:0; display:flex; align-items:center; justify-content:center; background:#f8fafc;">
+              ${renderImageOrIconHtml(logoSrc, b.name, 'award', tierColor, 'width:100%;height:100%;object-fit:cover;')}
+            </span>
+            <div style="min-width:0; flex:1;">
+              <div style="display:flex; align-items:center; gap:6px;">
+                <b style="font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.name)}</b>
+                <span class="tag" style="--c:${tierColor}; font-size:10px;">${b.tier}</span>
+              </div>
+              <small style="color:var(--muted, #64748b); display:block;">${escapeHtml(b.code || b.slug)} · ${escapeHtml(b.origin || 'India')}</small>
+            </div>
+          </div>
+          <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.4; min-height:32px;">${escapeHtml(b.description || 'Verified machinery & spare-parts brand line')}</div>
+          <div style="display:flex; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border, #f1f5f9); font-size:12px;">
+            <span><b>${b.categoryCount}</b> Categories</span>
+            <span style="margin-left:auto; display:flex; gap:6px; align-items:center;">
+              <button type="button" class="btn btn--ghost btn--xs" data-act="view-brand-cats" data-id="${b.id}">Categories →</button>
+              ${renderIconButton('edit', `Edit ${b.name}`, `data-act="edit-brand" data-id="${b.id}"`, 'ibtn--sm')}
+              ${renderIconButton('trash', `Delete ${b.name}`, `data-act="del-brand" data-id="${b.id}"`, 'ibtn--sm')}
+            </span>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  if (bar) {
+    bar.hidden = liveBrands.length <= LIVE_BRAND_PAGE_SIZE;
+    if (!bar.hidden) {
+      const startIdx = start + 1;
+      const endIdx = Math.min(liveBrands.length, start + pageBrands.length);
+      renderPaginationWidget({
+        view,
+        footSelector: '#live-brands-foot',
+        controlsSelector: '#live-brands-pgn-controls',
+        sizeSelectId: 'live-brands-size-select',
+        ariaLabel: 'Live brands pages',
+        summaryHtml: `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${liveBrands.length}</b> brands`,
+        currentPage: page,
+        pageSize: LIVE_BRAND_PAGE_SIZE,
+        totalFiltered: liveBrands.length,
+        showSizeSelect: false,
+      });
+    }
+  }
+}
+
+function getFilteredBrandModels(rules: CompatibilityRule[]): MachineryModel[] {
   const allModels = getStoredMachineryModels();
   const implementsList = INITIAL_IMPLEMENTS;
-  const rules = getStoredCompatibility();
 
-  // Filter models
-  let filtered = allModels.filter((m) => {
+  const filtered = allModels.filter((m) => {
     if (brandFilter !== 'all' && m.brandId !== brandFilter) return false;
     if (brandFlaggedOnly) {
       const hasBallast = implementsList.some((imp) => {
@@ -1939,7 +2138,6 @@ function updateCompatibilityMatrix(animate = false): void {
     return true;
   });
 
-  // Sort
   filtered.sort((a, b) => {
     if (brandSort === 'hp') return b.horsePower - a.horsePower;
     if (brandSort === 'name') return a.name.localeCompare(b.name);
@@ -1947,6 +2145,45 @@ function updateCompatibilityMatrix(animate = false): void {
     if (brandSort === 'price') return b.price - a.price;
     return 0;
   });
+
+  return filtered;
+}
+
+function transitionBrandModelsPage(nextPage: number): void {
+  const isMatrix = brandViewMode === 'matrix';
+  const rules = getStoredCompatibility();
+  animatePagedTransition({
+    view: subEl('brands'),
+    containerSelector: isMatrix ? '#brand-matrix-tbody' : '#brand-cards-container',
+    itemSelector: isMatrix ? 'tr' : '.pcard',
+    wrapSelector: isMatrix ? '#brand-matrix-view' : '#brand-pc-wrap',
+    nextPage,
+    currentPage: brandCurrentPage,
+    totalFiltered: getFilteredBrandModels(rules).length,
+    pageSize: brandPageSize,
+    setPage: (p) => { brandCurrentPage = p; },
+    rerender: () => updateCompatibilityMatrix(false),
+  });
+}
+
+function updateCompatibilityMatrix(animate = false): void {
+  renderLiveBrandsDirectory();
+
+  const view = subEl('brands');
+  const wrap = queryOne('#brand-pc-wrap', view);
+  const cardsContainer = queryOne('#brand-cards-container', view);
+  const matrixTbody = queryOne('#brand-matrix-tbody', view);
+  if (!wrap || !cardsContainer || !matrixTbody) return;
+
+  const allModels = getStoredMachineryModels();
+  const implementsList = INITIAL_IMPLEMENTS;
+  const rules = getStoredCompatibility();
+  const filtered = getFilteredBrandModels(rules);
+
+  const { page } = clampPage(brandCurrentPage, filtered.length, brandPageSize);
+  brandCurrentPage = page;
+  const pageStart = (page - 1) * brandPageSize;
+  const pageItems = filtered.slice(pageStart, pageStart + brandPageSize);
 
   // 1. Populate Cards Container (.pc-grid)
   if (filtered.length === 0) {
@@ -1962,18 +2199,19 @@ function updateCompatibilityMatrix(animate = false): void {
       brandFilter = 'all';
       brandFlaggedOnly = false;
       searchBrandQuery = '';
+      brandCurrentPage = 1;
       const input = queryOne('#brand-search-input', subEl('brands')) as HTMLInputElement;
       if (input) input.value = '';
       updateCompatibilityMatrix(true);
     });
   } else {
-    cardsContainer.innerHTML = filtered
+    cardsContainer.innerHTML = pageItems
       .map((mod) => renderBrandModelPcardHTML(mod, rules, searchBrandQuery))
       .join('');
   }
 
   // 2. Populate Matrix Table Body
-  matrixTbody.innerHTML = filtered
+  matrixTbody.innerHTML = pageItems
     .map((mod) => {
       const cellsHtml = implementsList
         .map((imp) => {
@@ -2018,10 +2256,25 @@ function updateCompatibilityMatrix(animate = false): void {
     })
     .join('');
 
-  // 3. Update Footer
-  if (foot) {
-    foot.textContent = `Showing compatibility for ${filtered.length} of ${allModels.length} machinery models · ${implementsList.length} implements evaluated`;
-  }
+  // 3. Update Footer & Pagination Bar
+  const startIdx = filtered.length === 0 ? 0 : pageStart + 1;
+  const endIdx = Math.min(filtered.length, pageStart + pageItems.length);
+  const summaryHtml =
+    filtered.length === 0
+      ? `Showing compatibility for 0 of ${allModels.length} machinery models &middot; ${implementsList.length} implements evaluated`
+      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${filtered.length}</b>${filtered.length !== allModels.length ? ` (from ${allModels.length} total)` : ''} machinery models &middot; <b>${implementsList.length}</b> implements evaluated`;
+
+  renderPaginationWidget({
+    view,
+    footSelector: '#brand-foot',
+    controlsSelector: '#brand-pgn-controls',
+    sizeSelectId: 'brand-pgn-size-select',
+    ariaLabel: 'Brand models pages',
+    summaryHtml,
+    currentPage: page,
+    pageSize: brandPageSize,
+    totalFiltered: filtered.length,
+  });
 
   // 4. Update Header / Toolbar UI elements
   const flaggedCount = rules.filter((r) => r.status === 'not_recommended').length;
@@ -2113,6 +2366,7 @@ function bindBrandMatrixEvents(): void {
         onSelect: () => {
           if (brandSort !== opt.key) {
             brandSort = opt.key as any;
+            brandCurrentPage = 1;
             const span = queryOne('span', target);
             if (span) span.textContent = `Sort: ${brandSortLabels[brandSort]}`;
             updateCompatibilityMatrix(true);
@@ -2127,6 +2381,7 @@ function bindBrandMatrixEvents(): void {
   const flaggedBtn = queryOne('#brand-btn-flagged', view);
   flaggedBtn?.addEventListener('click', () => {
     brandFlaggedOnly = !brandFlaggedOnly;
+    brandCurrentPage = 1;
     flaggedBtn.setAttribute('aria-pressed', String(brandFlaggedOnly));
     updateCompatibilityMatrix(true);
   });
@@ -2139,6 +2394,7 @@ function bindBrandMatrixEvents(): void {
     const brand = btn.dataset.brand || 'all';
     if (brandFilter !== brand) {
       brandFilter = brand;
+      brandCurrentPage = 1;
       updateCompatibilityMatrix(true);
     }
   });
@@ -2147,7 +2403,40 @@ function bindBrandMatrixEvents(): void {
   const searchInput = queryOne('#brand-search-input', view) as HTMLInputElement;
   searchInput?.addEventListener('input', (e) => {
     searchBrandQuery = (e.target as HTMLInputElement).value;
+    brandCurrentPage = 1;
     updateCompatibilityMatrix(false);
+  });
+
+  // Pagination controls (live brands directory + compatibility models)
+  bindPaginationControls({
+    view,
+    controlsSelector: '#live-brands-pgn-controls',
+    onPageChange: (nextPage) => {
+      animatePagedTransition({
+        view,
+        containerSelector: '#live-brands-grid',
+        itemSelector: '[data-brand-card]',
+        nextPage,
+        currentPage: liveBrandCurrentPage,
+        totalFiltered: liveBrands.length,
+        pageSize: LIVE_BRAND_PAGE_SIZE,
+        setPage: (p) => { liveBrandCurrentPage = p; },
+        rerender: () => renderLiveBrandsDirectory(),
+      });
+    },
+  });
+
+  bindPaginationControls({
+    view,
+    controlsSelector: '#brand-pgn-controls',
+    sizeSelectId: 'brand-pgn-size-select',
+    getPageSize: () => brandPageSize,
+    setPageSize: (sz) => { brandPageSize = sz; },
+    onPageChange: transitionBrandModelsPage,
+    onSizeChange: () => {
+      brandCurrentPage = 1;
+      updateCompatibilityMatrix(true);
+    },
   });
 
   // Delegated click & cascade handlers on view (persist across async brand re-renders)
@@ -3403,14 +3692,18 @@ export const page = {
     const parentParam = qs.get('parent');
     if (parentParam) {
       subParentFilter = parentParam;
+      subCurrentPage = 1;
     } else if (sub === 'sub') {
       subParentFilter = 'all';
+      subCurrentPage = 1;
     }
     const brandParam = qs.get('brand');
     if (brandParam) {
       catBrandFilter = brandParam;
+      catCurrentPage = 1;
     } else if (sub === 'list') {
       catBrandFilter = 'all';
+      catCurrentPage = 1;
     }
 
     SUBTABS.forEach((s) => {
