@@ -1,0 +1,296 @@
+// Integration test of the mobile app APIs (courier, reviews, notifications, stock alerts)
+// against a REAL test database. It never touches the main database.
+//
+// Run:  TEST_DATABASE_URL="mysql://user:pass@127.0.0.1:3306/vels_customer_api_test" npm run test:app-int
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { once } from 'node:events';
+import { after, before, describe, it } from 'node:test';
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url || !/vels_customer_api_test/.test(url)) {
+  console.error('Set TEST_DATABASE_URL to the vels_customer_api_test database. Refusing to run on any other database.');
+  process.exit(1);
+}
+const dbName = new URL(url).pathname.slice(1);
+
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  DATABASE_URL: url,
+  DB_NAME: dbName,
+  CUSTOMER_JWT_SECRET: 'integration-customer-secret-0123456789abcdef',
+  OTP_HASH_SECRET: 'integration-otp-secret-0123456789abcdef',
+  JWT_SECRET: 'integration-admin-secret-0123456789abcdef',
+  SHIPROCKET_EMAIL: 'test@example.com',
+  SHIPROCKET_PASSWORD: 'secret',
+  SHIPROCKET_PICKUP_PINCODE: '641006',
+  SHIPROCKET_WEBHOOK_TOKEN: 'webhook-token-for-tests',
+  FCM_SERVICE_ACCOUNT_FILE: '',
+  FCM_SERVICE_ACCOUNT_JSON: '',
+  REVIEW_AUTO_APPROVE: 'false',
+});
+
+const { getPrisma, disconnectPrisma } = await import('../../src/config/prismaClient.js');
+const { signAccessToken } = await import('../../src/utils/customerTokens.js');
+const { setShiprocketTransport } = await import('../../src/services/shiprocketService.js');
+const { adminModerateReview } = await import('../../src/services/reviewService.js');
+const { notifyBackInStock } = await import('../../src/services/appCatalogService.js');
+const { closePool } = await import('../../src/config/db.js');
+const { default: app } = await import('../../src/app.js');
+
+const prisma = getPrisma();
+const tag = `it${crypto.randomBytes(3).toString('hex')}`;
+let server;
+let base;
+const ids = {};
+
+async function api(method, path, { token, body, headers = {} } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      ...headers,
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+async function makeCustomer(name, mobile) {
+  const c = await prisma.customer.create({ data: { fullName: name, mobile, mobileVerifiedAt: new Date() } });
+  const s = await prisma.customerSession.create({
+    data: {
+      customerId: c.id,
+      refreshTokenHash: crypto.randomBytes(32).toString('hex'),
+      expiresAt: new Date(Date.now() + 3600_000),
+    },
+  });
+  return { id: c.id, token: signAccessToken(c.id, s.id) };
+}
+
+async function makeOrder(customerId, product, status) {
+  return prisma.order.create({
+    data: {
+      orderNumber: `ORD-${tag}-${status.slice(0, 3)}-${crypto.randomBytes(2).toString('hex')}`,
+      customerId,
+      paymentMethod: 'COD',
+      status,
+      itemsMrpTotal: 500, itemsTotal: 450, grandTotal: 450,
+      shipName: 'Kumar Raja', shipPhone: '+919800000001', shipAddressLine: '12 North St', shipArea: 'Anna Nagar',
+      shipCityDistrict: 'Madurai', shipState: 'Tamil Nadu', shipPincode: '625001',
+      ...(status === 'DELIVERED' && { deliveredAt: new Date() }),
+      items: { create: [{ productId: product.id, productName: product.name, sku: product.sku, mrp: 500, unitPrice: 450, quantity: 1, lineTotal: 450 }] },
+      payments: { create: [{ method: 'COD', status: 'COD_PENDING', amount: 450, gateway: 'COD' }] },
+    },
+    include: { items: true },
+  });
+}
+
+before(async () => {
+  server = app.listen(0);
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${server.address().port}/api/v1`;
+
+  const cat = await prisma.category.create({ data: { name: `Cat ${tag}`, slug: `cat-${tag}` } });
+  ids.category = cat.id;
+  const product = (name, extra) =>
+    prisma.product.create({
+      data: {
+        categoryId: cat.id, sku: `SKU-${tag}-${name}`, name: `Planting Claw ${name} ${tag}`, slug: `claw-${name}-${tag}`.toLowerCase(),
+        searchText: `planting claw ${name} ${tag}`.toLowerCase(), mrp: 500, sellingPrice: 450, partNumber: `PC-${tag}-${name}`,
+        modelCode: `KUBOTA-${tag}`, compatibleModels: `KUBOTA-${tag}, YANMAR-${tag}`, ...extra,
+      },
+    });
+  ids.inStock = await product('RH', { stockQty: 10 });
+  ids.outOfStock = await product('LH', { stockQty: 0 });
+
+  ids.kumar = await makeCustomer('Kumar Raja', `+9198${Date.now().toString().slice(-8)}`);
+  ids.other = await makeCustomer('Other Person', `+9197${Date.now().toString().slice(-8)}`);
+  ids.delivered = await makeOrder(ids.kumar.id, ids.inStock, 'DELIVERED');
+  ids.confirmed = await makeOrder(ids.kumar.id, ids.inStock, 'CONFIRMED');
+  ids.shipment = await prisma.shipment.create({
+    data: { orderId: ids.confirmed.id, awb: `AWB${tag}`, courierName: 'Delhivery Surface', status: 'AWB_ASSIGNED', statusRank: 1, lastSyncedAt: new Date() },
+  });
+});
+
+after(async () => {
+  try {
+    const customers = [ids.kumar?.id, ids.other?.id].filter(Boolean);
+    await prisma.webhookEvent.deleteMany({ where: { reference: { startsWith: `AWB${tag}` } } });
+    const orderFilter = { order: { customerId: { in: customers } } };
+    await prisma.invoiceItem.deleteMany({ where: { invoice: orderFilter } }); // invoices are issued on delivery
+    await prisma.invoice.deleteMany({ where: orderFilter });
+    await prisma.order.deleteMany({ where: { customerId: { in: customers } } }); // cascades items, shipments, events
+    await prisma.customer.deleteMany({ where: { id: { in: customers } } }); // cascades sessions, reviews, alerts, notifications
+    await prisma.product.deleteMany({ where: { sku: { startsWith: `SKU-${tag}` } } });
+    await prisma.category.deleteMany({ where: { id: ids.category } });
+  } finally {
+    server?.close();
+    await disconnectPrisma();
+    await closePool().catch(() => {});
+  }
+});
+
+describe('mobile app APIs on the real test database', () => {
+  it('search suggestions and machine list are public', async () => {
+    const s = await api('GET', `/customer/search/suggestions?q=${encodeURIComponent(`PC-${tag}`)}`);
+    assert.equal(s.status, 200);
+    assert.equal(s.body.data.products.length, 2);
+    const m = await api('GET', '/customer/catalog/machines');
+    assert.equal(m.status, 200);
+    assert.ok(m.body.data.some((x) => x.name === `KUBOTA-${tag}` && x.productCount === 2));
+    const byMachine = await api('GET', `/products?machine=${encodeURIComponent(`YANMAR-${tag}`)}`);
+    assert.equal(byMachine.body.meta.total, 2);
+  });
+
+  it('notify-me: subscribe, then restock sends one STOCK alert', async () => {
+    const r = await api('POST', `/customer/products/${ids.outOfStock.id}/stock-alert`, { token: ids.kumar.token });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.subscribed, true);
+    const inStock = await api('POST', `/customer/products/${ids.inStock.id}/stock-alert`, { token: ids.kumar.token });
+    assert.equal(inStock.body.data.subscribed, false);
+
+    await prisma.product.update({ where: { id: ids.outOfStock.id }, data: { stockQty: 5 } });
+    assert.equal((await notifyBackInStock(ids.outOfStock.id)).notified, 1);
+    assert.equal((await notifyBackInStock(ids.outOfStock.id)).notified, 0, 'only once');
+  });
+
+  it('reviews: verified buyer, pending until approved, rating kept on product', async () => {
+    const notBought = await api('POST', '/customer/reviews', { token: ids.kumar.token, body: { productId: Number(ids.outOfStock.id), rating: 5 } });
+    assert.equal(notBought.status, 403);
+
+    const add = await api('POST', '/customer/reviews', { token: ids.kumar.token, body: { productId: Number(ids.inStock.id), rating: 4, title: 'Perfect fit', comment: 'Good <b>quality</b>' } });
+    assert.equal(add.status, 201, JSON.stringify(add.body));
+    assert.equal(add.body.data.status, 'PENDING');
+
+    const again = await api('POST', '/customer/reviews', { token: ids.kumar.token, body: { orderItemId: Number(ids.delivered.items[0].id), rating: 3 } });
+    assert.equal(again.status, 409);
+    const notDelivered = await api('POST', '/customer/reviews', { token: ids.kumar.token, body: { orderItemId: Number(ids.confirmed.items[0].id), rating: 3 } });
+    assert.equal(notDelivered.body.code, 'NOT_DELIVERED');
+    const foreign = await api('POST', '/customer/reviews', { token: ids.other.token, body: { orderItemId: Number(ids.delivered.items[0].id), rating: 1 } });
+    assert.equal(foreign.status, 404);
+
+    let list = await api('GET', `/customer/products/${ids.inStock.id}/reviews`);
+    assert.equal(list.body.data.items.length, 0, 'pending review hidden');
+
+    await adminModerateReview(add.body.data.id, 'APPROVED');
+    list = await api('GET', `/customer/products/${ids.inStock.id}/reviews`);
+    assert.equal(list.body.data.summary.average, 4);
+    assert.equal(list.body.data.items[0].author, 'Kumar', 'first name only');
+    const product = await api('GET', `/products/${ids.inStock.id}`);
+    assert.deepEqual(product.body.data.rating, { average: 4, count: 1 });
+
+    const mine = await api('GET', '/customer/reviews/mine', { token: ids.kumar.token });
+    assert.equal(mine.body.data.items[0].review.status, 'APPROVED');
+
+    const edit = await api('PUT', `/customer/reviews/${add.body.data.id}`, { token: ids.kumar.token, body: { rating: 2 } });
+    assert.equal(edit.body.data.status, 'PENDING');
+    const after = await api('GET', `/products/${ids.inStock.id}`);
+    assert.deepEqual(after.body.data.rating, { average: 0, count: 0 }, 'edited review leaves the average until approved again');
+
+    const otherDelete = await api('DELETE', `/customer/reviews/${add.body.data.id}`, { token: ids.other.token });
+    assert.equal(otherDelete.status, 404);
+    const del = await api('DELETE', `/customer/reviews/${add.body.data.id}`, { token: ids.kumar.token });
+    assert.equal(del.status, 200);
+  });
+
+  it('courier webhook: token check, forward-only status, order sync, idempotent', async () => {
+    const bad = await api('POST', '/webhooks/courier', { body: { awb: ids.shipment.awb, current_status: 'DELIVERED' }, headers: { 'x-api-key': 'wrong' } });
+    assert.equal(bad.status, 400);
+
+    const key = { 'x-api-key': 'webhook-token-for-tests' };
+    const transit = {
+      awb: ids.shipment.awb, courier_name: 'Delhivery Surface', current_status: 'IN TRANSIT', current_timestamp: '12 12 2026 10:00:00', etd: '2026-12-15 18:00:00',
+      scans: [
+        { date: '2026-12-12 08:00:00', activity: 'Shipment picked up', location: 'Coimbatore', 'sr-status-label': 'PICKED UP' },
+        { date: '2026-12-12 10:00:00', activity: 'Reached hub', location: 'Madurai Hub', 'sr-status-label': 'IN TRANSIT' },
+      ],
+    };
+    assert.equal((await api('POST', '/webhooks/courier', { body: transit, headers: key })).status, 200);
+    assert.equal((await api('POST', '/webhooks/courier', { body: transit, headers: key })).body.data.duplicate, true);
+
+    let order = await prisma.order.findUnique({ where: { id: ids.confirmed.id } });
+    assert.equal(order.status, 'SHIPPED');
+    assert.equal(order.trackingNumber, ids.shipment.awb);
+
+    const delivered = { ...transit, current_status: 'DELIVERED', current_timestamp: '14 12 2026 12:00:00', scans: [...transit.scans, { date: '2026-12-14 12:00:00', activity: 'Delivered', location: 'Madurai', 'sr-status-label': 'DELIVERED' }] };
+    await api('POST', '/webhooks/courier', { body: delivered, headers: key });
+    const late = { ...transit, current_timestamp: '13 12 2026 09:00:00' };
+    await api('POST', '/webhooks/courier', { body: late, headers: key });
+
+    order = await prisma.order.findUnique({ where: { id: ids.confirmed.id }, include: { payments: true } });
+    assert.equal(order.status, 'DELIVERED');
+    assert.equal(order.payments[0].status, 'COD_COLLECTED');
+    const shipment = await prisma.shipment.findUnique({ where: { id: ids.shipment.id } });
+    assert.equal(shipment.status, 'DELIVERED', 'late IN TRANSIT webhook did not move it back');
+
+    const unknown = await api('POST', '/webhooks/courier', { body: { awb: `AWB${tag}X`, current_status: 'IN TRANSIT' }, headers: key });
+    assert.equal(unknown.body.data.matched, false);
+  });
+
+  it('tracking API: own order only, events newest first', async () => {
+    const t = await api('GET', `/customer/orders/${ids.confirmed.id}/tracking`, { token: ids.kumar.token });
+    assert.equal(t.status, 200);
+    const s = t.body.data.shipments[0];
+    assert.equal(s.status, 'DELIVERED');
+    assert.equal(s.events.length, 3);
+    assert.equal(s.events[0].label, 'DELIVERED');
+    assert.equal(s.estimatedDeliveryDate, '2026-12-15');
+    const foreign = await api('GET', `/customer/orders/${ids.confirmed.id}/tracking`, { token: ids.other.token });
+    assert.equal(foreign.status, 404);
+  });
+
+  it('notifications: list, badge, read, read-all, delete, preferences', async () => {
+    const list = await api('GET', '/customer/notifications', { token: ids.kumar.token });
+    const types = list.body.data.items.map((n) => n.type).sort();
+    assert.deepEqual(types, ['SHIPMENT', 'SHIPMENT', 'STOCK']); // picked up + delivered + back in stock
+    assert.equal((await api('GET', '/customer/notifications/unread-count', { token: ids.kumar.token })).body.data.count, 3);
+
+    const first = list.body.data.items[0].id;
+    assert.equal((await api('POST', `/customer/notifications/${first}/read`, { token: ids.other.token })).status, 404);
+    await api('POST', `/customer/notifications/${first}/read`, { token: ids.kumar.token });
+    assert.equal((await api('GET', '/customer/notifications/unread-count', { token: ids.kumar.token })).body.data.count, 2);
+    await api('POST', '/customer/notifications/read-all', { token: ids.kumar.token });
+    assert.equal((await api('GET', '/customer/notifications?unreadOnly=true', { token: ids.kumar.token })).body.data.items.length, 0);
+    assert.equal((await api('DELETE', `/customer/notifications/${first}`, { token: ids.kumar.token })).status, 200);
+
+    assert.equal((await api('GET', '/customer/notification-preferences', { token: ids.kumar.token })).body.data.offers, true);
+    const p = await api('PATCH', '/customer/notification-preferences', { token: ids.kumar.token, body: { offers: false } });
+    assert.equal(p.body.data.offers, false);
+    assert.equal((await api('PATCH', '/customer/notification-preferences', { token: ids.kumar.token, body: {} })).status, 422);
+    assert.equal((await api('GET', '/customer/notifications')).status, 401);
+  });
+
+  it('delivery check: courier answer, cache, provider down = unknown', async () => {
+    let calls = 0;
+    setShiprocketTransport(async (u) => {
+      calls += 1;
+      if (String(u).endsWith('/auth/login')) return new Response(JSON.stringify({ token: 'tkn' }), { status: 200 });
+      return new Response(JSON.stringify({
+        data: {
+          recommended_courier_company_id: 2,
+          available_courier_companies: [
+            { courier_company_id: 1, courier_name: 'Slow', estimated_delivery_days: '7', etd: 'Dec 20, 2026', cod: 0 },
+            { courier_company_id: 2, courier_name: 'Delhivery Surface', estimated_delivery_days: '4', etd: '2026-12-15 18:00:00', cod: 1 },
+          ],
+        },
+      }), { status: 200 });
+    });
+    const r = await api('GET', `/customer/products/${ids.inStock.id}/delivery?pincode=625001&quantity=2`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.serviceable, true);
+    assert.equal(r.body.data.courierName, 'Delhivery Surface');
+    assert.equal(r.body.data.estimatedDeliveryDate, '2026-12-15');
+    await api('GET', `/customer/products/${ids.inStock.id}/delivery?pincode=625001&quantity=2`);
+    assert.equal(calls, 2, 'login + one serviceability call; second answer from cache');
+
+    assert.equal((await api('GET', '/customer/delivery/check?pincode=12345')).status, 422);
+
+    setShiprocketTransport(async () => { throw new TypeError('fetch failed'); });
+    const down = await api('GET', '/customer/delivery/check?pincode=600001');
+    assert.equal(down.status, 200);
+    assert.equal(down.body.data.serviceable, null);
+    setShiprocketTransport(null);
+  });
+});

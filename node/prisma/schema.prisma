@@ -185,6 +185,10 @@ model Customer {
   coupons           Coupon[]
   couponRedemptions CouponRedemption[]
   orders            Order[]
+  reviews           ProductReview[]
+  notifications     CustomerNotification[]
+  notificationPrefs CustomerNotificationPreference?
+  stockAlerts       StockAlert[]
 
   @@index([deletedAt, status])
   @@index([referrerPartnerId])
@@ -446,10 +450,14 @@ model Product {
   sortOrder         Int          @default(0) @map("sort_order")
   isFeatured        Boolean      @default(false) @map("is_featured")
   isActive          Boolean      @default(true) @map("is_active")
+  ratingAvg         Decimal      @default(0) @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount       Int          @default(0) @map("rating_count") @db.UnsignedInt
   deletedAt         DateTime?    @map("deleted_at")
   createdAt         DateTime     @default(now()) @map("created_at")
   updatedAt         DateTime     @default(now()) @updatedAt @map("updated_at")
 
+  reviews        ProductReview[]
+  stockAlerts    StockAlert[]
   images         ProductImage[]
   stockMovements StockMovement[]
   cartItems      CartItem[]
@@ -660,6 +668,7 @@ model Order {
   payments          Payment[]
   invoices          Invoice[]
   couponRedemptions CouponRedemption[]
+  shipments         Shipment[]
 
   @@index([customerId, placedAt])
   @@index([referrerPartnerId, placedAt])
@@ -691,6 +700,7 @@ model OrderItem {
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
   invoiceItems InvoiceItem[]
+  review       ProductReview?
 
   @@index([orderId])
   @@index([productId, createdAt])
@@ -780,4 +790,127 @@ model InvoiceItem {
   @@index([invoiceId])
   @@index([orderItemId])
   @@map("invoice_items")
+}
+
+// ---------------------------------------------------------------------------
+// Mobile app: courier (Shiprocket), reviews, notifications, stock alerts
+// ---------------------------------------------------------------------------
+
+model Shipment {
+  id                    BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId               BigInt          @map("order_id") @db.UnsignedBigInt
+  order                 Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider              String          @default("SHIPROCKET") @db.VarChar(20)
+  providerOrderId       String?         @map("provider_order_id") @db.VarChar(40)
+  providerShipmentId    String?         @unique @map("provider_shipment_id") @db.VarChar(40)
+  courierName           String?         @map("courier_name") @db.VarChar(100)
+  awb                   String?         @unique @db.VarChar(60)
+  trackingUrl           String?         @map("tracking_url") @db.VarChar(500)
+  status                String          @default("CREATED") @db.VarChar(25)
+  statusRank            Int             @default(0) @map("status_rank") @db.UnsignedSmallInt
+  estimatedDeliveryDate DateTime?       @map("estimated_delivery_date") @db.Date
+  shippedAt             DateTime?       @map("shipped_at")
+  deliveredAt           DateTime?       @map("delivered_at")
+  lastSyncedAt          DateTime?       @map("last_synced_at")
+  createdAt             DateTime        @default(now()) @map("created_at")
+  updatedAt             DateTime        @default(now()) @updatedAt @map("updated_at")
+
+  events ShipmentEvent[]
+
+  @@index([orderId, createdAt])
+  @@index([status, updatedAt])
+  @@map("shipments")
+}
+
+model ShipmentEvent {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  shipmentId     BigInt   @map("shipment_id") @db.UnsignedBigInt
+  shipment       Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  status         String   @db.VarChar(25)
+  providerStatus String?  @map("provider_status") @db.VarChar(80)
+  location       String?  @db.VarChar(150)
+  occurredAt     DateTime @map("occurred_at")
+  eventKey       String   @unique @map("event_key") @db.Char(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([shipmentId, occurredAt])
+  @@map("shipment_events")
+}
+
+model WebhookEvent {
+  id        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  provider  String   @db.VarChar(20)
+  eventKey  String   @unique @map("event_key") @db.Char(64)
+  status    String   @db.VarChar(12)
+  reference String?  @db.VarChar(80)
+  payload   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([provider, status, createdAt])
+  @@map("webhook_events")
+}
+
+model ProductReview {
+  id          BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  productId   BigInt    @map("product_id") @db.UnsignedBigInt
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  customerId  BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderItemId BigInt    @unique @map("order_item_id") @db.UnsignedBigInt
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  rating      Int       @db.UnsignedTinyInt
+  title       String?   @db.VarChar(120)
+  comment     String?   @db.VarChar(1000)
+  status      String    @default("PENDING") @db.VarChar(12)
+  moderatedAt DateTime? @map("moderated_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([productId, status, createdAt])
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@map("product_reviews")
+}
+
+model CustomerNotification {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId    BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type          String    @db.VarChar(20)
+  title         String    @db.VarChar(150)
+  body          String    @db.VarChar(500)
+  referenceType String?   @map("reference_type") @db.VarChar(20)
+  referenceId   BigInt?   @map("reference_id") @db.UnsignedBigInt
+  readAt        DateTime? @map("read_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([customerId, id])
+  @@index([customerId, readAt])
+  @@map("customer_notifications")
+}
+
+model CustomerNotificationPreference {
+  customerId    BigInt   @id @map("customer_id") @db.UnsignedBigInt
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderUpdates  Boolean  @default(true) @map("order_updates")
+  offers        Boolean  @default(true)
+  stockAlerts   Boolean  @default(true) @map("stock_alerts")
+  accountAlerts Boolean  @default(true) @map("account_alerts")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("customer_notification_preferences")
+}
+
+model StockAlert {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  customerId BigInt    @map("customer_id") @db.UnsignedBigInt
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId  BigInt    @map("product_id") @db.UnsignedBigInt
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  notifiedAt DateTime? @map("notified_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@unique([customerId, productId])
+  @@index([productId, notifiedAt])
+  @@map("stock_alerts")
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import * as schema from '../validators/customerValidator.js';
 import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
 import * as orderSchema from '../validators/orderInvoiceValidator.js';
+import * as appSchema from '../validators/appValidator.js';
 
 const body = (validator, exampleOrExamples) => {
   const hasMultiple =
@@ -61,6 +62,22 @@ const ADDRESS = 'Address';
 const CART_WISHLIST = 'Cart & Wishlist';
 const COUPONS = 'Coupons';
 const ORDERS = 'Checkout, Orders & Invoices';
+const COURIER = 'Delivery & Courier Tracking';
+const REVIEWS = 'Reviews';
+const NOTIFY = 'Notifications';
+const CATALOG = 'App Catalogue Extras';
+
+const pathId = (description = 'Id') => ({ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 }, description });
+const pageParams = [
+  { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } },
+  { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+];
+const pincodeParam = { name: 'pincode', in: 'query', required: true, schema: { type: 'string', pattern: '^[1-9][0-9]{5}$', example: '625001' } };
+const productIdParam = { name: 'productId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } };
+const delivery = { serviceable: true, estimatedDeliveryDate: '2026-12-15', estimatedDays: 4, courierName: 'Delhivery Surface', codAvailable: true, source: 'COURIER' };
+const notification = { id: 12, type: 'SHIPMENT', title: 'Order shipped', body: 'Your order ORD-2612-A1B2C3 has been picked up by the courier.', referenceType: 'ORDER', referenceId: 9001, read: false, readAt: null, createdAt: '2026-12-11T06:00:00.000Z' };
+const prefs = { orderUpdates: true, offers: true, stockAlerts: true, accountAlerts: true };
+const page1 = (total) => ({ page: 1, limit: 20, total, totalPages: 1 });
 
 const address = {
   fullName: 'Ravi Kumar',
@@ -93,7 +110,13 @@ export const customerOpenApi = {
     ].join('\n'),
   },
   servers: [{ url: '/api/v1/customer' }],
-  tags: [{ name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }, { name: CART_WISHLIST }, { name: COUPONS }, { name: ORDERS }],
+  tags: [
+    { name: LOGIN }, { name: ACCOUNT }, { name: ADDRESS }, { name: CART_WISHLIST }, { name: COUPONS }, { name: ORDERS },
+    { name: COURIER, description: 'Pincode serviceability and live shipment tracking from the courier partner (Shiprocket)' },
+    { name: REVIEWS, description: 'Verified-buyer product reviews. New and edited reviews wait for admin approval' },
+    { name: NOTIFY, description: 'Bell screen alerts, unread badge and push preferences' },
+    { name: CATALOG, description: 'Search suggestions, machine finder list and back-in-stock alerts' },
+  ],
   components: {
     securitySchemes: {
       accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'From OTP verify. 15 minutes' },
@@ -388,6 +411,129 @@ export const customerOpenApi = {
       get: operation(ORDERS, 'API-C047', 'Download/view printable GST Tax Invoice HTML', ACCESS, {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
         errors: ['404 NOT_FOUND'],
+      }),
+    },
+    // ---------------- Mobile app: courier, reviews, notifications, catalogue extras ----------------
+    '/products/{id}/delivery': {
+      get: operation(COURIER, 'API-C022', 'Delivery check for a product to a pincode', PUBLIC, {
+        parameters: [pathId('Product id'), pincodeParam, { name: 'quantity', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 999, default: 1 } }],
+        example: { pincode: '625001', quantity: 1, inStock: true, ...delivery },
+        errors: ['404 NOT_FOUND', '422 VALIDATION_FAILED'],
+        note: 'Asks the courier partner from the pickup warehouse; answers are cached for 10 minutes. If the courier API is down, `serviceable` is `null` (unknown), never `false`.',
+      }),
+    },
+    '/delivery/check': {
+      get: operation(COURIER, 'API-C022B', 'Pincode check for the Home header (1 kg parcel)', PUBLIC, {
+        parameters: [pincodeParam],
+        example: { pincode: '625001', ...delivery },
+        errors: ['422 VALIDATION_FAILED'],
+      }),
+    },
+    '/orders/{id}/tracking': {
+      get: operation(COURIER, 'API-C044', 'Track order: shipments with courier scan events', ACCESS, {
+        parameters: [pathId('Order id')],
+        example: {
+          orderId: 9001, orderNumber: 'ORD-2612-A1B2C3', orderStatus: 'SHIPPED',
+          shipments: [{
+            shipmentId: 4001, status: 'IN_TRANSIT', courier: 'Delhivery Surface', awb: '19041424751540',
+            trackingUrl: 'https://shiprocket.co/tracking/19041424751540', estimatedDeliveryDate: '2026-12-15',
+            shippedAt: '2026-12-12T10:00:00.000Z', deliveredAt: null,
+            events: [{ status: 'IN_TRANSIT', label: 'IN TRANSIT', location: 'Madurai Hub', at: '2026-12-13T08:00:00.000Z' }],
+          }],
+        },
+        errors: ['404 NOT_FOUND'],
+        note: 'Status values: CREATED, AWB_ASSIGNED, PICKUP_SCHEDULED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, UNDELIVERED, DELIVERED, RTO, RTO_DELIVERED, LOST, DAMAGED, CANCELLED. Shipments not synced for 15 minutes are refreshed live from the courier.',
+      }),
+    },
+    '/products/{id}/reviews': {
+      get: operation(REVIEWS, 'API-C023', 'Approved reviews of a product, with rating summary', PUBLIC, {
+        parameters: [pathId('Product id'), ...pageParams],
+        example: {
+          summary: { average: 4.5, count: 2, distribution: { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1 } },
+          items: [{ id: 7, productId: 55, rating: 5, title: 'Perfect fit', comment: 'Good quality', author: 'Kumar', verifiedBuyer: true, createdAt: '2026-12-12T06:00:00.000Z', updatedAt: '2026-12-12T06:00:00.000Z' }],
+          meta: page1(2),
+        },
+        errors: ['404 NOT_FOUND'],
+      }),
+    },
+    '/reviews/mine': {
+      get: operation(REVIEWS, 'API-C024', 'My reviews and delivered items waiting for a review', ACCESS, {
+        parameters: pageParams,
+        example: { items: [{ orderItemId: 15001, productId: 55, productName: 'Planting Claw RH', orderId: 9001, orderNumber: 'ORD-2612-A1B2C3', deliveredAt: '2026-12-14T10:00:00.000Z', review: null }], meta: page1(1) },
+      }),
+    },
+    '/reviews': {
+      post: operation(REVIEWS, 'API-C025', 'Add a review (verified buyer, delivered item)', ACCESS, {
+        requestBody: body(appSchema.addReviewSchema, {
+          examples: {
+            fromOrder: { summary: 'From the order screen', value: { orderItemId: 15001, rating: 4, title: 'Perfect fit', comment: 'Good quality' } },
+            fromProduct: { summary: 'From the product screen', value: { productId: 55, rating: 5, comment: 'Works well' } },
+          },
+        }),
+        success: 201,
+        example: { id: 7, status: 'PENDING' },
+        errors: ['403 FORBIDDEN', '404 NOT_FOUND', '409 NOT_DELIVERED', '409 ALREADY_EXISTS', '422 VALIDATION_FAILED'],
+      }),
+    },
+    '/reviews/{id}': {
+      put: operation(REVIEWS, 'API-C026', 'Edit my review (goes back to PENDING)', ACCESS, {
+        parameters: [pathId('Review id')],
+        requestBody: body(appSchema.editReviewSchema, { rating: 5, comment: 'Very good' }),
+        example: { id: 7, status: 'PENDING' },
+        errors: ['404 NOT_FOUND', '422 VALIDATION_FAILED'],
+      }),
+      delete: operation(REVIEWS, 'API-C027', 'Delete my review', ACCESS, { parameters: [pathId('Review id')], errors: ['404 NOT_FOUND'] }),
+    },
+    '/notifications': {
+      get: operation(NOTIFY, 'API-C053', 'List my alerts (newest first)', ACCESS, {
+        parameters: [...pageParams, { name: 'unreadOnly', in: 'query', required: false, schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }],
+        example: { items: [notification], unreadCount: 1, meta: page1(1) },
+      }),
+    },
+    '/notifications/unread-count': {
+      get: operation(NOTIFY, 'API-C054', 'Unread badge count', ACCESS, { example: { count: 3 } }),
+    },
+    '/notifications/read-all': {
+      post: operation(NOTIFY, 'API-C056', 'Mark every alert read', ACCESS, { example: { updated: 3 } }),
+    },
+    '/notifications/{id}/read': {
+      post: operation(NOTIFY, 'API-C055', 'Mark one alert read', ACCESS, { parameters: [pathId('Notification id')], errors: ['404 NOT_FOUND'] }),
+    },
+    '/notifications/{id}': {
+      delete: operation(NOTIFY, 'API-C058', 'Delete one alert', ACCESS, { parameters: [pathId('Notification id')], errors: ['404 NOT_FOUND'] }),
+    },
+    '/notification-preferences': {
+      get: operation(NOTIFY, 'API-C059', 'Get push preferences', ACCESS, { example: prefs }),
+      patch: operation(NOTIFY, 'API-C060', 'Change push preferences', ACCESS, {
+        requestBody: body(appSchema.notificationPrefsSchema, { offers: false }),
+        example: { ...prefs, offers: false },
+        errors: ['422 VALIDATION_FAILED'],
+        note: 'Alerts are always stored for the bell screen; preferences only decide whether a push is sent.',
+      }),
+    },
+    '/search/suggestions': {
+      get: operation(CATALOG, 'API-C061', 'Search box suggestions (min 2 characters, max 8 results)', PUBLIC, {
+        parameters: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 60, example: 'claw' } }],
+        example: { query: 'claw', products: [{ id: 1, name: 'Planting Claw RH', slug: 'planting-claw-rh', partNumber: 'PC-RH-01', sku: 'VELS-PC-RH' }] },
+        errors: ['422 VALIDATION_FAILED'],
+      }),
+    },
+    '/catalog/machines': {
+      get: operation(CATALOG, 'API-C062', 'Machine models for the Machine Finder', PUBLIC, {
+        example: [{ name: 'Kubota NSP-4W', productCount: 12 }],
+        note: 'Built from product model code and compatible models. Then call `GET /api/v1/products?machine=<name>`.',
+      }),
+    },
+    '/products/{productId}/stock-alert': {
+      post: operation(CATALOG, 'API-C063', 'Notify me when back in stock', ACCESS, {
+        parameters: [productIdParam],
+        example: { productId: 55, subscribed: true, inStock: false },
+        errors: ['404 NOT_FOUND'],
+        note: 'When admin stock goes from 0 to above 0, every subscriber gets one STOCK alert and push.',
+      }),
+      delete: operation(CATALOG, 'API-C064', 'Cancel back-in-stock alert', ACCESS, {
+        parameters: [productIdParam],
+        example: { productId: 55, subscribed: false },
       }),
     },
   },

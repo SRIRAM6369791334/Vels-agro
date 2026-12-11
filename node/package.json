@@ -30,7 +30,8 @@
     "test:customer": "node --test tests/customerAccount.test.js tests/customerSecurityPush.test.js tests/customerSwagger.test.js",
     "push:test": "node src/scripts/send_test_push.js",
     "test:settings": "node --test tests/portalSettings.test.js",
-    "test:portal": "node --test tests/portalAuth.test.js tests/portalSettings.test.js"
+    "test:portal": "node --test tests/portalAuth.test.js tests/portalSettings.test.js",
+    "test:app-int": "node --test tests/integration/appMobileApis.int.mjs"
   },
   "keywords": [],
   "author": "",

@@ -11,6 +11,11 @@ import { ApiError, fail, ok } from '../utils/customerResponse.js';
 import * as schema from '../validators/customerValidator.js';
 import * as storeSchema from '../validators/cartWishlistCouponValidator.js';
 import * as orderSchema from '../validators/orderInvoiceValidator.js';
+import * as appSchema from '../validators/appValidator.js';
+import * as courier from '../services/courierService.js';
+import * as reviews from '../services/reviewService.js';
+import * as notifications from '../services/notificationService.js';
+import * as appCatalog from '../services/appCatalogService.js';
 
 // Express 5 forwards rejected promises to the error middleware.
 const router = express.Router();
@@ -120,6 +125,68 @@ router.get('/orders/:id/invoice/html', signedIn, validate(orderSchema.orderIdPar
   res.type('text/html; charset=utf-8');
   return res.status(200).send(orderService.renderGstInvoiceHtml(inv));
 });
+
+// ---------------------------------------------------------------------------
+// Mobile app: catalogue extras (public, read only, limited per IP)
+// ---------------------------------------------------------------------------
+const q = (req) => req.valid.query;
+router.get('/search/suggestions', limit(120, 1), validate(appSchema.suggestQuerySchema, 'query'), async (req, res) =>
+  ok(res, await appCatalog.searchSuggestions(q(req).q)));
+router.get('/catalog/machines', limit(60, 1), async (req, res) => ok(res, await appCatalog.listMachineModels()));
+router.get(
+  '/products/:id/reviews',
+  limit(120, 1),
+  validate(appSchema.idParamSchema, 'params'),
+  validate(appSchema.pageQuerySchema, 'query'),
+  async (req, res) => ok(res, await reviews.listProductReviews(id(req), q(req))),
+);
+
+// Courier partner: delivery check (API-C022). Calls Shiprocket, so the limit is tighter; answers are cached.
+router.get(
+  '/products/:id/delivery',
+  limit(30, 1),
+  validate(appSchema.idParamSchema, 'params'),
+  validate(appSchema.deliveryQuerySchema, 'query'),
+  async (req, res) => ok(res, await courier.checkProductDelivery(id(req), q(req))),
+);
+router.get('/delivery/check', limit(30, 1), validate(appSchema.pincodeQuerySchema, 'query'), async (req, res) =>
+  ok(res, await courier.checkPincode(q(req))));
+
+// Notify me when back in stock
+router.post('/products/:productId/stock-alert', signedIn, validate(appSchema.productIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await appCatalog.subscribeStockAlert(req.customer.id, req.valid.params.productId)));
+router.delete('/products/:productId/stock-alert', signedIn, validate(appSchema.productIdParamSchema, 'params'), async (req, res) =>
+  ok(res, await appCatalog.unsubscribeStockAlert(req.customer.id, req.valid.params.productId)));
+
+// Order tracking with courier events (API-C044)
+router.get('/orders/:id/tracking', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await courier.getOrderTracking(req.customer.id, id(req))));
+
+// Reviews (API-C024 to C027)
+router.get('/reviews/mine', signedIn, validate(appSchema.pageQuerySchema, 'query'), async (req, res) =>
+  ok(res, await reviews.myReviews(req.customer.id, q(req))));
+router.post('/reviews', signedIn, validate(appSchema.addReviewSchema), async (req, res) =>
+  ok(res, await reviews.addReview(req.customer.id, body(req)), 201));
+router.put('/reviews/:id', signedIn, validate(appSchema.idParamSchema, 'params'), validate(appSchema.editReviewSchema), async (req, res) =>
+  ok(res, await reviews.editReview(req.customer.id, id(req), body(req))));
+router.delete('/reviews/:id', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await reviews.deleteReview(req.customer.id, id(req))));
+
+// Notifications (API-C053 to C056 + delete + preferences)
+router.get('/notifications', signedIn, validate(appSchema.notificationsQuerySchema, 'query'), async (req, res) =>
+  ok(res, await notifications.listNotifications(req.customer.id, q(req))));
+router.get('/notifications/unread-count', signedIn, async (req, res) =>
+  ok(res, await notifications.unreadCount(req.customer.id)));
+router.post('/notifications/read-all', signedIn, async (req, res) =>
+  ok(res, await notifications.markAllRead(req.customer.id)));
+router.post('/notifications/:id/read', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await notifications.markRead(req.customer.id, id(req))));
+router.delete('/notifications/:id', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
+  ok(res, await notifications.deleteNotification(req.customer.id, id(req))));
+router.get('/notification-preferences', signedIn, async (req, res) =>
+  ok(res, await notifications.getPreferences(req.customer.id)));
+router.patch('/notification-preferences', signedIn, validate(appSchema.notificationPrefsSchema), async (req, res) =>
+  ok(res, await notifications.updatePreferences(req.customer.id, body(req))));
 
 // Unknown customer URLs end here instead of reaching the other routers.
 router.use((req, res) => fail(res, new ApiError('NOT_FOUND')));

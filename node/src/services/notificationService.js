@@ -1,0 +1,166 @@
+import { getPrisma } from '../config/prismaClient.js';
+import { ApiError } from '../utils/customerResponse.js';
+import { sendToCustomer } from './pushService.js';
+
+/**
+ * In-app notifications (bell screen) + FCM push for the mobile app.
+ *
+ * Every alert is stored, so the bell list is complete even when push is off or fails.
+ * The customer's preferences only decide whether a push is sent.
+ */
+
+export const NOTIFICATION_TYPES = ['ORDER', 'PAYMENT', 'SHIPMENT', 'OFFER', 'STOCK', 'ACCOUNT'];
+
+const PREF_FOR_TYPE = {
+  ORDER: 'orderUpdates',
+  PAYMENT: 'orderUpdates',
+  SHIPMENT: 'orderUpdates',
+  OFFER: 'offers',
+  STOCK: 'stockAlerts',
+  ACCOUNT: 'accountAlerts',
+};
+
+const DEFAULT_PREFS = { orderUpdates: true, offers: true, stockAlerts: true, accountAlerts: true };
+
+function serialize(n) {
+  return {
+    id: Number(n.id),
+    type: n.type,
+    title: n.title,
+    body: n.body,
+    referenceType: n.referenceType ?? null,
+    referenceId: n.referenceId != null ? Number(n.referenceId) : null,
+    read: Boolean(n.readAt),
+    readAt: n.readAt ? n.readAt.toISOString() : null,
+    createdAt: n.createdAt.toISOString(),
+  };
+}
+
+function serializePrefs(row) {
+  const p = row ?? DEFAULT_PREFS;
+  return {
+    orderUpdates: Boolean(p.orderUpdates),
+    offers: Boolean(p.offers),
+    stockAlerts: Boolean(p.stockAlerts),
+    accountAlerts: Boolean(p.accountAlerts),
+  };
+}
+
+/**
+ * Stores an alert. Call inside a transaction with `db = tx` so the alert is only
+ * saved when the business change commits; then call `pushStored()` after commit.
+ */
+export async function createNotification(db, customerId, { type, title, body, referenceType = null, referenceId = null }) {
+  return db.customerNotification.create({
+    data: {
+      customerId: BigInt(customerId),
+      type,
+      title: String(title).slice(0, 150),
+      body: String(body).slice(0, 500),
+      referenceType,
+      referenceId: referenceId != null ? BigInt(referenceId) : null,
+    },
+  });
+}
+
+/** Sends the push for a stored alert if the customer allows that type. Never throws. */
+export async function pushStored(notification, prisma = getPrisma()) {
+  try {
+    const prefs = await prisma.customerNotificationPreference.findUnique({
+      where: { customerId: notification.customerId },
+    });
+    const key = PREF_FOR_TYPE[notification.type];
+    if (key && !serializePrefs(prefs)[key]) return { skipped: true };
+    return await sendToCustomer(notification.customerId, {
+      title: notification.title,
+      body: notification.body,
+      data: {
+        notificationId: notification.id,
+        type: notification.type,
+        ...(notification.referenceType && { referenceType: notification.referenceType }),
+        ...(notification.referenceId != null && { referenceId: notification.referenceId }),
+      },
+    });
+  } catch (error) {
+    console.error('Push for notification failed:', error.message);
+    return { failed: true };
+  }
+}
+
+/** Store + push in one call, for code that is not inside a transaction. */
+export async function notifyCustomer(customerId, payload, prisma = getPrisma()) {
+  const row = await createNotification(prisma, customerId, payload);
+  pushStored(row, prisma); // fire and forget: a slow FCM must not slow the API response
+  return row;
+}
+
+export async function listNotifications(customerId, { page = 1, limit = 20, unreadOnly = false } = {}, prisma = getPrisma()) {
+  const where = { customerId: BigInt(customerId), ...(unreadOnly && { readAt: null }) };
+  const [total, unread, rows] = await Promise.all([
+    prisma.customerNotification.count({ where }),
+    prisma.customerNotification.count({ where: { customerId: BigInt(customerId), readAt: null } }),
+    prisma.customerNotification.findMany({
+      where,
+      orderBy: { id: 'desc' }, // served by index (customer_id, id)
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+  return {
+    items: rows.map(serialize),
+    unreadCount: unread,
+    meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+export async function unreadCount(customerId, prisma = getPrisma()) {
+  const count = await prisma.customerNotification.count({ where: { customerId: BigInt(customerId), readAt: null } });
+  return { count };
+}
+
+async function assertOwn(prisma, customerId, id) {
+  const row = await prisma.customerNotification.findFirst({
+    where: { id: BigInt(id), customerId: BigInt(customerId) },
+    select: { id: true },
+  });
+  if (!row) throw new ApiError('NOT_FOUND');
+}
+
+export async function markRead(customerId, id, prisma = getPrisma()) {
+  const { count } = await prisma.customerNotification.updateMany({
+    where: { id: BigInt(id), customerId: BigInt(customerId), readAt: null },
+    data: { readAt: new Date() },
+  });
+  if (count === 0) await assertOwn(prisma, customerId, id); // already read is fine, foreign/unknown is 404
+  return null;
+}
+
+export async function markAllRead(customerId, prisma = getPrisma()) {
+  const { count } = await prisma.customerNotification.updateMany({
+    where: { customerId: BigInt(customerId), readAt: null },
+    data: { readAt: new Date() },
+  });
+  return { updated: count };
+}
+
+export async function deleteNotification(customerId, id, prisma = getPrisma()) {
+  const { count } = await prisma.customerNotification.deleteMany({
+    where: { id: BigInt(id), customerId: BigInt(customerId) },
+  });
+  if (count === 0) throw new ApiError('NOT_FOUND');
+  return null;
+}
+
+export async function getPreferences(customerId, prisma = getPrisma()) {
+  const row = await prisma.customerNotificationPreference.findUnique({ where: { customerId: BigInt(customerId) } });
+  return serializePrefs(row);
+}
+
+export async function updatePreferences(customerId, input, prisma = getPrisma()) {
+  const row = await prisma.customerNotificationPreference.upsert({
+    where: { customerId: BigInt(customerId) },
+    create: { customerId: BigInt(customerId), ...DEFAULT_PREFS, ...input },
+    update: input,
+  });
+  return serializePrefs(row);
+}

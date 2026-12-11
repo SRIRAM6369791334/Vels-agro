@@ -1,6 +1,7 @@
 import { getPrisma } from '../config/prismaClient.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
+import { notifyBackInStock } from '../services/appCatalogService.js';
 import {
   getActorMeta,
   resolveOptionalImageFields,
@@ -24,6 +25,8 @@ export const productImageMetadataSelect = {
 
 export const productMetadataSelect = {
   id: true,
+  ratingAvg: true,
+  ratingCount: true,
   brandId: true,
   brand: { select: { id: true, name: true, slug: true, code: true } },
   categoryId: true,
@@ -152,6 +155,7 @@ export function serializeProduct(row, { related = undefined, includeWholesale = 
     sortOrder: row.sortOrder ?? 0,
     isFeatured: Boolean(row.isFeatured),
     isActive: Boolean(row.isActive),
+    rating: { average: Number(row.ratingAvg ?? 0), count: Number(row.ratingCount ?? 0) },
     imageUrl: primaryImage?.imageUrl ?? null,
     images,
     ...(related !== undefined && { related }),
@@ -654,6 +658,10 @@ export async function adjustProductStock(req, res) {
       payloadAfter: { stockQty: txOutcome.balanceAfter, delta, reason, reference: reference ?? null },
     });
 
+    if (txOutcome.balanceBefore <= 0 && txOutcome.balanceAfter > 0) {
+      notifyBackInStock(id); // mobile app "Notify me" subscribers; runs in background
+    }
+
     return sendSuccess(res, 200, 'Product stock adjusted successfully.', after);
   } catch (err) {
     console.error('adjustProductStock error:', err);
@@ -824,6 +832,7 @@ export async function listPublicProducts(req, res) {
       maxPrice,
       inStock,
       featured,
+      machine,
       sort = 'relevance',
       page = '1',
       limit = '20',
@@ -839,6 +848,10 @@ export async function listPublicProducts(req, res) {
     if (subcategoryId && /^[1-9]\d{0,17}$/.test(String(subcategoryId))) where.subcategoryId = BigInt(subcategoryId);
     if (featured === 'true') where.isFeatured = true;
     if (inStock === 'true') where.stockQty = { gt: 0 };
+    if (machine && String(machine).trim()) {
+      const m = String(machine).trim().slice(0, 80);
+      where.AND = [{ OR: [{ modelCode: m }, { compatibleModels: { contains: m } }] }];
+    }
 
     const minP = minPrice !== undefined && minPrice !== '' ? Number(minPrice) : NaN;
     const maxP = maxPrice !== undefined && maxPrice !== '' ? Number(maxPrice) : NaN;
@@ -866,7 +879,9 @@ export async function listPublicProducts(req, res) {
           ? [{ sellingPrice: 'desc' }, { id: 'desc' }]
           : sort === 'newest'
             ? [{ id: 'desc' }]
-            : [{ isFeatured: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }];
+            : sort === 'rating'
+              ? [{ ratingAvg: 'desc' }, { ratingCount: 'desc' }, { id: 'asc' }]
+              : [{ isFeatured: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }];
 
     const [total, rows] = await Promise.all([
       prisma.product.count({ where }),

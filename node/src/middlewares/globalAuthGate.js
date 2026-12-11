@@ -28,6 +28,7 @@ export const PUBLIC_ALLOWLIST = [
 
   // Signature-Verified External Webhooks
   { method: 'POST', pattern: /^\/api\/v1\/webhooks\/razorpay$/ },
+  { method: 'POST', pattern: /^\/api\/v1\/webhooks\/courier$/ },
 
   // Read-Only Public Storefront Catalog, Images & Public Order Tracking
   { method: 'GET', pattern: /^\/api\/v1\/banners$/ },
@@ -45,6 +46,12 @@ export const PUBLIC_ALLOWLIST = [
   { method: 'GET', pattern: /^\/api\/v1\/storefront\/home$/ },
   { method: 'GET', pattern: /^\/api\/v1\/coupons$/ },
   { method: 'GET', pattern: /^\/api\/v1\/customer\/coupons$/ },
+  // Mobile app read-only catalogue extras (IP rate limited in customerRoutes)
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/search\/suggestions$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/catalog\/machines$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/products\/[^/]+\/reviews$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/products\/[^/]+\/delivery$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/customer\/delivery\/check$/ },
   { method: 'GET', pattern: /^\/api\/v1\/orders\/track$/ },
 ];
 

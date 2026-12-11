@@ -27,6 +27,11 @@ const ERRORS = {
   PAYMENT_FAILED: [400, 'Payment signature verification failed'],
   PAYMENT_INVALID_STATE: [409, 'Order is not awaiting payment'],
   PAYMENT_LATE: [409, 'Payment window expired; order is no longer awaiting payment'],
+  FORBIDDEN: [403, 'You do not have permission for this action'],
+  NOT_DELIVERED: [409, 'The item has not been delivered'],
+  INVALID_STATE: [409, 'Not allowed in the current status'],
+  SIGNATURE_INVALID: [400, 'Signature verification failed'],
+  NOT_CONFIGURED: [503, 'This feature is not configured on the server'],
 };
 
 export class ApiError extends Error {

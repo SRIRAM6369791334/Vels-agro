@@ -38,6 +38,8 @@ import { swaggerOtpSwitcherScript } from './docs/swaggerOtpSwitcher.js';
 import { customerErrorMiddleware, customerGate } from './middlewares/customerHttp.js';
 import { globalAuthGate } from './middlewares/globalAuthGate.js';
 import { handleRazorpayWebhook } from './services/orderService.js';
+import { handleCourierWebhook } from './services/courierService.js';
+import adminReviewRoutes from './routes/adminReviewRoutes.js';
 
 const app = express();
 
@@ -281,6 +283,19 @@ app.post('/api/v1/webhooks/razorpay', async (req, res) => {
     return sendError(res, err.statusCode || 400, err.message || 'Invalid Razorpay webhook.');
   }
 });
+// Courier partner (Shiprocket) tracking webhook (API-W002). Path avoids the provider name, as Shiprocket requires.
+app.post('/api/v1/webhooks/courier', async (req, res) => {
+  try {
+    const result = await handleCourierWebhook(req.get('x-api-key'), req.body);
+    return sendSuccess(res, 200, 'Webhook processed.', result);
+  } catch (err) {
+    if (err?.code === 'SIGNATURE_INVALID' || err?.code === 'VALIDATION_FAILED') {
+      return res.status(err.statusCode).json({ success: false, statusCode: err.statusCode, code: err.code, message: err.message });
+    }
+    console.error('Courier webhook failed:', err.message);
+    return sendError(res, 500, 'Internal Server Error');
+  }
+});
 app.use('/api/v1/auth', portalAuthRoutes, portalErrorMiddleware);
 app.use('/api/v1', portalSettingsRoutes, portalErrorMiddleware);
 app.use('/api/v1/admin/auth', authRoutes);
@@ -292,6 +307,7 @@ app.use('/api/v1/admin/categories', adminCategoryRoutes);
 app.use('/api/v1/admin/subcategories', adminSubcategoryRoutes);
 app.use('/api/v1/admin/products', adminProductRoutes);
 app.use('/api/v1/admin/coupons', adminCouponRoutes);
+app.use('/api/v1/admin/reviews', adminReviewRoutes);
 app.use('/api/v1/admin', adminOrderRoutes);
 app.use('/api/v1/admin', auditRoutes);
 
