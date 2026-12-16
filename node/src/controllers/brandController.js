@@ -31,7 +31,19 @@ export const brandMetadataSelect = {
   updatedAt: true,
 };
 
+function formatBrandTagline(description, maxLen = 80) {
+  if (!description) return null;
+  const firstSentence = String(description).split(/(?<=[.!?])\s/)[0].trim();
+  if (!firstSentence) return null;
+  if (firstSentence.length <= maxLen) return firstSentence;
+  const cut = firstSentence.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const trimmed = (lastSpace >= 20 ? cut.slice(0, lastSpace) : cut).replace(/[,:;.\s]+$/, '');
+  return `${trimmed}…`;
+}
+
 export function serializeBrand(row, { includeCategories = false, productCounts = null } = {}) {
+
   const numericId = Number(row.id);
   const hasUploadedImage = Boolean(row.imageMime);
   const version = row.updatedAt ? new Date(row.updatedAt).getTime() : Date.now();
@@ -45,7 +57,7 @@ export function serializeBrand(row, { includeCategories = false, productCounts =
     origin: row.origin ?? null,
     tier: row.tier || 'OEM',
     description: row.description ?? null,
-    tagline: row.description ? String(row.description).split(/(?<=[.!?])\s/)[0].slice(0, 80) : null, // app Brand.tagline
+    tagline: formatBrandTagline(row.description), // app Brand.tagline
     imageUrl: hasUploadedImage ? `/api/v1/brands/${numericId}/image?v=${version}` : row.imageUrl ?? null,
     hasUploadedImage,
     imageMime: row.imageMime ?? null,

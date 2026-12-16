@@ -85,7 +85,7 @@ export async function listMachineModels(prisma = getPrisma()) {
       return {
         ...base,
         ...(d && { make: d.make, model: d.model, label: `${d.make} ${d.model}` }),
-        type: d?.type ?? null,
+        type: d?.type || 'Paddy Transplanter',
         years: d?.years ?? null,
         productCount,
         _order: d ? d.order : Number.MAX_SAFE_INTEGER,

@@ -321,9 +321,12 @@ describe('my account', () => {
     assert.equal(profile.data.referredBy, 'Ravi');
     const blocked = await call('PATCH', '/me', { token, body: { mobile: '+919800000002' } });
     assert.equal(blocked.code, 'FIELD_NOT_EDITABLE');
-    const updated = await call('PATCH', '/me', { token, body: { fullName: 'Kumar Selvam', email: null } });
+    const updated = await call('PATCH', '/me', { token, body: { fullName: 'Kumar Selvam', email: null, businessType: 'FARMER' } });
     assert.equal(updated.data.fullName, 'Kumar Selvam');
     assert.equal(updated.data.email, null);
+    assert.deepEqual(updated.data.business, { businessName: null, gstin: null, pan: null, businessType: 'FARMER' });
+    const meWithBusinessType = await call('GET', '/me', { token });
+    assert.deepEqual(meWithBusinessType.data.business, { businessName: null, gstin: null, pan: null, businessType: 'FARMER' });
   });
 
   it('registers a push token', async () => {

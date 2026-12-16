@@ -40,6 +40,18 @@ const DEFAULT_COUPONS = [
     usageLimitPerCustomer: 1,
     isActive: true,
   },
+  {
+    code: 'KISAN500',
+    title: 'Extra ₹500 Off on Bulk Spares',
+    description: 'Flat ₹500 off on bulk spare part orders of ₹3,000 or more.',
+    discountType: 'FLAT',
+    discountValue: '500.00',
+    minOrderAmount: '3000.00',
+    maxDiscountAmount: '500.00',
+    audience: 'ALL',
+    usageLimitPerCustomer: 2,
+    isActive: true,
+  },
 ];
 
 async function main() {

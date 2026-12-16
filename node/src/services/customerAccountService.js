@@ -22,7 +22,7 @@ export async function getProfile(customerId) {
     mobileVerified: Boolean(customer.mobileVerifiedAt),
     emailVerified: Boolean(customer.emailVerifiedAt),
     memberSince: customer.createdAt ? new Date(customer.createdAt).toISOString() : null,
-    business: customer.gstin || customer.businessName || customer.pan
+    business: customer.gstin || customer.businessName || customer.pan || customer.businessType
       ? {
           businessName: customer.businessName ?? null,
           gstin: customer.gstin ?? null,

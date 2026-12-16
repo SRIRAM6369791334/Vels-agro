@@ -999,17 +999,53 @@ export async function getPublicProductDetail(req, res) {
     });
     if (!row) return sendError(res, 404, 'Product not found.');
 
+    const baseRelatedWhere = {
+      deletedAt: null,
+      isActive: true,
+      id: { not: row.id },
+    };
+    const relatedOrderBy = [{ isFeatured: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }];
     const relatedRows = await prisma.product.findMany({
       where: {
-        deletedAt: null,
-        isActive: true,
-        id: { not: row.id },
+        ...baseRelatedWhere,
         ...(row.subcategoryId ? { subcategoryId: row.subcategoryId } : { categoryId: row.categoryId }),
       },
       select: productMetadataSelect,
-      orderBy: [{ isFeatured: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+      orderBy: relatedOrderBy,
       take: 6,
     });
+
+    if (relatedRows.length < 6) {
+      const seenIds = new Set([String(row.id), ...relatedRows.map((r) => String(r.id))]);
+      const appendUnique = (candidates) => {
+        for (const item of candidates) {
+          if (relatedRows.length >= 6) break;
+          const key = String(item.id);
+          if (!seenIds.has(key)) {
+            seenIds.add(key);
+            relatedRows.push(item);
+          }
+        }
+      };
+      if (row.subcategoryId && row.categoryId) {
+        const sameCategory = await prisma.product.findMany({
+          where: { ...baseRelatedWhere, categoryId: row.categoryId },
+          select: productMetadataSelect,
+          orderBy: relatedOrderBy,
+          take: 6,
+        });
+        appendUnique(sameCategory);
+      }
+      if (relatedRows.length === 0) {
+        const fallback = await prisma.product.findMany({
+          where: baseRelatedWhere,
+          select: productMetadataSelect,
+          orderBy: relatedOrderBy,
+          take: 6,
+        });
+        appendUnique(fallback);
+      }
+    }
 
     const related = relatedRows.map((r) => serializeProduct(r, { includeWholesale: false }));
     return sendSuccess(

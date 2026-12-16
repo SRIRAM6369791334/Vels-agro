@@ -43,6 +43,10 @@ const { parseImageDimensions, validateBannerDataUrl } = await import('../src/uti
 const { validateCategoryDataUrl } = await import('../src/utils/categoryImage.js');
 const { computeShipping, serializeInvoice, serializeOrder, renderGstInvoiceHtml } = await import('../src/services/orderService.js');
 const { getRazorpayConfig, verifyCheckoutSignature, verifyWebhookSignature } = await import('../src/services/razorpayService.js');
+const { serializeBrand } = await import('../src/controllers/brandController.js');
+const { getPublicProductDetail } = await import('../src/controllers/productController.js');
+const { listMachineModels, clearMachineCache } = await import('../src/services/appCatalogService.js');
+const { setPrismaClient } = await import('../src/config/prismaClient.js');
 const { PUBLIC_ALLOWLIST, normalizeApiPath, isPublicAllowlisted } = await import('../src/middlewares/globalAuthGate.js');
 const { sendSuccess, sendError } = await import('../src/utils/response.js');
 
@@ -491,6 +495,67 @@ describe('globalAuthGate helper unit tests', () => {
       assert.equal(isPublicAllowlisted(rule.method, samplePath), true, `Expected ${rule.method} ${samplePath} allowed`);
       const wrongMethod = rule.method === 'GET' ? 'DELETE' : 'GET';
       assert.equal(isPublicAllowlisted(wrongMethod, samplePath), false, `Expected ${wrongMethod} ${samplePath} blocked`);
+    }
+  });
+});
+
+describe('QA mobile bugfix regression tests', () => {
+  it('serializeBrand trims long taglines cleanly on word boundary with ellipsis', () => {
+    const longDesc = 'Official Vels OEM paddy transplanter spares, rotary planting arms, claws, drive shafts & push mechanisms.';
+    const b = serializeBrand({ id: 1n, name: 'Vels', slug: 'vels', description: longDesc, sortOrder: 1, isActive: true });
+    assert.equal(b.tagline.length <= 80, true);
+    assert.equal(b.tagline.endsWith('…'), true);
+    assert.equal(b.tagline.includes('drive…') || b.tagline.endsWith('claws…'), true);
+  });
+
+  it('listMachineModels defaults missing machine type to Paddy Transplanter and excludes part modelCode when compatibleModels exist', async () => {
+    clearMachineCache();
+    const fakePrisma = {
+      product: {
+        findMany: async () => [
+          { modelCode: 'ARM-BUSH-4PC', compatibleModels: 'Kubota SPV-6MD' },
+          { modelCode: 'Yanmar VP6D', compatibleModels: null },
+        ],
+      },
+      machineModel: { findMany: async () => [] },
+    };
+    const list = await listMachineModels(fakePrisma);
+    assert.deepEqual(list.map((m) => m.name), ['Kubota SPV-6MD', 'Yanmar VP6D']);
+    assert.equal(list.every((m) => m.type === 'Paddy Transplanter'), true);
+    clearMachineCache();
+  });
+
+  it('getPublicProductDetail backfills related products from categoryId when subcategory has none', async () => {
+    const main = {
+      id: 1n, brandId: 1n, categoryId: 10n, subcategoryId: 100n,
+      sku: 'VA-1', name: 'RH Claw', slug: 'rh-claw', mrp: 1450, sellingPrice: 1180, gstRate: 12,
+      stockQty: 5, isActive: true, deletedAt: null, images: [],
+      brand: { id: 1n, name: 'Vels', slug: 'vels' },
+      category: { id: 10n, name: 'Planting Claws', slug: 'planting-claws' },
+      subcategory: { id: 100n, name: 'RH Assy Claws', slug: 'rh-assy-claws' },
+    };
+    const sibling = { ...main, id: 2n, subcategoryId: 101n, sku: 'VA-2', name: 'LH Claw', slug: 'lh-claw' };
+    const queries = [];
+    setPrismaClient({
+      product: {
+        findFirst: async () => main,
+        findMany: async ({ where }) => {
+          queries.push(where);
+          if (where.subcategoryId === 100n) return [];
+          if (where.categoryId === 10n) return [sibling];
+          return [];
+        },
+      },
+    });
+    try {
+      const res = mockRes();
+      await getPublicProductDetail({ params: { slugOrId: '1' } }, res);
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.data.related.length, 1);
+      assert.equal(res.body.data.related[0].id, 2);
+      assert.equal(queries.length, 2);
+    } finally {
+      setPrismaClient(undefined);
     }
   });
 });

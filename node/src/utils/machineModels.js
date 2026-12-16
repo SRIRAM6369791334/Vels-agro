@@ -14,10 +14,13 @@ export function machineSlug(name) {
 }
 
 export function machineNamesOf(row) {
-  const names = [row?.modelCode, ...String(row?.compatibleModels ?? '').split(/[,;\n]/)]
-    .map((s) => String(s ?? '').trim())
+  const compatible = String(row?.compatibleModels ?? '')
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
     .filter((s) => s.length >= 2 && s.length <= 80);
-  return [...new Set(names)];
+  if (compatible.length > 0) return [...new Set(compatible)];
+  const fallback = String(row?.modelCode ?? '').trim();
+  return fallback.length >= 2 && fallback.length <= 80 ? [fallback] : [];
 }
 
 export function machineIdsOf(row) {
