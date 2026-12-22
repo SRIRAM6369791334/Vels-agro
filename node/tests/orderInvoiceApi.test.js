@@ -72,6 +72,7 @@ function matchesWhere(row, where = {}) {
     }
     const val = row[key];
     if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
+      if ('notIn' in expected) return !expected.notIn.includes(val);
       if ('in' in expected) return expected.in.includes(val);
       if ('gt' in expected) return val > expected.gt;
       if ('not' in expected) return val !== expected.not;
@@ -227,7 +228,9 @@ function resetData() {
   nextSeq = 200n;
 }
 
+const alerts = [];
 function installMocks() {
+  alerts.length = 0;
   resetData();
   setSmsSender(async () => ({ ok: true }));
   setRazorpayGateway({
@@ -243,6 +246,15 @@ function installMocks() {
   });
 
   const mockPrisma = {
+    customerNotification: {
+      create: async ({ data }) => {
+        alerts.push(data);
+        return { ...data, id: BigInt(alerts.length) };
+      },
+    },
+    customerNotificationPreference: {
+      findUnique: async () => ({ orderUpdates: false, accountAlerts: false }),
+    },
     $transaction: async (fn) => fn(mockPrisma),
     auditLog: { create: async () => ({ id: nextId() }) },
     dealership: {
@@ -595,6 +607,9 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       },
     });
     assert.equal(replayRes.status, 201);
+    assert.ok(alerts.some(a => a.title === 'Welcome back!'));
+    assert.equal(alerts.filter(a => a.title === 'Order created').length, 1);
+    assert.equal(alerts.find(a => a.type === 'ORDER').referenceId, BigInt(created.id));
     assert.equal(replayRes.body.data.order.orderNumber, created.orderNumber);
     assert.equal(productsTable[0].stockQty, 8);
 
@@ -626,6 +641,7 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       },
     });
     assert.equal(okPay.status, 200);
+    assert.equal(alerts.filter(a => a.title === 'Payment received').length, 1);
     assert.equal(okPay.body.data.status, 'PLACED');
     assert.equal(okPay.body.data.payment.status, 'PAID');
     assert.ok(okPay.body.data.invoice.cgstAmount > 0);
@@ -654,6 +670,7 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       body: { addressId: 12, paymentMethod: 'COD' },
     });
     assert.equal(codRes.status, 201);
+    assert.ok(alerts.some(a => a.title === 'Order placed'));
     const codOrder = codRes.body.data.order;
     assert.equal(codOrder.status, 'PLACED');
     assert.equal(codOrder.totals.shippingCharge, 0);
@@ -706,6 +723,7 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       body: { reason: 'Changed mind' },
     });
     assert.equal(cancelB.status, 200);
+    assert.ok(alerts.some(a => a.title === 'Order cancelled'));
     assert.equal(cancelB.body.data.status, 'CANCELLED');
     assert.equal(cancelB.body.data.invoice.status, 'CANCELLED');
     assert.equal(productsTable[0].stockQty, 6);
@@ -761,6 +779,13 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       body: webhookBody,
     });
     assert.equal(goodWh.status, 200);
+    const duplicate = await fetch(`${baseUrl}/api/v1/webhooks/razorpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': goodSig },
+      body: webhookBody,
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(alerts.filter(a => a.title === 'Payment received').length, 1);
 
     const detail = await api(`/api/v1/customer/orders/${ord.id}`, { token });
     assert.equal(detail.status, 200);

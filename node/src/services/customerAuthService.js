@@ -1,3 +1,4 @@
+import { notifyEvent } from './notificationService.js';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { getPrisma } from '../config/prismaClient.js';
 import customerEnv, { hashOtp } from '../config/customerEnv.js';
@@ -220,6 +221,7 @@ export async function verifyOtp(input) {
       throw new ApiError('ACCOUNT_BLOCKED');
     }
     const authRes = await signedIn(prisma, customer, deviceLabel, false);
+    await notifyEvent(prisma, customer.id, 'ACCOUNT', 'Welcome back!', 'You signed in to Vels Agro.');
     if (guestSessionId) {
       const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, customer.id);
       return { ...authRes, guestMerge };
@@ -259,6 +261,7 @@ export async function verifyOtp(input) {
       referrerPartnerId: row.pendingReferrerId ? Number(row.pendingReferrerId) : null,
     },
   });
+  await notifyEvent(prisma, result.customer.id, 'ACCOUNT', 'Welcome to Vels Agro!', 'Your account is ready.');
   if (guestSessionId) {
     const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, result.customer.id);
     return { ...result, guestMerge };

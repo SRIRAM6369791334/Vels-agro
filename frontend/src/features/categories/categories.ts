@@ -418,7 +418,7 @@ function renderMainCategoriesSubtabHTML(): string {
             : ''
         }
         <button type="button" class="chip pc-low" id="cat-btn-featured" aria-pressed="${catFeaturedOnly}">
-          ${renderIcon('alert')}Featured only <b id="cat-featured-count">${cats.filter((c) => c.featured).length}</b>
+          ${renderIcon('star')}Featured only <b id="cat-featured-count">${cats.filter((c) => c.featured).length}</b>
         </button>
         <label class="search pc-search">
           ${renderIcon('search')}
@@ -498,14 +498,14 @@ function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: bo
         <div class="pcard__loc" role="listitem">
           <span>Types</span>
           <span class="meter">
-            <i style="width:${Math.min(100, (cat.subCategoryCount / 6) * 100)}%; background:${cat.accentColor || '#009140'}"></i>
+            <i style="width:${cat.subCategoryCount > 0 ? Math.max(12, Math.min(100, (cat.subCategoryCount / 6) * 100)) : 0}%; background:${cat.accentColor || '#009140'}"></i>
           </span>
           <b class="num">${cat.subCategoryCount || 0}</b>
         </div>
         <div class="pcard__loc" role="listitem">
           <span>SKUs</span>
           <span class="meter">
-            <i style="width:${Math.min(100, (cat.productCount / 70) * 100)}%; background:${cat.accentColor || '#009140'}"></i>
+            <i style="width:${cat.productCount > 0 ? Math.max(12, Math.min(100, (cat.productCount / 70) * 100)) : 0}%; background:${cat.accentColor || '#009140'}"></i>
           </span>
           <b class="num">${cat.productCount || 0}</b>
         </div>
@@ -2848,6 +2848,43 @@ function showAddEditBrandDialog(brandToEdit?: ApiBrandItem): void {
   });
 }
 
+function slugifyCategoryName(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
+function generateCategoryCode(name: string): string {
+  const words = name
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return '';
+  let token = words[0];
+  if (token.length < 3 && words.length > 1) {
+    token = `${token}${words[1]}`;
+  }
+  return `CAT-${token.slice(0, 6)}`;
+}
+
+const CATEGORY_ICON_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'tractor', label: 'Tractor' },
+  { id: 'truck', label: 'Haulage' },
+  { id: 'harvester', label: 'Harvester' },
+  { id: 'layers', label: 'Tillers' },
+  { id: 'sprayer', label: 'Sprayer' },
+  { id: 'gear', label: 'Spares' },
+  { id: 'box', label: 'Implement' },
+  { id: 'grid', label: 'General' },
+];
+
+const CATEGORY_ACCENT_PALETTE = ['#009140', '#0284c7', '#d97706', '#dc2626', '#475569'];
+
 function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
   const modalEl = queryOne('#modal') as HTMLDialogElement;
   if (!modalEl) return;
@@ -2860,123 +2897,270 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
       : '';
   const activeBanner = hasRealExistingImg ? catToEdit?.bannerUrl || '' : '';
   let activeColor = catToEdit?.accentColor || '#009140';
+  let activeIcon = catToEdit?.icon || 'tractor';
+  if (activeIcon === 'drop') activeIcon = 'sprayer';
   const currentBrandId = catToEdit?.brandId
     ? String(catToEdit.brandId)
     : !isEdit && catBrandFilter !== 'all'
       ? catBrandFilter
       : '';
+  const initialMediaTab: 'upload' | 'url' = existingExternalUrl ? 'url' : 'upload';
+  const initialDesc = catToEdit?.description || '';
+  const initialCode = catToEdit?.code || '';
+  const initialSlug = catToEdit?.slug || '';
+  const previewOrder = catToEdit?.order || getStoredCategories().length + 1;
 
   modalEl.innerHTML = `
-    <div class="cat-dialog">
+    <div class="cat-dialog cat-dialog--studio" style="--cat-accent:${escapeHtml(activeColor)};">
       <header class="cat-dialog__header">
         <div class="cat-dialog__header-left">
           <h3 class="cat-dialog__title">${isEdit ? 'Edit Machinery Category' : 'Add New Machinery Category'}</h3>
-          <p class="cat-dialog__sub">Configure primary machinery class, icon and storefront accent theme</p>
+          <p class="cat-dialog__sub">Configure category basics, media, visibility and storefront theme</p>
         </div>
         <button type="button" class="btn btn--icon btn--ghost btn-close-modal" aria-label="Close modal">${renderIcon('close')}</button>
       </header>
-      <div class="cat-dialog__body">
-        <!-- Parent Brand -->
-        <div class="cat-form-group">
-          <label for="cat-in-brand">Parent Brand (Hierarchy)</label>
-          <select id="cat-in-brand">
-            <option value="">Unassigned / Universal</option>
-            ${liveBrands.map((b) => `<option value="${b.id}" ${String(b.id) === currentBrandId ? 'selected' : ''}>${escapeHtml(b.name)}${b.code ? ` (${escapeHtml(b.code)})` : ''}</option>`).join('')}
-          </select>
-        </div>
-        <!-- Category Name -->
-        <div class="cat-form-group">
-          <label for="cat-in-name">Category Name *</label>
-          <input type="text" id="cat-in-name" value="${catToEdit ? escapeHtml(catToEdit.name) : ''}" placeholder="e.g. Laser Land Levelers & Scrapers" required />
-        </div>
 
-        <!-- 2-column Grid: Code & Slug -->
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-          <div class="cat-form-group">
-            <label for="cat-in-code">Category Code</label>
-            <input type="text" id="cat-in-code" value="${catToEdit ? escapeHtml(catToEdit.code) : ''}" placeholder="e.g. CAT-LEVL" />
-          </div>
-          <div class="cat-form-group">
-            <label for="cat-in-slug">URL Slug</label>
-            <input type="text" id="cat-in-slug" value="${catToEdit ? escapeHtml(catToEdit.slug) : ''}" placeholder="e.g. land-levelers" />
-          </div>
-        </div>
-
-        <!-- Category 1:1 Square Image Upload & URL -->
-        <div class="cat-form-group cat-img-picker">
-          <label for="cat-in-file">Category Image (1:1 Square · 200×200 to 2048×2048 px · Max 2 MB)</label>
-          <div style="display:flex; gap:12px; align-items:center; margin-bottom:8px;">
-            <div style="width:72px; height:72px; border-radius:12px; border:1px solid var(--border, #e5e7eb); background:#f8fafc; flex-shrink:0; overflow:hidden; display:flex; align-items:center; justify-content:center;">
-              <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" style="width:100%; height:100%; object-fit:cover; display:${activeBanner ? 'block' : 'none'};" onerror="this.style.display='none'; var empty=document.getElementById('cat-img-empty'); if(empty) empty.style.display='flex';" />
-              <span id="cat-img-empty" style="display:${activeBanner ? 'none' : 'flex'}; flex-direction:column; align-items:center; justify-content:center; gap:2px; color:#94a3b8; font-size:10px; text-align:center; padding:4px;">
-                ${renderIcon('grid')}
-                <span>No image</span>
-              </span>
+      <div class="cat-studio-body">
+        <div class="cat-studio-form">
+          <!-- Section 1: Basics -->
+          <section class="cat-section">
+            <div class="cat-section__head">
+              <h4 class="cat-section__title">Basics</h4>
+              <span class="cat-section__sub">Primary catalog identity</span>
             </div>
-            <div style="flex:1; min-width:0;">
-              <input type="file" id="cat-in-file" accept="image/jpeg,image/png,image/webp" />
-              <div id="cat-img-status" style="font-size:12px; margin-top:4px; color:var(--muted, #64748b);">${isEdit && hasRealExistingImg ? 'Current 1:1 category image active' : 'Optional: upload 1:1 square image file (or paste URL below)'}</div>
-            </div>
-            ${isEdit && hasRealExistingImg ? '<button type="button" class="btn btn--ghost btn--xs" id="cat-btn-remove-img">Remove</button>' : ''}
-          </div>
-          <input type="text" id="cat-in-banner" value="${escapeHtml(existingExternalUrl)}" placeholder="Or paste external https:// image URL (optional)" />
-        </div>
 
-        <!-- 2-column Grid: Storefront Status & Featured -->
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-          <div class="cat-form-group">
-            <label for="cat-in-active">Storefront Status</label>
-            <select id="cat-in-active">
-              <option value="true" ${catToEdit?.active !== false ? 'selected' : ''}>🟢 Active (Visible in App)</option>
-              <option value="false" ${catToEdit?.active === false ? 'selected' : ''}>⚪ Inactive (Hidden)</option>
-            </select>
-          </div>
-          <div class="cat-form-group">
-            <label for="cat-in-featured">Home Screen Featured</label>
-            <select id="cat-in-featured">
-              <option value="true" ${catToEdit?.featured !== false ? 'selected' : ''}>⭐ Featured on Home</option>
-              <option value="false" ${catToEdit?.featured === false ? 'selected' : ''}>Standard Category</option>
-            </select>
-          </div>
-        </div>
+            <div class="cat-form-row">
+              <div class="cat-form-group">
+                <label for="cat-in-name">Category Name *</label>
+                <input
+                  type="text"
+                  id="cat-in-name"
+                  value="${catToEdit ? escapeHtml(catToEdit.name) : ''}"
+                  placeholder="e.g. Laser Land Levelers"
+                  autocomplete="off"
+                  required
+                />
+                <div class="cat-field-msg" id="cat-name-msg">Shown in app navigation & storefront cards</div>
+              </div>
 
-        <!-- Description -->
-        <div class="cat-form-group">
-          <label for="cat-in-desc">Description & Specification Summary</label>
-          <textarea id="cat-in-desc" rows="2" placeholder="Summary for catalog navigation...">${catToEdit ? escapeHtml(catToEdit.description) : ''}</textarea>
-        </div>
-
-        <!-- 2-column Grid: Icon & Theme Color -->
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:flex-end;">
-          <div class="cat-form-group">
-            <label for="cat-in-icon">Icon Identifier</label>
-            <select id="cat-in-icon">
-              <option value="truck" ${catToEdit?.icon === 'truck' ? 'selected' : ''}>Tractor / Haulage (Truck)</option>
-              <option value="box" ${catToEdit?.icon === 'box' ? 'selected' : ''}>Harvester Unit (Box)</option>
-              <option value="layers" ${catToEdit?.icon === 'layers' ? 'selected' : ''}>Tiller / Ploughs (Layers)</option>
-              <option value="drop" ${catToEdit?.icon === 'drop' ? 'selected' : ''}>Sprayer / Fluids (Drop)</option>
-              <option value="gear" ${catToEdit?.icon === 'gear' ? 'selected' : ''}>Spares & Parts (Gear)</option>
-              <option value="grid" ${catToEdit?.icon === 'grid' ? 'selected' : ''}>General Machinery (Grid)</option>
-            </select>
-          </div>
-
-          <div class="cat-form-group">
-            <label>Storefront Theme Accent</label>
-            <div class="cat-color-picker-wrap">
-              ${['#009140', '#0284c7', '#d97706', '#dc2626', '#475569'].map((col) => `
-                <button type="button" class="cat-color-chip ${activeColor.toLowerCase() === col ? 'is-active' : ''}" data-color="${col}" style="background:${col};" title="${col}"></button>
-              `).join('')}
-              <div class="cat-color-row" style="margin-left:auto;">
-                <input type="color" id="cat-in-color" value="${activeColor}" />
-                <span class="cat-color-preview" id="cat-color-preview">${activeColor}</span>
+              <div class="cat-form-group">
+                <label for="cat-in-brand">Brand (optional)</label>
+                <select id="cat-in-brand">
+                  <option value="">Unassigned / Universal</option>
+                  ${liveBrands.map((b) => `<option value="${b.id}" ${String(b.id) === currentBrandId ? 'selected' : ''}>${escapeHtml(b.name)}${b.code ? ` (${escapeHtml(b.code)})` : ''}</option>`).join('')}
+                </select>
+                <div class="cat-field-msg">Optional OEM or partner brand link</div>
               </div>
             </div>
-          </div>
+
+            <div class="cat-form-group">
+              <div class="cat-field-label-row">
+                <label for="cat-in-desc">Description</label>
+                <span class="cat-char-count" id="cat-desc-count">${initialDesc.length}/160</span>
+              </div>
+              <textarea
+                id="cat-in-desc"
+                rows="3"
+                maxlength="160"
+                placeholder="Short summary of machinery & spare parts in this category..."
+              >${escapeHtml(initialDesc)}</textarea>
+            </div>
+          </section>
+
+          <!-- Section 2: Media & Icon -->
+          <section class="cat-section">
+            <div class="cat-section__head">
+              <h4 class="cat-section__title">Media &amp; Icon</h4>
+              <div class="cat-media-tabs" role="tablist" aria-label="Category image source">
+                <button type="button" class="cat-media-tab ${initialMediaTab === 'upload' ? 'is-active' : ''}" data-media-tab="upload" role="tab" aria-selected="${initialMediaTab === 'upload'}">Upload</button>
+                <button type="button" class="cat-media-tab ${initialMediaTab === 'url' ? 'is-active' : ''}" data-media-tab="url" role="tab" aria-selected="${initialMediaTab === 'url'}">URL</button>
+              </div>
+            </div>
+
+            <div class="cat-form-row cat-media-row">
+              <!-- Drag & Drop / URL Image Panel -->
+              <div class="cat-form-group">
+                <label>Category Image (1:1)</label>
+                <input type="file" id="cat-in-file" accept="image/jpeg,image/png,image/webp" hidden />
+
+                <div class="cat-dropzone" id="cat-dropzone" tabindex="0" role="button" aria-label="Upload 1:1 category image" style="display:${initialMediaTab === 'upload' ? 'flex' : 'none'};">
+                  <div class="cat-dropzone__empty" id="cat-dz-empty" style="display:${activeBanner ? 'none' : 'flex'}; flex-direction:column; align-items:center; gap:5px;">
+                    <span class="cat-dropzone__icon">${renderIcon('upload')}</span>
+                    <span class="cat-dropzone__title">Drop 1:1 image or click to upload</span>
+                    <span class="cat-dropzone__hint">200×200 – 2048×2048 px · Max 2 MB</span>
+                  </div>
+                  <div class="cat-dropzone__preview" id="cat-dz-preview" style="display:${activeBanner ? 'flex' : 'none'};">
+                    <img id="cat-img-preview" src="${escapeHtml(activeBanner)}" alt="Category 1:1 preview" />
+                    <div class="cat-dropzone__meta">
+                      <div class="cat-img-status" id="cat-img-status">${isEdit && hasRealExistingImg ? 'Current 1:1 image active' : '200×200 – 2048×2048 px · Max 2 MB'}</div>
+                      <div class="cat-dropzone__actions">
+                        <button type="button" class="btn btn--ghost btn--xs" id="cat-btn-change-img">Change</button>
+                        <button type="button" class="btn btn--ghost btn--xs" id="cat-btn-remove-img">Remove</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="cat-url-panel" id="cat-url-panel" style="display:${initialMediaTab === 'url' ? 'flex' : 'none'};">
+                  <input type="url" id="cat-in-banner" value="${escapeHtml(existingExternalUrl)}" placeholder="https://example.com/category-square.jpg" />
+                  <div class="cat-url-preview-mini">
+                    <img id="cat-url-preview-img" src="${escapeHtml(existingExternalUrl)}" alt="External URL preview" style="display:${existingExternalUrl ? 'block' : 'none'};" />
+                    <div class="cat-field-msg" id="cat-url-msg">Paste a direct https:// 1:1 square image link</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Visual Icon Grid -->
+              <div class="cat-form-group">
+                <label>Fallback Icon</label>
+                <div class="cat-icon-grid" id="cat-icon-grid" role="radiogroup" aria-label="Category icon">
+                  ${CATEGORY_ICON_OPTIONS.map(
+                    (opt) => `
+                    <button
+                      type="button"
+                      class="cat-icon-tile ${activeIcon === opt.id ? 'is-selected' : ''}"
+                      data-icon="${opt.id}"
+                      role="radio"
+                      aria-checked="${activeIcon === opt.id}"
+                      title="${opt.label}"
+                    >
+                      ${renderIcon(opt.id)}
+                      <span>${opt.label}</span>
+                    </button>
+                  `
+                  ).join('')}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 3: Visibility -->
+          <section class="cat-section">
+            <div class="cat-section__head">
+              <h4 class="cat-section__title">Visibility</h4>
+              <span class="cat-section__sub">Storefront &amp; home placement</span>
+            </div>
+
+            <div class="cat-form-row">
+              <label class="cat-toggle-card" for="cat-in-active">
+                <div class="cat-toggle-card__text">
+                  <span class="cat-toggle-card__title">Active in app</span>
+                  <span class="cat-toggle-card__sub">Show category in mobile &amp; web catalog</span>
+                </div>
+                <span class="cat-switch">
+                  <input type="checkbox" id="cat-in-active" role="switch" ${catToEdit?.active !== false ? 'checked' : ''} />
+                  <span class="cat-switch__track"></span>
+                </span>
+              </label>
+
+              <label class="cat-toggle-card" for="cat-in-featured">
+                <div class="cat-toggle-card__text">
+                  <span class="cat-toggle-card__title">Feature on Home</span>
+                  <span class="cat-toggle-card__sub">Highlight in home screen spotlight</span>
+                </div>
+                <span class="cat-switch">
+                  <input type="checkbox" id="cat-in-featured" role="switch" ${catToEdit?.featured !== false ? 'checked' : ''} />
+                  <span class="cat-switch__track"></span>
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Section 4: Appearance -->
+          <section class="cat-section">
+            <div class="cat-section__head">
+              <h4 class="cat-section__title">Appearance</h4>
+              <span class="cat-section__sub">Accent tint for badges, icons &amp; focus ring</span>
+            </div>
+
+            <div class="cat-appearance-bar">
+              <div class="cat-swatches" role="radiogroup" aria-label="Accent theme color">
+                ${CATEGORY_ACCENT_PALETTE.map(
+                  (col) => `
+                  <button
+                    type="button"
+                    class="cat-swatch-btn ${activeColor.toLowerCase() === col ? 'is-active' : ''}"
+                    data-color="${col}"
+                    style="background:${col}; --swatch-col:${col};"
+                    title="${col}"
+                    aria-label="Accent ${col}"
+                    aria-checked="${activeColor.toLowerCase() === col}"
+                  >
+                    ${renderIcon('check')}
+                  </button>
+                `
+                ).join('')}
+              </div>
+
+              <label class="cat-custom-color" for="cat-in-color" title="Choose custom hex accent color">
+                <input type="color" id="cat-in-color" value="${escapeHtml(activeColor)}" />
+                <span class="cat-custom-color__hex" id="cat-color-preview">${escapeHtml(activeColor.toUpperCase())}</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Section 5: Collapsible Advanced (Auto-generated Code & Slug) -->
+          <details class="cat-advanced" id="cat-advanced-box">
+            <summary class="cat-advanced__summary">
+              <span class="cat-advanced__left">
+                <span class="cat-advanced__chev">▸</span>
+                <span>Advanced</span>
+              </span>
+              <span class="cat-advanced__auto-pill" id="cat-adv-summary">${initialCode || initialSlug ? `${escapeHtml(initialCode || 'AUTO')} · /${escapeHtml(initialSlug || 'auto-slug')}` : 'Auto-generated from name'}</span>
+            </summary>
+            <div class="cat-advanced__body">
+              <div class="cat-form-row">
+                <div class="cat-form-group">
+                  <label for="cat-in-code">Category Code</label>
+                  <input type="text" id="cat-in-code" value="${escapeHtml(initialCode)}" placeholder="Auto e.g. CAT-LASER" />
+                </div>
+                <div class="cat-form-group">
+                  <label for="cat-in-slug">URL Slug</label>
+                  <input type="text" id="cat-in-slug" value="${escapeHtml(initialSlug)}" placeholder="Auto e.g. laser-land-levelers" />
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
+
+        <!-- Right Pane: Live Storefront Preview -->
+        <aside class="cat-studio-preview" aria-label="Live category card preview">
+          <div class="cat-preview-head">
+            <span class="cat-preview-label">Live Preview</span>
+            <span class="tag" id="cat-prev-order" style="--c:${escapeHtml(activeColor)};">#${previewOrder} Storefront</span>
+          </div>
+
+          <div class="cat-preview-card">
+            <div class="cat-preview-card__photo" id="cat-prev-photo">
+              <img id="cat-prev-img" src="${escapeHtml(activeBanner)}" alt="Live category preview" style="display:${activeBanner ? 'block' : 'none'};" />
+              <div class="cat-preview-card__icon-fallback" id="cat-prev-icon-wrap" style="display:${activeBanner ? 'none' : 'flex'};">
+                <span id="cat-prev-icon">${renderIcon(activeIcon)}</span>
+              </div>
+              <span class="cat-preview-card__flag">
+                <span class="spill" id="cat-prev-code" style="--c:${escapeHtml(activeColor)};">${escapeHtml(initialCode || 'CAT-NEW')}</span>
+              </span>
+              <div class="cat-preview-card__badges">
+                <span class="cat-preview-chip cat-preview-chip--featured" id="cat-prev-featured" style="display:${catToEdit?.featured !== false ? 'inline-flex' : 'none'};">★ Featured</span>
+              </div>
+            </div>
+
+            <div class="cat-preview-card__body">
+              <div class="cat-preview-card__title" id="cat-prev-title">${catToEdit ? escapeHtml(catToEdit.name) : 'Category Name'}</div>
+              <div class="cat-preview-card__meta" id="cat-prev-meta">/${escapeHtml(initialSlug || 'category-slug')}</div>
+              <div class="cat-preview-card__desc" id="cat-prev-desc">${initialDesc ? escapeHtml(initialDesc) : 'Description preview will appear here as you type.'}</div>
+            </div>
+
+            <div class="cat-preview-card__foot">
+              <span class="cat-preview-status ${catToEdit?.active !== false ? 'is-on' : 'is-off'}" id="cat-prev-status">${catToEdit?.active !== false ? '● Active in App' : '○ Hidden'}</span>
+              <span class="cat-section__sub" id="cat-prev-brand-pill">Universal</span>
+            </div>
+          </div>
+        </aside>
       </div>
+
       <footer class="cat-dialog__footer">
         <button type="button" class="btn btn--ghost btn-close-modal">Cancel</button>
-        <button type="button" class="btn btn--primary btn-save-cat">
+        <button type="button" class="btn btn--primary btn-save-cat" ${!catToEdit?.name?.trim() ? 'disabled' : ''}>
           ${renderIcon('check')}<span>${isEdit ? 'Save Changes' : 'Create Category'}</span>
         </button>
       </footer>
@@ -2987,31 +3171,149 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
   gsap.fromTo(
     modalEl,
     { opacity: 0, y: 16, scale: 0.97 },
-    { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: 'back.out(1.4)', clearProps: 'transform' }
+    { opacity: 1, y: 0, scale: 1, duration: 0.32, ease: 'back.out(1.4)', clearProps: 'transform' }
   );
 
-  // 1:1 File Upload validation & external URL preview
+  // Elements & state
+  const dialogRoot = modalEl.querySelector('.cat-dialog--studio') as HTMLElement;
+  const saveBtn = modalEl.querySelector('.btn-save-cat') as HTMLButtonElement;
+  const nameInput = modalEl.querySelector('#cat-in-name') as HTMLInputElement;
+  const nameMsg = modalEl.querySelector('#cat-name-msg') as HTMLElement;
+  const brandSelect = modalEl.querySelector('#cat-in-brand') as HTMLSelectElement;
+  const descInput = modalEl.querySelector('#cat-in-desc') as HTMLTextAreaElement;
+  const descCount = modalEl.querySelector('#cat-desc-count') as HTMLElement;
+  const codeInput = modalEl.querySelector('#cat-in-code') as HTMLInputElement;
+  const slugInput = modalEl.querySelector('#cat-in-slug') as HTMLInputElement;
+  const advSummary = modalEl.querySelector('#cat-adv-summary') as HTMLElement;
+  const activeToggle = modalEl.querySelector('#cat-in-active') as HTMLInputElement;
+  const featuredToggle = modalEl.querySelector('#cat-in-featured') as HTMLInputElement;
+
+  const fileInput = modalEl.querySelector('#cat-in-file') as HTMLInputElement;
+  const dropzone = modalEl.querySelector('#cat-dropzone') as HTMLElement;
+  const dzEmpty = modalEl.querySelector('#cat-dz-empty') as HTMLElement;
+  const dzPreview = modalEl.querySelector('#cat-dz-preview') as HTMLElement;
+  const previewImg = modalEl.querySelector('#cat-img-preview') as HTMLImageElement;
+  const statusEl = modalEl.querySelector('#cat-img-status') as HTMLElement;
+  const bannerInput = modalEl.querySelector('#cat-in-banner') as HTMLInputElement;
+  const urlPanel = modalEl.querySelector('#cat-url-panel') as HTMLElement;
+  const urlPreviewImg = modalEl.querySelector('#cat-url-preview-img') as HTMLImageElement;
+  const urlMsg = modalEl.querySelector('#cat-url-msg') as HTMLElement;
+
+  const prevOrderEl = modalEl.querySelector('#cat-prev-order') as HTMLElement;
+  const prevImg = modalEl.querySelector('#cat-prev-img') as HTMLImageElement;
+  const prevIconWrap = modalEl.querySelector('#cat-prev-icon-wrap') as HTMLElement;
+  const prevIconEl = modalEl.querySelector('#cat-prev-icon') as HTMLElement;
+  const prevCodeEl = modalEl.querySelector('#cat-prev-code') as HTMLElement;
+  const prevFeaturedEl = modalEl.querySelector('#cat-prev-featured') as HTMLElement;
+  const prevTitleEl = modalEl.querySelector('#cat-prev-title') as HTMLElement;
+  const prevMetaEl = modalEl.querySelector('#cat-prev-meta') as HTMLElement;
+  const prevDescEl = modalEl.querySelector('#cat-prev-desc') as HTMLElement;
+  const prevStatusEl = modalEl.querySelector('#cat-prev-status') as HTMLElement;
+  const prevBrandPillEl = modalEl.querySelector('#cat-prev-brand-pill') as HTMLElement;
+
   let uploadedImageDataUrl: string | null = null;
   let imageUrlChanged = false;
   let removeImage = false;
-  const bannerInput = modalEl.querySelector('#cat-in-banner') as HTMLInputElement;
-  const fileInput = modalEl.querySelector('#cat-in-file') as HTMLInputElement;
-  const previewImg = modalEl.querySelector('#cat-img-preview') as HTMLImageElement;
-  const emptyPreview = modalEl.querySelector('#cat-img-empty') as HTMLElement | null;
-  const statusEl = modalEl.querySelector('#cat-img-status') as HTMLElement;
+  let currentPreviewSrc = activeBanner;
+  let codeManuallyEdited = isEdit && Boolean(initialCode);
+  let slugManuallyEdited = isEdit && Boolean(initialSlug);
+  let nameTouched = false;
 
-  const setPreviewSrc = (src: string): void => {
-    if (previewImg) {
-      previewImg.src = src;
-      previewImg.style.display = src ? 'block' : 'none';
+  const updatePreviewCard = (): void => {
+    const rawName = nameInput.value.trim();
+    const resolvedSlug = slugInput.value.trim() || slugifyCategoryName(rawName) || 'category-slug';
+    const resolvedCode = codeInput.value.trim() || generateCategoryCode(rawName) || 'CAT-NEW';
+    const selectedOpt = brandSelect.selectedOptions?.[0];
+    const brandLabel = brandSelect.value ? (selectedOpt?.textContent || '').replace(/\s*\([^)]*\)\s*$/, '').trim() : '';
+
+    if (dialogRoot) dialogRoot.style.setProperty('--cat-accent', activeColor);
+    if (prevOrderEl) prevOrderEl.style.setProperty('--c', activeColor);
+    if (prevCodeEl) {
+      prevCodeEl.style.setProperty('--c', activeColor);
+      prevCodeEl.textContent = resolvedCode;
     }
-    if (emptyPreview) {
-      emptyPreview.style.display = src ? 'none' : 'flex';
+    if (advSummary) {
+      advSummary.textContent = rawName || codeInput.value.trim() || slugInput.value.trim()
+        ? `${resolvedCode} · /${resolvedSlug}`
+        : 'Auto-generated from name';
+    }
+    if (prevTitleEl) prevTitleEl.textContent = rawName || 'Category Name';
+    if (prevMetaEl) prevMetaEl.textContent = brandLabel ? `${brandLabel} · /${resolvedSlug}` : `/${resolvedSlug}`;
+    if (prevBrandPillEl) prevBrandPillEl.textContent = brandLabel || 'Universal';
+    if (prevDescEl) {
+      prevDescEl.textContent = descInput.value.trim() || 'Description preview will appear here as you type.';
+    }
+    if (prevIconEl) prevIconEl.innerHTML = renderIcon(activeIcon);
+    if (prevImg && prevIconWrap) {
+      prevImg.src = currentPreviewSrc;
+      prevImg.style.display = currentPreviewSrc ? 'block' : 'none';
+      prevIconWrap.style.display = currentPreviewSrc ? 'none' : 'flex';
+    }
+    if (prevFeaturedEl) {
+      prevFeaturedEl.style.display = featuredToggle.checked ? 'inline-flex' : 'none';
+    }
+    if (prevStatusEl) {
+      prevStatusEl.className = `cat-preview-status ${activeToggle.checked ? 'is-on' : 'is-off'}`;
+      prevStatusEl.textContent = activeToggle.checked ? '● Active in App' : '○ Hidden';
     }
   };
 
-  fileInput?.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
+  const validateFormState = (showErrors = false): boolean => {
+    const trimmedName = nameInput.value.trim();
+    const nameValid = trimmedName.length >= 2;
+    const rawUrl = bannerInput.value.trim();
+    const urlValid = !rawUrl || /^https:\/\//i.test(rawUrl);
+
+    if (showErrors || nameTouched) {
+      nameInput.classList.toggle('is-invalid', !nameValid);
+      if (nameMsg) {
+        if (!trimmedName) {
+          nameMsg.textContent = 'Category name is required';
+          nameMsg.classList.add('is-error');
+        } else if (!nameValid) {
+          nameMsg.textContent = 'Enter at least 2 characters';
+          nameMsg.classList.add('is-error');
+        } else {
+          nameMsg.textContent = 'Shown in app navigation & storefront cards';
+          nameMsg.classList.remove('is-error');
+        }
+      }
+    }
+
+    if (urlMsg) {
+      if (rawUrl && !urlValid) {
+        bannerInput.classList.add('is-invalid');
+        urlMsg.textContent = 'URL must start with https://';
+        urlMsg.classList.add('is-error');
+      } else {
+        bannerInput.classList.remove('is-invalid');
+        urlMsg.textContent = 'Paste a direct https:// 1:1 square image link';
+        urlMsg.classList.remove('is-error');
+      }
+    }
+
+    const canSave = nameValid && urlValid;
+    if (saveBtn) saveBtn.disabled = !canSave;
+    return canSave;
+  };
+
+  const setDropzonePreview = (src: string, statusText?: string, statusColor = ''): void => {
+    currentPreviewSrc = src;
+    if (previewImg) {
+      previewImg.src = src;
+    }
+    if (dzEmpty && dzPreview) {
+      dzEmpty.style.display = src ? 'none' : 'flex';
+      dzPreview.style.display = src ? 'flex' : 'none';
+    }
+    if (statusEl && statusText !== undefined) {
+      statusEl.textContent = statusText;
+      statusEl.style.color = statusColor;
+    }
+    updatePreviewCard();
+  };
+
+  const handleSelectedFile = async (file: File | undefined): Promise<void> => {
     if (!file) return;
     const check = await validateCategoryImageFile(file);
     if (!check.valid || !check.dataUrl) {
@@ -3021,30 +3323,125 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
         statusEl.style.color = '#dc2626';
       }
       fileInput.value = '';
-      showToast(check.error || 'Category image must be 1:1 square', { ico: 'alert' });
+      showToast(check.error || 'Category image must be 1:1 square (200–2048 px)', { ico: 'alert' });
       return;
     }
     uploadedImageDataUrl = check.dataUrl;
     removeImage = false;
-    setPreviewSrc(check.dataUrl);
     if (bannerInput) bannerInput.value = '';
-    if (statusEl) {
-      statusEl.textContent = `✅ Valid 1:1 image (${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB)`;
-      statusEl.style.color = '#15803d';
+    if (urlPreviewImg) urlPreviewImg.style.display = 'none';
+    setDropzonePreview(
+      check.dataUrl,
+      `✅ ${check.width}×${check.height} px · ${((check.sizeBytes || 0) / 1024).toFixed(1)} KB`,
+      '#15803d'
+    );
+  };
+
+  // Name -> Auto Code + Slug + Validation
+  nameInput.addEventListener('input', () => {
+    if (!codeManuallyEdited) {
+      codeInput.value = generateCategoryCode(nameInput.value);
+    }
+    if (!slugManuallyEdited) {
+      slugInput.value = slugifyCategoryName(nameInput.value);
+    }
+    validateFormState(false);
+    updatePreviewCard();
+  });
+
+  nameInput.addEventListener('blur', () => {
+    nameTouched = true;
+    validateFormState(true);
+  });
+
+  codeInput.addEventListener('input', () => {
+    codeManuallyEdited = codeInput.value.trim().length > 0;
+    updatePreviewCard();
+  });
+
+  slugInput.addEventListener('input', () => {
+    slugManuallyEdited = slugInput.value.trim().length > 0;
+    updatePreviewCard();
+  });
+
+  const advBox = modalEl.querySelector('#cat-advanced-box') as HTMLDetailsElement | null;
+  advBox?.addEventListener('toggle', () => {
+    if (advBox.open) {
+      advBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
   });
 
-  modalEl.querySelector('#cat-btn-remove-img')?.addEventListener('click', () => {
+  brandSelect.addEventListener('change', updatePreviewCard);
+  activeToggle.addEventListener('change', updatePreviewCard);
+  featuredToggle.addEventListener('change', updatePreviewCard);
+
+  descInput.addEventListener('input', () => {
+    const len = descInput.value.length;
+    if (descCount) {
+      descCount.textContent = `${len}/160`;
+      descCount.classList.toggle('is-near', len >= 140);
+    }
+    updatePreviewCard();
+  });
+
+  // Media Upload | URL tabs
+  modalEl.querySelectorAll<HTMLButtonElement>('[data-media-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      const target = tabBtn.dataset.mediaTab === 'url' ? 'url' : 'upload';
+      modalEl.querySelectorAll<HTMLButtonElement>('[data-media-tab]').forEach((b) => {
+        const isOn = b === tabBtn;
+        b.classList.toggle('is-active', isOn);
+        b.setAttribute('aria-selected', String(isOn));
+      });
+      if (dropzone) dropzone.style.display = target === 'upload' ? 'flex' : 'none';
+      if (urlPanel) urlPanel.style.display = target === 'url' ? 'flex' : 'none';
+    });
+  });
+
+  // Drag & drop + click on dropzone
+  dropzone?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('#cat-btn-remove-img')) return;
+    fileInput?.click();
+  });
+  dropzone?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInput?.click();
+    }
+  });
+  dropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('is-dragover');
+  });
+  dropzone?.addEventListener('dragleave', () => {
+    dropzone.classList.remove('is-dragover');
+  });
+  dropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('is-dragover');
+    const dropped = e.dataTransfer?.files?.[0];
+    void handleSelectedFile(dropped);
+  });
+
+  fileInput?.addEventListener('change', () => {
+    void handleSelectedFile(fileInput.files?.[0]);
+  });
+
+  modalEl.querySelector('#cat-btn-change-img')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fileInput?.click();
+  });
+
+  modalEl.querySelector('#cat-btn-remove-img')?.addEventListener('click', (e) => {
+    e.stopPropagation();
     uploadedImageDataUrl = null;
     removeImage = true;
     imageUrlChanged = false;
     if (fileInput) fileInput.value = '';
     if (bannerInput) bannerInput.value = '';
-    setPreviewSrc('');
-    if (statusEl) {
-      statusEl.textContent = 'Image will be cleared on save';
-      statusEl.style.color = '#b45309';
-    }
+    if (urlPreviewImg) urlPreviewImg.style.display = 'none';
+    setDropzonePreview('', '200×200 – 2048×2048 px · Max 2 MB', '');
+    validateFormState(false);
   });
 
   bannerInput?.addEventListener('input', () => {
@@ -3052,61 +3449,80 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     removeImage = false;
     imageUrlChanged = true;
     const val = bannerInput.value.trim();
-    if (/^https?:\/\//i.test(val)) {
-      setPreviewSrc(val);
-    } else if (!val) {
-      setPreviewSrc(hasRealExistingImg ? catToEdit?.bannerUrl || '' : '');
+    if (/^https:\/\//i.test(val)) {
+      if (urlPreviewImg) {
+        urlPreviewImg.src = val;
+        urlPreviewImg.style.display = 'block';
+      }
+      setDropzonePreview(val);
+    } else {
+      if (urlPreviewImg) urlPreviewImg.style.display = 'none';
+      const fallback = !val && hasRealExistingImg ? catToEdit?.bannerUrl || '' : '';
+      setDropzonePreview(fallback);
     }
+    validateFormState(false);
   });
 
-  // Color chips selection & sync
+  // Visual Icon Grid
+  modalEl.querySelectorAll<HTMLButtonElement>('.cat-icon-tile').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      activeIcon = tile.dataset.icon || 'grid';
+      modalEl.querySelectorAll<HTMLButtonElement>('.cat-icon-tile').forEach((t) => {
+        const selected = t === tile;
+        t.classList.toggle('is-selected', selected);
+        t.setAttribute('aria-checked', String(selected));
+      });
+      updatePreviewCard();
+    });
+  });
+
+  // Color swatches + custom color picker
   const colorInput = modalEl.querySelector('#cat-in-color') as HTMLInputElement;
   const colorPreview = modalEl.querySelector('#cat-color-preview') as HTMLElement;
-  modalEl.querySelectorAll('.cat-color-chip').forEach((chip) => {
+  const syncAccentColor = (hex: string): void => {
+    activeColor = hex;
+    if (colorInput) colorInput.value = hex;
+    if (colorPreview) colorPreview.textContent = hex.toUpperCase();
+    modalEl.querySelectorAll<HTMLButtonElement>('.cat-swatch-btn').forEach((btn) => {
+      const match = (btn.dataset.color || '').toLowerCase() === hex.toLowerCase();
+      btn.classList.toggle('is-active', match);
+      btn.setAttribute('aria-checked', String(match));
+    });
+    updatePreviewCard();
+  };
+
+  modalEl.querySelectorAll<HTMLButtonElement>('.cat-swatch-btn').forEach((chip) => {
     chip.addEventListener('click', () => {
-      const col = (chip as HTMLElement).dataset.color || '#009140';
-      modalEl.querySelectorAll('.cat-color-chip').forEach((c) => c.classList.remove('is-active'));
-      chip.classList.add('is-active');
-      activeColor = col;
-      if (colorInput) colorInput.value = col;
-      if (colorPreview) colorPreview.textContent = col;
+      syncAccentColor(chip.dataset.color || '#009140');
     });
   });
 
   colorInput?.addEventListener('input', () => {
-    activeColor = colorInput.value;
-    if (colorPreview) colorPreview.textContent = colorInput.value;
-    modalEl.querySelectorAll('.cat-color-chip').forEach((c) => {
-      c.classList.toggle('is-active', (c as HTMLElement).dataset.color?.toLowerCase() === activeColor.toLowerCase());
-    });
+    syncAccentColor(colorInput.value);
   });
+
+  updatePreviewCard();
+  validateFormState(false);
 
   // Close handlers
   const closeModal = wireCatModalDismiss(modalEl);
 
-  modalEl.querySelector('.btn-save-cat')?.addEventListener('click', async () => {
-    const saveBtn = modalEl.querySelector('.btn-save-cat') as HTMLButtonElement;
-    const rawBrandId = (modalEl.querySelector('#cat-in-brand') as HTMLSelectElement | null)?.value || '';
+  saveBtn?.addEventListener('click', async () => {
+    nameTouched = true;
+    if (!validateFormState(true)) {
+      nameInput.focus();
+      return;
+    }
+
+    const rawBrandId = brandSelect?.value || '';
     const brandId = rawBrandId ? Number(rawBrandId) : null;
-    const name = (modalEl.querySelector('#cat-in-name') as HTMLInputElement).value.trim();
-    const code = (modalEl.querySelector('#cat-in-code') as HTMLInputElement).value.trim();
-    const slug = (modalEl.querySelector('#cat-in-slug') as HTMLInputElement).value.trim();
-    const desc = (modalEl.querySelector('#cat-in-desc') as HTMLTextAreaElement).value.trim();
-    const icon = (modalEl.querySelector('#cat-in-icon') as HTMLSelectElement).value;
-    const color = activeColor || '#009140';
-    const banner = (modalEl.querySelector('#cat-in-banner') as HTMLInputElement).value.trim();
-    const isActive = (modalEl.querySelector('#cat-in-active') as HTMLSelectElement).value === 'true';
-    const isFeatured = (modalEl.querySelector('#cat-in-featured') as HTMLSelectElement).value === 'true';
-
-    if (!name) {
-      showToast('Please enter category name', { ico: 'alert' });
-      return;
-    }
-
-    if (banner && !/^https:\/\//i.test(banner)) {
-      showToast('External image URL must start with https:// (or upload a file)', { ico: 'alert' });
-      return;
-    }
+    const name = nameInput.value.trim();
+    const code = codeInput.value.trim();
+    const slug = slugInput.value.trim();
+    const desc = descInput.value.trim();
+    const banner = bannerInput.value.trim();
+    const isActive = activeToggle.checked;
+    const isFeatured = featuredToggle.checked;
 
     const payload: Record<string, any> = {
       brandId,
@@ -3114,8 +3530,8 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
       code: code || (isEdit ? null : undefined),
       slug: slug || undefined,
       description: desc || null,
-      icon: icon || 'grid',
-      accentColor: color,
+      icon: activeIcon || 'grid',
+      accentColor: activeColor || '#009140',
       isActive,
       isFeatured,
     };
@@ -3135,7 +3551,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     }
 
     try {
-      if (saveBtn) saveBtn.disabled = true;
+      saveBtn.disabled = true;
       if (isEdit) {
         await updateAdminCategory(Number(catToEdit.id), payload);
         showToast('Category updated successfully!', { ico: 'check' });
@@ -3154,7 +3570,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     } catch (err: any) {
       showToast(err?.message || 'Failed to save category', { ico: 'alert' });
     } finally {
-      if (saveBtn) saveBtn.disabled = false;
+      validateFormState(false);
     }
   });
 }

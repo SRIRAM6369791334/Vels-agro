@@ -1,3 +1,4 @@
+import { notifyEvent } from '../services/notificationService.js';
 import { getPrisma } from '../config/prismaClient.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
@@ -184,6 +185,8 @@ export async function transitionAdminOrder(req, res) {
       });
     });
 
+    await notifyEvent(prisma, updated.customerId, 'ORDER', 'Order update',
+      `Order ${updated.orderNumber} is now ${body.status.toLowerCase().replaceAll('_', ' ')}.`, updated.id);
     const after = serializeOrder(updated, { includeHistory: true });
     await logAudit({
       ...getActorMeta(req),
@@ -257,6 +260,10 @@ export async function updateAdminOrderPayment(req, res) {
       });
     });
 
+    if (payment.status !== body.status) {
+      await notifyEvent(prisma, updated.customerId, 'PAYMENT', 'Payment update',
+        `Order ${updated.orderNumber}: ${body.status.toLowerCase().replaceAll('_', ' ')}.`, updated.id);
+    }
     await logAudit({
       ...getActorMeta(req),
       action: 'UPDATE',

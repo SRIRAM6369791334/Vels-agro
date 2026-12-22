@@ -6,7 +6,7 @@ import { evaluateCoupon } from '../controllers/couponController.js';
 import { getCart } from './cartWishlistService.js';
 import { appOrderFields } from './orderAppView.js';
 import { cancelProviderOrder } from './shiprocketService.js';
-import { notifyCustomer } from './notificationService.js';
+import { notifyCustomer, notifyEvent } from './notificationService.js';
 import {
   createGatewayOrder,
   getRazorpayConfig,
@@ -791,6 +791,10 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
     return txResult.payload;
   }
 
+  await notifyEvent(prisma, customerId, 'ORDER', txResult.isCod ? 'Order placed' : 'Order created',
+    txResult.isCod ? `Order ${txResult.orderNumber} is confirmed for cash on delivery.`
+      : `Complete payment for order ${txResult.orderNumber}.`, txResult.orderId);
+
   let responsePayload = { order: txResult.order };
 
   if (!txResult.isCod) {
@@ -858,7 +862,17 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
   return responsePayload;
 }
 
-async function markPaymentCaptured(tx, order, payment, { gatewayPaymentId, gatewayMethod, actorType, actorId, note }) {
+async function captureTransaction(prisma, work) {
+  let paidOrder;
+  const result = await prisma.$transaction(tx => work(tx, order => { paidOrder = order; }));
+  if (paidOrder) {
+    await notifyEvent(prisma, paidOrder.customerId, 'PAYMENT', 'Payment received',
+      `Payment for order ${paidOrder.orderNumber} was successful.`, paidOrder.id);
+  }
+  return result;
+}
+
+async function markPaymentCaptured(tx, order, payment, onPaid, { gatewayPaymentId, gatewayMethod, actorType, actorId, note }) {
   // Customer cancelled while the payment was still going through: keep the order cancelled,
   // issue NO invoice, and flag the money for refund (same convention as cancelling a paid order).
   if (order.status === 'CANCELLED') {
@@ -893,8 +907,8 @@ async function markPaymentCaptured(tx, order, payment, { gatewayPaymentId, gatew
   }
 
   const now = new Date();
-  await tx.payment.update({
-    where: { id: payment.id },
+  const captured = await tx.payment.updateMany({
+    where: { id: payment.id, status: { notIn: ['PAID', 'REFUNDED'] } },
     data: {
       status: 'PAID',
       gatewayPaymentId,
@@ -904,6 +918,7 @@ async function markPaymentCaptured(tx, order, payment, { gatewayPaymentId, gatew
     },
   });
 
+  if (captured.count) onPaid(order);
   if (order.status === 'PAYMENT_PENDING') {
     await tx.order.update({
       where: { id: order.id },
@@ -998,7 +1013,7 @@ export async function retryOrderPayment(customerId, orderId, prisma = getPrisma(
 }
 
 export async function verifyOrderPayment(customerId, orderId, input, prisma = getPrisma()) {
-  return prisma.$transaction(async (tx) => {
+  return captureTransaction(prisma, async (tx, onPaid) => {
     if (typeof tx.$queryRaw === 'function') {
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${BigInt(orderId)} FOR UPDATE`;
     }
@@ -1035,7 +1050,7 @@ export async function verifyOrderPayment(customerId, orderId, input, prisma = ge
       throw new ApiError('PAYMENT_FAILED');
     }
 
-    return markPaymentCaptured(tx, order, payment, {
+    return markPaymentCaptured(tx, order, payment, onPaid, {
       gatewayPaymentId: input.gatewayPaymentId,
       gatewayMethod: input.gatewayMethod,
       actorType: 'CUSTOMER',
@@ -1069,7 +1084,7 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
   }
 
   if (eventName === 'payment.captured' || eventName === 'order.paid') {
-    await prisma.$transaction(async (tx) => {
+    await captureTransaction(prisma, async (tx, onPaid) => {
       if (typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw`SELECT id FROM orders WHERE id = ${payment.order.id} FOR UPDATE`;
       }
@@ -1077,7 +1092,7 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
         tx.order.findFirst({ where: { id: payment.order.id } }),
         tx.payment.findFirst({ where: { id: payment.id } }),
       ]);
-      await markPaymentCaptured(tx, freshOrder || payment.order, freshPayment || payment, {
+      await markPaymentCaptured(tx, freshOrder || payment.order, freshPayment || payment, onPaid, {
         gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId || `wh_${gatewayOrderId}`,
         gatewayMethod: paymentEntity?.method || 'online',
         actorType: 'SYSTEM',
@@ -1089,9 +1104,12 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
   }
 
   if (eventName === 'payment.failed') {
+    if (['PAID', 'REFUNDED', 'FAILED'].includes(payment.status)) {
+      return { handled: true, event: eventName, status: payment.status, ignored: true };
+    }
     if (typeof prisma.payment.updateMany === 'function') {
       const updated = await prisma.payment.updateMany({
-        where: { id: payment.id, status: { notIn: ['PAID', 'REFUNDED'] } },
+        where: { id: payment.id, status: { notIn: ['PAID', 'REFUNDED', 'FAILED'] } },
         data: {
           status: 'FAILED',
           failureReason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed at gateway',
@@ -1109,6 +1127,8 @@ export async function handleRazorpayWebhook(rawBody, signatureHeader, bodyObj, p
         },
       });
     }
+    await notifyEvent(prisma, payment.order.customerId, 'PAYMENT', 'Payment failed',
+      `Payment for order ${payment.order.orderNumber} failed.`, payment.order.id);
     return { handled: true, event: eventName, status: 'FAILED' };
   }
 
@@ -1308,6 +1328,8 @@ export async function cancelCustomerOrder(customerId, orderId, reason, prisma = 
     });
     return serializeOrder(updated, { includeHistory: true });
   });
+  await notifyEvent(prisma, customerId, 'ORDER', 'Order cancelled',
+    `Order ${result.orderNumber} was cancelled.`, orderId);
   cancelCourierBooking(orderId, prisma);
   return result;
 }

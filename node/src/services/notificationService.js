@@ -99,6 +99,18 @@ export async function notifyCustomer(customerId, payload, prisma = getPrisma()) 
   return row;
 }
 
+// Called after commit. A failed alert must not turn a completed checkout into an API error.
+export async function notifyEvent(prisma, customerId, type, title, body, orderId) {
+  try {
+    await notifyCustomer(customerId, {
+      type, title, body,
+      ...(orderId != null && { referenceType: 'ORDER', referenceId: orderId }),
+    }, prisma);
+  } catch (err) {
+    console.warn('[notifications] Could not store alert', type, err.code || err.name);
+  }
+}
+
 export async function listNotifications(customerId, { page = 1, limit = 20, unreadOnly = false } = {}, prisma = getPrisma()) {
   const where = { customerId: BigInt(customerId), ...(unreadOnly && { readAt: null }) };
   const [total, unread, rows] = await Promise.all([

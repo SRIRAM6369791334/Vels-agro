@@ -65,7 +65,11 @@ The Node server speaks plain HTTP. Put it behind a proxy or hosting platform tha
 1. Create a Firebase project and register the Android app. The mobile developer needs `google-services.json`.
 2. In Firebase project settings, service accounts, generate a private key. Store the file on the server outside the repository, readable only by the server user. Never send it in chat or commit it.
 3. Set `FCM_SERVICE_ACCOUNT_FILE`.
-4. The app registers its token with `PUT /api/v1/customer/devices`.
+4. The app registers its token with `PUT /api/v1/customer/devices`. Send the customer bearer token and JSON `{"pushToken":"<FCM registration token>"}`. Repeat after login and token refresh. Include the current pushToken on logout.
+
+Use a server service account from the mobile app's Firebase project. The server also accepts `FCM_SERVICE_ACCOUNT_JSON`. Keep credentials out of client builds and version control.
+
+Successful OTP login and registration create account alerts. The new device may only register after that alert, so fetch `GET /api/v1/customer/notifications` on sign-in. Session refresh does not send a welcome alert. Order creation, cancellation, status changes, payment results and return requests appear in the same inbox. Push delivery depends on registered devices and notification preferences.
 5. Test: `npm run push:test -- <customerId> "Title" "Message"`
 
 Backend modules send with `sendToCustomer(customerId, { title, body, data })` from `src/services/pushService.js`. Nothing calls it yet: orders, offers and notification APIs are not built. A device is turned off only when Firebase answers `UNREGISTERED`. Unavailable errors are retried up to three times; quota errors are not retried, and a persistent retry job is not built.

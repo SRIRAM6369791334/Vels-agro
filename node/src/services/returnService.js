@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getPrisma } from '../config/prismaClient.js';
 import { ApiError } from '../utils/customerResponse.js';
-import { notifyCustomer } from './notificationService.js';
+import { notifyCustomer, notifyEvent } from './notificationService.js';
 
 /**
  * Return / Replace requests (app Order Details > "Return or replace").
@@ -151,6 +151,9 @@ export async function createReturn(customerId, orderId, input, prisma = getPrism
     });
     return created;
   });
+  const label = input.action === 'REPLACE' ? 'Replacement' : 'Return';
+  await notifyEvent(prisma, customerId, 'ORDER', label + ' requested',
+    `We received your request ${result.returnNumber}.`, result.orderId);
   return serializeReturn(result);
 }
 
@@ -188,7 +191,10 @@ export async function cancelMyReturn(customerId, returnId, prisma = getPrisma())
     if (!exists) throw new ApiError('NOT_FOUND');
     throw new ApiError('INVALID_STATE', null, null, 'This return can no longer be cancelled.');
   }
-  return getMyReturn(customerId, returnId, prisma);
+  const result = await getMyReturn(customerId, returnId, prisma);
+  await notifyEvent(prisma, customerId, 'ORDER', 'Request cancelled',
+    `Your request ${result.returnNumber} was cancelled.`, result.orderId);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
