@@ -109,6 +109,22 @@ async function resolveFailedTiDbEmailOtpMigration() {
 
 await resolveFailedTiDbEmailOtpMigration();
 
+// TiDB may have committed the first ALTER before rejecting the combined column/index DDL.
+const { PrismaClient } = await import('@prisma/client');
+const { repairMobileSession } = await import('./repairMobileSession.js');
+const db = new PrismaClient();
+try {
+  const repaired = await repairMobileSession(db);
+  if (repaired) {
+    const result = spawnSync(process.execPath,
+      [prismaCli, 'migrate', 'resolve', '--applied', repaired],
+      { cwd: nodeRoot, stdio: 'inherit' });
+    if (result.status !== 0) throw new Error('Failed to resolve ' + repaired);
+  }
+} finally {
+  await db.$disconnect();
+}
+
 const steps = [
   { label: 'SQL RBAC migrations', args: [path.join(nodeRoot, 'src/scripts/migrate.js')] },
   { label: 'Prisma schema migrations', args: [prismaCli, 'migrate', 'deploy'] },
