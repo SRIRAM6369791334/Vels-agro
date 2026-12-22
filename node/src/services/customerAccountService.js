@@ -1,3 +1,4 @@
+import { deliverWelcome } from './notificationService.js';
 import { getPrisma } from '../config/prismaClient.js';
 import customerEnv from '../config/customerEnv.js';
 import { ApiError } from '../utils/customerResponse.js';
@@ -68,13 +69,14 @@ export async function updateProfile(customerId, changes) {
   return getProfile(customerId);
 }
 
-export async function registerDevice(customerId, { pushToken, appVersion }) {
-  const data = { customerId, appVersion: appVersion ?? null, isActive: true };
+export async function registerDevice(customerId, { pushToken, appVersion }, sessionId) {
+  const data = { customerId, sessionId, appVersion: appVersion ?? null, isActive: true };
   await getPrisma().customerDevice.upsert({
     where: { pushToken },
     create: { pushToken, ...data },
     update: data,
   });
+  void deliverWelcome(getPrisma(), customerId, sessionId, pushToken);
   return null;
 }
 

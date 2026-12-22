@@ -1,4 +1,4 @@
-import { notifyEvent } from './notificationService.js';
+import { storeWelcome } from './notificationService.js';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { getPrisma } from '../config/prismaClient.js';
 import customerEnv, { hashOtp } from '../config/customerEnv.js';
@@ -202,6 +202,7 @@ function tokens(customerId, sessionId, refreshToken) {
 
 async function signedIn(db, customer, deviceLabel, isNewCustomer) {
   const { session, refreshToken } = await createSession(db, customer.id, deviceLabel);
+  await storeWelcome(db, customer.id, session.id, isNewCustomer);
   return { isNewCustomer, ...tokens(customer.id, session.id, refreshToken), customer: publicCustomer(customer) };
 }
 
@@ -221,7 +222,6 @@ export async function verifyOtp(input) {
       throw new ApiError('ACCOUNT_BLOCKED');
     }
     const authRes = await signedIn(prisma, customer, deviceLabel, false);
-    await notifyEvent(prisma, customer.id, 'ACCOUNT', 'Welcome back!', 'You signed in to Vels Agro.');
     if (guestSessionId) {
       const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, customer.id);
       return { ...authRes, guestMerge };
@@ -261,7 +261,6 @@ export async function verifyOtp(input) {
       referrerPartnerId: row.pendingReferrerId ? Number(row.pendingReferrerId) : null,
     },
   });
-  await notifyEvent(prisma, result.customer.id, 'ACCOUNT', 'Welcome to Vels Agro!', 'Your account is ready.');
   if (guestSessionId) {
     const guestMerge = await mergeGuestDataToCustomer(prisma, guestSessionId, result.customer.id);
     return { ...result, guestMerge };
@@ -359,6 +358,11 @@ export async function logout(current, { pushToken, allDevices = false }) {
     });
     if (allDevices) {
       await tx.customerDevice.updateMany({ where: { customerId: current.id }, data: { isActive: false } });
+    }
+    if (!allDevices && current.sessionId) {
+      await tx.customerDevice.updateMany({
+        where: { sessionId: current.sessionId, customerId: current.id }, data: { isActive: false },
+      });
     }
     if (pushToken) {
       await tx.customerDevice.updateMany({ where: { pushToken, customerId: current.id }, data: { isActive: false } });

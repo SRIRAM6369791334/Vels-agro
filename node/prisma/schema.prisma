@@ -249,6 +249,7 @@ model CustomerSession {
 }
 
 model CustomerDevice {
+  sessionId String? @map("session_id") @db.Char(36)
   id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
   customerId BigInt   @map("customer_id") @db.UnsignedBigInt
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -896,6 +897,7 @@ model ProductReview {
 }
 
 model CustomerNotification {
+  welcomeSessionId String? @unique @map("welcome_session_id") @db.Char(36)
   id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   customerId    BigInt    @map("customer_id") @db.UnsignedBigInt
   customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)

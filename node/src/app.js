@@ -205,7 +205,8 @@ app.get('/api/health', async (req, res) => {
   let conn = null;
   try {
     conn = await pool.getConnection();
-    await conn.query('SELECT 1');
+    // Verify the mobile schema without reading any customer rows.
+    await conn.query('SELECT session_id FROM customer_devices WHERE 1=0 UNION ALL SELECT welcome_session_id FROM customer_notifications WHERE 1=0');
     dbStatus = 'connected';
     healthy = true;
   } catch (err) {
@@ -220,6 +221,7 @@ app.get('/api/health', async (req, res) => {
       ...(!env.isProduction && { name: env.DB.NAME }),
       status: dbStatus
     },
+    ...(process.env.RENDER_GIT_COMMIT && { revision: process.env.RENDER_GIT_COMMIT.slice(0, 12) }),
     uptime: process.uptime()
   };
 

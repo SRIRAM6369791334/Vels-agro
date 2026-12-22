@@ -30,6 +30,7 @@ Object.assign(process.env, {
   OTP_HASH_SECRET: 'test-otp-secret',
 });
 
+const { deliverWelcome, pushStored } = await import('../src/services/notificationService.js');
 const { setPrismaClient } = await import('../src/config/prismaClient.js');
 const { default: app } = await import('../src/app.js');
 const { sendToCustomer, setPushTransport } = await import('../src/services/pushService.js');
@@ -125,7 +126,8 @@ describe('push notifications', () => {
     setPrismaClient({
       customer: { findUnique: async ({ where }) => ({ id: where.id, status: where.id === 7n ? 'ACTIVE' : 'BLOCKED' }) },
       customerDevice: {
-        findMany: async () => devices.filter((device) => device.isActive),
+        findMany: async ({ where }) => devices.filter(device =>
+          device.isActive && device.customerId === where.customerId && (!where.pushToken || device.pushToken === where.pushToken)),
         updateMany: async ({ where, data }) => Object.assign(devices.find((device) => device.id === where.id), data),
       },
     });
@@ -141,6 +143,42 @@ describe('push notifications', () => {
 
   const message = { title: 'Offer', body: 'New offer', data: { offerId: 5 } };
   const sends = () => calls.filter((call) => call.url.includes('fcm'));
+
+  it('claims a welcome once on the phone registering that session', async () => {
+    devices.push({ id: 2n, customerId: 7n, pushToken: 'device-two', isActive: true });
+    const row = { id: 31n, customerId: 7n, type: 'ACCOUNT', title: 'Welcome back!', body: 'Signed in' };
+    let pending = 'new-login';
+    const db = {
+      customerNotificationPreference: { findUnique: async () => null },
+      customerNotification: {
+        findFirst: async ({ where }) => where.welcomeSessionId === pending ? row : null,
+        updateMany: async ({ where, data }) => {
+          if (where.welcomeSessionId !== pending) return { count: 0 };
+          pending = data.welcomeSessionId;
+          return { count: 1 };
+        },
+      },
+    };
+    await deliverWelcome(db, 7n, 'old-login', 'device-one');
+    const register = () => deliverWelcome(db, 7n, 'new-login', 'device-two');
+    await Promise.all([register(), register()]);
+    await register();
+    assert.equal(sends().length, 1);
+    assert.equal(JSON.parse(sends()[0].options.body).message.token, 'device-two');
+  });
+
+  it('includes the Flutter order number, numeric reference and notification kind', async () => {
+    const db = {
+      customerNotificationPreference: { findUnique: async () => null },
+      order: { findFirst: async ({ where }) => where.customerId === 7n && where.id === 42n ? { orderNumber: 'VA-42' } : null },
+    };
+    await pushStored({ id: 4n, customerId: 7n, type: 'PAYMENT', referenceType: 'ORDER',
+      referenceId: 42n, title: 'Payment received', body: 'Order paid' }, db);
+    assert.deepEqual(JSON.parse(sends()[0].options.body).message.data, {
+      notificationId: '4', type: 'PAYMENT', kind: 'payment', referenceType: 'ORDER',
+      referenceId: '42', orderId: '42', orderNumber: 'VA-42',
+    });
+  });
 
   it('signs in with a signed assertion and sends string data', async () => {
     assert.deepEqual(await sendToCustomer(7, message), { configured: true, sent: 1, failed: 0, removed: 0 });

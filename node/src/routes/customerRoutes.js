@@ -52,7 +52,7 @@ router.patch('/me', signedIn, validate(schema.profileUpdateSchema), async (req, 
 router.post('/me/deletion', limit(10, 15), signedIn, validate(schema.deletionSchema), async (req, res) =>
   ok(res, await account.deleteAccount(req.customer, body(req), { ip: req.ip, userAgent: req.get('user-agent') })));
 router.put('/devices', signedIn, validate(schema.deviceSchema), async (req, res) =>
-  ok(res, await account.registerDevice(req.customer.id, body(req))));
+  ok(res, await account.registerDevice(req.customer.id, body(req), req.customer.sessionId)));
 
 // Addresses (API-C012 to C016)
 router.get('/addresses', signedIn, async (req, res) => ok(res, await account.listAddresses(req.customer.id)));

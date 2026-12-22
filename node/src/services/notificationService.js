@@ -55,11 +55,12 @@ function serializePrefs(row) {
  * Stores an alert. Call inside a transaction with `db = tx` so the alert is only
  * saved when the business change commits; then call `pushStored()` after commit.
  */
-export async function createNotification(db, customerId, { type, title, body, referenceType = null, referenceId = null }) {
+export async function createNotification(db, customerId, { type, title, body, referenceType = null, referenceId = null, welcomeSessionId = null }) {
   return db.customerNotification.create({
     data: {
       customerId: BigInt(customerId),
       type,
+      welcomeSessionId,
       title: String(title).slice(0, 150),
       body: String(body).slice(0, 500),
       referenceType,
@@ -69,26 +70,64 @@ export async function createNotification(db, customerId, { type, title, body, re
 }
 
 /** Sends the push for a stored alert if the customer allows that type. Never throws. */
-export async function pushStored(notification, prisma = getPrisma()) {
+export async function pushStored(notification, prisma = getPrisma(), pushToken) {
   try {
     const prefs = await prisma.customerNotificationPreference.findUnique({
       where: { customerId: notification.customerId },
     });
     const key = PREF_FOR_TYPE[notification.type];
     if (key && !serializePrefs(prefs)[key]) return { skipped: true };
+    const order = notification.referenceType === 'ORDER' && notification.referenceId != null
+      ? await prisma.order.findFirst({
+          where: { id: notification.referenceId, customerId: notification.customerId },
+          select: { orderNumber: true },
+        })
+      : null;
     return await sendToCustomer(notification.customerId, {
       title: notification.title,
       body: notification.body,
       data: {
         notificationId: notification.id,
         type: notification.type,
+        kind: APP_KIND[notification.type] ?? 'account',
+        ...(order && { orderNumber: order.orderNumber, orderId: notification.referenceId }),
         ...(notification.referenceType && { referenceType: notification.referenceType }),
         ...(notification.referenceId != null && { referenceId: notification.referenceId }),
       },
-    });
+    }, pushToken);
   } catch (error) {
     console.error('Push for notification failed:', error.message);
     return { failed: true };
+  }
+}
+
+// Flutter registers the token after OTP verification. Keep the greeting in
+// the inbox immediately and claim its push only for that login session.
+export async function storeWelcome(db, customerId, welcomeSessionId, isNew) {
+  try {
+    await createNotification(db, customerId, {
+      type: 'ACCOUNT', welcomeSessionId,
+      title: isNew ? 'Welcome to Vels Agro!' : 'Welcome back!',
+      body: isNew ? 'Your account is ready.' : 'You signed in to Vels Agro.',
+    });
+  } catch (err) {
+    console.warn('[notifications] Welcome alert failed', err.code || err.name);
+  }
+}
+
+export async function deliverWelcome(db, customerId, sessionId, pushToken) {
+  if (!sessionId) return;
+  try {
+    const where = { customerId, welcomeSessionId: sessionId, type: 'ACCOUNT', readAt: null,
+      createdAt: { gte: new Date(Date.now() - 15 * 60 * 1000) } };
+    const row = await db.customerNotification.findFirst({ where });
+    if (!row) return;
+    const claim = await db.customerNotification.updateMany({
+      where: { ...where, id: row.id }, data: { welcomeSessionId: null },
+    });
+    if (claim.count) await pushStored(row, db, pushToken);
+  } catch (err) {
+    console.warn('[notifications] Welcome push failed', err.code || err.name);
   }
 }
 

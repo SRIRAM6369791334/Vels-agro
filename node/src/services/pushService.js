@@ -141,7 +141,7 @@ async function sendToToken(deviceToken, { title, body, data }) {
  * Sends one notification to every active device of an active customer.
  * @returns {Promise<{configured: boolean, sent: number, failed: number, removed: number}>}
  */
-export async function sendToCustomer(customerId, notification) {
+export async function sendToCustomer(customerId, notification, pushToken) {
   const result = { configured: customerEnv.hasFcmConfig, sent: 0, failed: 0, removed: 0 };
   if (!result.configured) {
     return result;
@@ -153,7 +153,7 @@ export async function sendToCustomer(customerId, notification) {
     if (customer?.status !== 'ACTIVE') {
       return result;
     }
-    const devices = await prisma.customerDevice.findMany({ where: { customerId: customer.id, isActive: true } });
+    const devices = await prisma.customerDevice.findMany({ where: { customerId: customer.id, isActive: true, ...(pushToken && { pushToken }) } });
 
     for (const device of devices) {
       try {
