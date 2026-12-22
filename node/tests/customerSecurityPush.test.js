@@ -52,7 +52,7 @@ before(async () => {
   folder = await mkdtemp(path.join(tmpdir(), 'fcm-test-'));
   await writeFile(
     path.join(folder, 'account.json'),
-    JSON.stringify({ project_id: 'demo-project', client_email: 'sender@demo.test', private_key: keys.privateKey, private_key_id: 'k1' }),
+    JSON.stringify({ project_id: 'velsagro-56f61', client_email: 'sender@demo.test', private_key: keys.privateKey, private_key_id: 'k1' }),
   );
 });
 
@@ -136,7 +136,7 @@ describe('push notifications', () => {
       fetchImpl: async (url, options) => {
         calls.push({ url, options });
         if (url.includes('oauth2')) return reply(200, { access_token: 'access', expires_in: 3600 });
-        return replies.shift() ?? reply(200, { name: 'projects/demo-project/messages/1' });
+        return replies.shift() ?? reply(200, { name: 'projects/velsagro-56f61/messages/1' });
       },
     });
   });
@@ -186,7 +186,7 @@ describe('push notifications', () => {
     const claims = jwt.verify(assertion, keys.publicKey, { algorithms: ['RS256'], audience: 'https://oauth2.googleapis.com/token' });
     assert.equal(claims.iss, 'sender@demo.test');
     assert.equal(claims.scope, 'https://www.googleapis.com/auth/firebase.messaging');
-    assert.equal(sends()[0].url, 'https://fcm.googleapis.com/v1/projects/demo-project/messages:send');
+    assert.equal(sends()[0].url, 'https://fcm.googleapis.com/v1/projects/velsagro-56f61/messages:send');
     assert.equal(sends()[0].options.headers.Authorization, 'Bearer access');
     assert.deepEqual(JSON.parse(sends()[0].options.body).message.data, { offerId: '5' });
   });
@@ -228,17 +228,29 @@ describe('push notifications', () => {
     assert.equal(calls.length, 0);
   });
 
+  it('rejects credentials for a different project before contacting Firebase', async () => {
+    process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      project_id: 'wrong-project', client_email: 'sender@demo.test', private_key: keys.privateKey,
+    });
+    try {
+      assert.equal((await sendToCustomer(7, message)).failed, 1);
+      assert.equal(calls.length, 0);
+    } finally {
+      delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+    }
+  });
+
   it('supports inline FCM_SERVICE_ACCOUNT_JSON (raw JSON and base64-encoded) for Render env vars', async () => {
     delete process.env.FCM_SERVICE_ACCOUNT_FILE;
     const inlinePayload = JSON.stringify({
-      project_id: 'demo-project-json',
+      project_id: 'velsagro-56f61',
       client_email: 'json-sender@demo.test',
       private_key: keys.privateKey,
     });
     try {
       process.env.FCM_SERVICE_ACCOUNT_JSON = inlinePayload;
       assert.deepEqual(await sendToCustomer(7, message), { configured: true, sent: 1, failed: 0, removed: 0 });
-      assert.equal(sends()[0].url, 'https://fcm.googleapis.com/v1/projects/demo-project-json/messages:send');
+      assert.equal(sends()[0].url, 'https://fcm.googleapis.com/v1/projects/velsagro-56f61/messages:send');
 
       process.env.FCM_SERVICE_ACCOUNT_JSON = Buffer.from(inlinePayload, 'utf8').toString('base64');
       assert.deepEqual(await sendToCustomer(7, message), { configured: true, sent: 1, failed: 0, removed: 0 });

@@ -53,6 +53,10 @@ async function serviceAccount() {
     account.private_key = String(account.private_key).replace(/\\n/g, '\n');
     cache = { source: sourceKey, account };
   }
+  const projectId = process.env.FCM_PROJECT_ID?.trim() || 'velsagro-56f61';
+  if (cache.account.project_id !== projectId) {
+    throw new Error('Firebase service account does not match the configured mobile project');
+  }
   return cache.account;
 }
 
