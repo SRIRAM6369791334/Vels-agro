@@ -340,6 +340,22 @@ describe('my account', () => {
     assert.equal(tables.customerDevice.length, 1);
   });
 
+  it('accepts a concurrent token insert only for the same session', async (t) => {
+    const upsert = prisma.customerDevice.upsert;
+    t.mock.method(prisma.customerDevice, 'upsert', async (args) => {
+      await upsert(args);
+      throw Object.assign(new Error('duplicate'), { code: 'P2002' });
+    });
+    const body = { pushToken: 'fcm_race' };
+    assert.equal((await call('PUT', '/devices', { token, body })).status, 200);
+    const row = tables.customerDevice.find(d => d.pushToken === body.pushToken);
+    row.sessionId = 'different';
+    prisma.customerDevice.upsert.mock.mockImplementation(async () => {
+      throw Object.assign(new Error('duplicate'), { code: 'P2002' });
+    });
+    assert.equal((await call('PUT', '/devices', { token, body })).status, 409);
+  });
+
   it('keeps exactly one default address and repeats safely', async () => {
     const add = (key, extra) => call('POST', '/addresses', { token, body: address(extra), headers: { 'Idempotency-Key': key } });
     assert.equal((await call('POST', '/addresses', { token, body: address() })).status, 422);

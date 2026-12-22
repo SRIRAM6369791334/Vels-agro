@@ -71,12 +71,23 @@ export async function updateProfile(customerId, changes) {
 
 export async function registerDevice(customerId, { pushToken, appVersion }, sessionId) {
   const data = { customerId, sessionId, appVersion: appVersion ?? null, isActive: true };
-  await getPrisma().customerDevice.upsert({
-    where: { pushToken },
-    create: { pushToken, ...data },
-    update: data,
-  });
-  void deliverWelcome(getPrisma(), customerId, sessionId, pushToken);
+  const db = getPrisma();
+  try {
+    await db.customerDevice.upsert({
+      where: { pushToken },
+      create: { pushToken, ...data },
+      update: data,
+    });
+  } catch (error) {
+    // Concurrent first registrations can both try INSERT on MySQL.
+    // Only accept a winning insert for this same active login.
+    if (error.code !== 'P2002' || !sessionId) throw error;
+    const existing = await db.customerDevice.findFirst({
+      where: { pushToken, customerId, sessionId, isActive: true }, select: { id: true },
+    });
+    if (!existing) throw error;
+  }
+  void deliverWelcome(db, customerId, sessionId, pushToken);
   return null;
 }
 
