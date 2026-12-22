@@ -30,7 +30,7 @@ Object.assign(process.env, {
   OTP_HASH_SECRET: 'test-otp-secret',
 });
 
-const { deliverWelcome, pushStored } = await import('../src/services/notificationService.js');
+const { deliverWelcome, pushStored, listNotifications } = await import('../src/services/notificationService.js');
 const { setPrismaClient } = await import('../src/config/prismaClient.js');
 const { default: app } = await import('../src/app.js');
 const { sendToCustomer, setPushTransport } = await import('../src/services/pushService.js');
@@ -178,6 +178,10 @@ describe('push notifications', () => {
     assert.equal(sends().length, 1);
     assert.equal(JSON.parse(sends()[0].options.body).message.token, 'device-two');
     assert.equal(row.welcomeState, 'ACCEPTED');
+    const { message } = JSON.parse(sends()[0].options.body);
+    assert.equal(message.data.deepLink, 'velsagro://notifications');
+    assert.equal(message.android.notification.tag, 'welcome-31');
+    assert.equal(message.android.notification.sound, 'default');
     assert.equal(row.welcomeSessionId, 'new-login');
     assert.ok(row.welcomeAcceptedAt);
   });
@@ -214,9 +218,25 @@ describe('push notifications', () => {
     await pushStored({ id: 4n, customerId: 7n, type: 'PAYMENT', referenceType: 'ORDER',
       referenceId: 42n, title: 'Payment received', body: 'Order paid' }, db);
     assert.deepEqual(JSON.parse(sends()[0].options.body).message.data, {
-      notificationId: '4', type: 'PAYMENT', kind: 'payment', referenceType: 'ORDER',
+      notificationId: '4', deepLink: 'velsagro://orders/42', type: 'PAYMENT', kind: 'payment', referenceType: 'ORDER',
       referenceId: '42', orderId: '42', orderNumber: 'VA-42',
     });
+  });
+
+  it('uses the same destinations for phone pushes and inbox entries', async () => {
+    const rows = ['ACCOUNT', 'STOCK', 'ORDER'].map((type, i) => ({
+      id: BigInt(i + 1), customerId: 7n, type, title: type, body: 'Update', createdAt: new Date(),
+      referenceType: [null, 'PRODUCT', 'ORDER'][i], referenceId: [null, 32n, 42n][i],
+    }));
+    const db = {
+      customerNotification: { count: async () => rows.length, findMany: async () => rows },
+      customerNotificationPreference: { findUnique: async () => null },
+      order: { findFirst: async () => ({ orderNumber: 'VA-42' }) },
+    };
+    const { items } = await listNotifications(7n, {}, db);
+    assert.deepEqual(items.map(x => x.deepLink), ['velsagro://notifications', 'velsagro://products/32', 'velsagro://orders/42']);
+    for (const row of rows) await pushStored(row, db);
+    assert.deepEqual(sends().map(x => JSON.parse(x.options.body).message.data.deepLink), items.map(x => x.deepLink));
   });
 
   it('signs in with a signed assertion and sends string data', async () => {

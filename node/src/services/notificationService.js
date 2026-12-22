@@ -25,9 +25,18 @@ const DEFAULT_PREFS = { orderUpdates: true, offers: true, stockAlerts: true, acc
 // The app knows 5 kinds (NotificationKind: order, payment, shipment, offer, account).
 const APP_KIND = { ORDER: 'order', PAYMENT: 'payment', SHIPMENT: 'shipment', OFFER: 'offer', STOCK: 'offer', ACCOUNT: 'account' };
 
+function notificationLink(n) {
+  if (n.referenceId != null) {
+    if (n.referenceType === 'ORDER') return `velsagro://orders/${n.referenceId}`;
+    if (n.referenceType === 'PRODUCT') return `velsagro://products/${n.referenceId}`;
+  }
+  return 'velsagro://notifications';
+}
+
 function serialize(n) {
   return {
     id: Number(n.id),
+    deepLink: notificationLink(n),
     type: n.type,
     kind: APP_KIND[n.type] ?? 'account',
     orderId: n.referenceType === 'ORDER' && n.referenceId != null ? Number(n.referenceId) : null,
@@ -90,6 +99,7 @@ export async function pushStored(notification, prisma = getPrisma(), pushToken) 
       body: notification.body,
       data: {
         notificationId: notification.id,
+        deepLink: notificationLink(notification),
         type: notification.type,
         kind: APP_KIND[notification.type] ?? 'account',
         ...(order && { orderNumber: order.orderNumber, orderId: notification.referenceId }),

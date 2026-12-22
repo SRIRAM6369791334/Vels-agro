@@ -101,7 +101,16 @@ async function sendToToken(deviceToken, { title, body, data, welcome }) {
     token: deviceToken,
     notification: { title, body },
     ...(data && { data: stringValues(data) }),
-    android: { priority: 'HIGH', ...(welcome && { notification: { tag: 'welcome-' + data.notificationId } }) },
+    android: {
+      priority: 'HIGH',
+      notification: {
+        sound: 'default',
+        notification_priority: 'PRIORITY_HIGH',
+        ...(data?.notificationId != null && {
+          tag: (welcome ? 'welcome-' : 'notification-') + data.notificationId,
+        }),
+      },
+    },
   };
 
   let renewed = false;
