@@ -5,7 +5,7 @@ import env from './src/config/env.js';
 import { initDB, closePool } from './src/config/db.js';
 import { seedSuperadmin } from './src/config/seedSuperadmin.js';
 import { disconnectPrisma } from './src/config/prismaClient.js';
-import { productionWarnings } from './src/config/customerEnv.js';
+import customerEnv, { productionWarnings } from './src/config/customerEnv.js';
 import { startUnpaidOrderSweeper } from './src/services/orderService.js';
 import { startWelcomeWorker } from './src/services/notificationService.js';
 
@@ -24,6 +24,7 @@ async function startServer() {
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Server running on http://0.0.0.0:${PORT} [${env.NODE_ENV}]`);
     if (env.isProduction) {
+      if (customerEnv.emailOnly) console.info('Customer OTP: email only. SMS and development codes disabled.');
       productionWarnings().forEach((warning) => console.warn(`⚠️ Customer API: ${warning}`));
     }
   });

@@ -32,6 +32,7 @@ Object.assign(process.env, {
   MAIL_ENCRYPTION: 'tls',
 });
 
+const { default: customerEnv } = await import('../src/config/customerEnv.js');
 const { setPrismaClient } = await import('../src/config/prismaClient.js');
 const { setMailSender, sendOtpEmail } = await import('../src/services/mailService.js');
 const { setSmsSender } = await import('../src/services/smsService.js');
@@ -189,6 +190,23 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
 
   beforeEach(() => {
     installMocks();
+  });
+
+  it('disables console SMS and testing codes in production before issuing or accepting an OTP', async () => {
+    const previous = customerEnv.isProduction;
+    try {
+      customerEnv.isProduction = true;
+      assert.equal(customerEnv.devDefaultOtp, null);
+      const mobile = '+919800000001';
+      for (const [path, body] of [['request', { mobile }], ['verify', { mobile, otp: '1234' }]]) {
+        const response = await call('POST', '/auth/otp/' + path, { body });
+        assert.equal(response.status, 422);
+        assert.match(response.message, /email verification/);
+      }
+      assert.equal(sentSms.length, 0);
+    } finally {
+      customerEnv.isProduction = previous;
+    }
   });
 
   it('registers via email OTP, sends random 4-digit code to inbox, re-logins via email, and deletes via email OTP', async () => {

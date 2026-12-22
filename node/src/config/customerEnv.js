@@ -36,6 +36,9 @@ const customerEnv = {
   get smsProvider() {
     return process.env.SMS_PROVIDER?.trim() || 'none';
   },
+  get emailOnly() {
+    return this.isProduction && ['none', 'console'].includes(this.smsProvider.toLowerCase());
+  },
   get devDefaultOtp() {
     if (this.isProduction) {
       return null;
@@ -166,10 +169,7 @@ export function productionWarnings() {
   if (token && token === otp) {
     warnings.push('CUSTOMER_JWT_SECRET and OTP_HASH_SECRET must be different');
   }
-  if (customerEnv.smsProvider === 'none' || customerEnv.smsProvider === 'console') {
-    warnings.push('No real SMS provider: SMS OTP login will use console/dev OTP');
-  }
-  if (!customerEnv.mail.isConfigured && customerEnv.mail.mailer !== 'console') {
+  if (!customerEnv.mail.isConfigured) {
     warnings.push('Email mail provider (MAIL_MAILER=emailjs, gmail_api, gas, brevo, resend, or smtp) is not fully configured: email OTP delivery will fail');
   }
   if (customerEnv.devDefaultOtp) {

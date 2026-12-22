@@ -20,6 +20,11 @@ const publicCustomer = (customer) => ({ id: Number(customer.id), fullName: custo
 
 function resolveChannel(input) {
   const ch = input?.channel ?? (!input?.mobile && input?.email ? 'email' : 'sms');
+  if (customerEnv.emailOnly && ch.toUpperCase() !== 'EMAIL') {
+    throw new ApiError('VALIDATION_FAILED', [
+      { field: 'channel', message: 'Choose email for OTP verification' },
+    ], null, 'SMS is unavailable. Use email verification instead.');
+  }
   return ch.toUpperCase() === 'EMAIL' ? 'EMAIL' : 'SMS';
 }
 
@@ -130,7 +135,7 @@ export async function requestOtp(input, ip, pending = null) {
 export async function consumeOtp(targetInput, otp) {
   const opts =
     typeof targetInput === 'string'
-      ? { channel: 'SMS', mobile: targetInput }
+      ? { channel: resolveChannel({ mobile: targetInput }), mobile: targetInput }
       : {
           channel: resolveChannel(targetInput),
           mobile: targetInput?.mobile ?? null,
