@@ -1,0 +1,8 @@
+    ok 1 - creates product under Brand -> Category -> Subcategory, manages 1:1 gallery images & stock, and serves public catalog
+    ok 2 - rejects hierarchy mismatch (subcategory under wrong category) and sellingPrice > mrp with 422
+ok 1 - Direct Products (No Variants) HTTP APIs
+# tests 2
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0

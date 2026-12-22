@@ -1,0 +1,8 @@
+ok 1 - isDbBusyError detects Prisma pool / transaction busy errors
+ok 2 - busy database answers 503 SERVICE_BUSY with Retry-After instead of 500
+ok 3 - other unknown errors still answer 500 INTERNAL_ERROR
+# tests 3
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0

@@ -1,0 +1,15 @@
+    ok 1 - disables console SMS and testing codes in production before issuing or accepting an OTP
+    ok 2 - registers via email OTP, sends random 4-digit code to inbox, re-logins via email, and deletes via email OTP
+    ok 3 - supports Create Account with both mobile and email when channel is email
+    ok 4 - asks unregistered email login to register first and validates channel fields
+    ok 5 - sends OTP email over HTTPS via Resend API when MAIL_MAILER=resend
+    ok 6 - sends OTP email over HTTPS via Brevo API v3 when MAIL_MAILER=brevo
+    ok 7 - sends OTP email via Google Apps Script HTTPS webhook when MAIL_MAILER=gas
+    ok 8 - sends OTP email via Official Gmail REST API (OAuth2 HTTPS) when MAIL_MAILER=gmail_api
+    ok 9 - sends OTP email via EmailJS HTTPS REST API when MAIL_MAILER=emailjs
+ok 1 - Customer Email OTP Auth (Login & Register)
+# tests 9
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0

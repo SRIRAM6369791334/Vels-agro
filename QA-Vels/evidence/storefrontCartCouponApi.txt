@@ -1,0 +1,9 @@
+    ok 1 - returns live productCount on Brands/Categories and serves combined Storefront Home feed
+    ok 2 - requires authenticated customer for cart, wishlist & coupon validation and rejects removed guest-session route
+    ok 3 - supports Admin Coupons CRUD with duplicate-code guard & soft delete
+ok 1 - Storefront Home, Cart, Wishlist, Guest Merge & Coupons APIs
+# tests 3
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0

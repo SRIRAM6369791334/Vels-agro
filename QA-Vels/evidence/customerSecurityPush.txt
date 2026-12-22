@@ -1,0 +1,26 @@
+    ok 1 - enforces deny-by-default 401 with request id and no-store on unknown customer URLs without a token
+    ok 2 - replaces an unsafe request id
+    ok 3 - is not limited by the shared admin limit
+    ok 4 - rejects broken and oversized JSON in the customer error shape
+    ok 5 - allows the idempotency header from browsers
+    ok 6 - accepts only tokens issued for the customer app
+ok 1 - customer API protection
+    ok 1 - claims a welcome once on the phone registering that session
+    ok 2 - retries a rejected welcome after backoff and stops after acceptance
+    ok 3 - does not replay a welcome if the FCM response was lost
+    ok 4 - includes the Flutter order number, numeric reference and notification kind
+    ok 5 - uses the same destinations for phone pushes and inbox entries
+    ok 6 - signs in with a signed assertion and sends string data
+    ok 7 - turns off a device that is no longer registered
+    ok 8 - keeps the device on other errors
+    ok 9 - retries when Firebase is unavailable and gives up after three tries
+    ok 10 - renews an expired access token once
+    ok 11 - sends nothing to a blocked customer or without configuration, and never throws
+    ok 12 - rejects credentials for a different project before contacting Firebase
+    ok 13 - supports inline FCM_SERVICE_ACCOUNT_JSON (raw JSON and base64-encoded) for Render env vars
+ok 2 - push notifications
+# tests 19
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 0

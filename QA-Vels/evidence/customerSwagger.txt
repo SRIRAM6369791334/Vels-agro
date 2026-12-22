@@ -1,0 +1,9 @@
+    ok 1 - describes exactly the routes of the customer router
+    ok 2 - takes request fields from the validators
+    ok 3 - serves the page and the JSON outside production
+ok 1 - customer Swagger
+# tests 3
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0

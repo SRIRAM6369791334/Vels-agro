@@ -1,0 +1,72 @@
+{
+  "UI-1366-01": [
+    "Pass",
+    "Login fields visible at /login",
+    "evidence/admin.json • UI-1366-01"
+  ],
+  "UI-1366-02": [
+    "Pass",
+    "Empty email invalid, login POST count 0",
+    "evidence/admin.json • UI-1366-02"
+  ],
+  "UI-1366-03": [
+    "Pass",
+    "Malformed email, login POST count 0",
+    "evidence/admin.json • UI-1366-03"
+  ],
+  "UI-1366-04": [
+    "Pass",
+    "password → text → password",
+    "evidence/admin.json • UI-1366-04"
+  ],
+  "UI-1366-05": [
+    "Pass",
+    "[\"light\",\"dark\",\"light\"]",
+    "evidence/admin.json • UI-1366-05"
+  ],
+  "UI-1366-06": [
+    "Pass",
+    "Horizontal overflow 0 px. Login controls checked.",
+    "evidence/admin.json • UI-1366-06"
+  ],
+  "UI-1366-07": [
+    "Pass",
+    "No console errors, page exceptions or HTTP errors observed.",
+    "evidence/admin.json • UI-1366-07"
+  ],
+  "UI-390-01": [
+    "Pass",
+    "Login fields visible at /login",
+    "evidence/admin.json • UI-390-01"
+  ],
+  "UI-390-02": [
+    "Pass",
+    "Empty email invalid, login POST count 0",
+    "evidence/admin.json • UI-390-02"
+  ],
+  "UI-390-03": [
+    "Pass",
+    "Malformed email, login POST count 0",
+    "evidence/admin.json • UI-390-03"
+  ],
+  "UI-390-04": [
+    "Pass",
+    "password → text → password",
+    "evidence/admin.json • UI-390-04"
+  ],
+  "UI-390-05": [
+    "Pass",
+    "[\"light\",\"dark\",\"light\"]",
+    "evidence/admin.json • UI-390-05"
+  ],
+  "UI-390-06": [
+    "Pass",
+    "Horizontal overflow 0 px. Login controls checked.",
+    "evidence/admin.json • UI-390-06"
+  ],
+  "UI-390-07": [
+    "Pass",
+    "No console errors, page exceptions or HTTP errors observed.",
+    "evidence/admin.json • UI-390-07"
+  ]
+}

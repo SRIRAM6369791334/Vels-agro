@@ -1,0 +1,14 @@
+    ok 1 - logs in using the DB role and returns standard response keys
+    ok 2 - rejects invalid credentials with 401
+    ok 3 - returns 422 with field errors for invalid payload
+    ok 4 - rotates the refresh session on token refresh
+    ok 5 - protects /auth/me and returns frontend-compatible permissions
+    ok 6 - changes the password and revokes other sessions
+    ok 7 - lists active sessions with the current session marked
+    ok 8 - creates a reset request and resets the password
+ok 1 - portal auth module
+# tests 8
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0

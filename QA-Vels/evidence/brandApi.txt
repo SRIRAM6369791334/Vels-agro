@@ -1,0 +1,8 @@
+    ok 1 - creates brands with 1:1 logos, links categories & subcategories, and serves cascading hierarchy APIs
+    ok 2 - rejects non-1:1 logos with 422 and enforces 409 delete guard while categories are linked
+ok 1 - Brands -> Categories -> Subcategories HTTP APIs
+# tests 2
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0

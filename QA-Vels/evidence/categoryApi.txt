@@ -1,0 +1,14 @@
+    ok 1 - accepts a valid 512x512 (1:1) PNG within 2 MB
+    ok 2 - rejects non-square images (e.g. 600x400)
+    ok 3 - rejects square images smaller than 200x200
+    ok 4 - rejects images larger than 2 MB
+    ok 5 - rejects unsupported MIME types (e.g. image/gif)
+ok 1 - Category 1:1 image validation
+    ok 1 - creates category with 1:1 image, creates subcategories, serves mobile API and streams image
+    ok 2 - rejects non-1:1 category image with 422
+ok 2 - Categories & Subcategories HTTP APIs
+# tests 7
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0

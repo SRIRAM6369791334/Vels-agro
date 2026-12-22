@@ -1,0 +1,14 @@
+    ok 1 - accepts valid 1200x400 PNG within 5 MB
+    ok 2 - rejects images whose dimensions are not 1200x400
+    ok 3 - rejects images larger than 5 MB
+    ok 4 - rejects unsupported MIME types
+    ok 5 - builds canonical deep links for DISCOUNT, COUPON, OFFER, CATEGORY, PRODUCT, DEALER and blocks XSS
+ok 1 - Banner image validation & deep link builder
+    ok 1 - creates, lists, streams image, toggles active/deactive, and soft deletes a banner
+    ok 2 - rejects wrong image dimensions via API with 422
+ok 2 - Banner HTTP APIs
+# tests 7
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0

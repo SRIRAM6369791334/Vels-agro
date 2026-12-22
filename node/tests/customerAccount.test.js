@@ -186,6 +186,7 @@ describe('customer login and registration', () => {
   });
 
   it('sends an OTP, stores only its hash and blocks an immediate resend', async () => {
+    tables.customer.push({ id: 900n, status: 'ACTIVE', mobile: MOBILE });
     const otp = await requestOtp();
     assert.match(otp, /^\d{4}$/);
     assert.notEqual(tables.customerOtp.at(-1).otpHash, otp);
@@ -210,13 +211,16 @@ describe('customer login and registration', () => {
     assert.equal(response.code, 'OTP_EXPIRED');
   });
 
-  it('asks an unregistered number to register, once per OTP', async () => {
-    const otp = await requestOtp();
-    const response = await call('POST', '/auth/otp/verify', { body: { mobile: MOBILE, otp } });
-    assert.deepEqual(response.data, { isNewCustomer: true, registrationRequired: true });
-    assert.equal(tables.customer.length, 0);
-    const again = await call('POST', '/auth/otp/verify', { body: { mobile: MOBILE, otp } });
-    assert.equal(again.code, 'OTP_INVALID');
+  it('rejects blocked and missing accounts before issuing a code', async () => {
+    age();
+    const count = tables.customerOtp.length;
+    tables.customer[0].status = 'BLOCKED';
+    const blocked = await call('POST', '/auth/otp/request', { body: { mobile: MOBILE } });
+    tables.customer.pop();
+    const missing = await call('POST', '/auth/otp/request', { body: { mobile: MOBILE } });
+    assert.equal(blocked.status, 422);
+    assert.equal(missing.status, 422);
+    assert.equal(tables.customerOtp.length, count);
   });
 
   it('checks referral codes', async () => {
@@ -281,14 +285,14 @@ describe('customer login and registration', () => {
     assert.equal(created.referrerPartnerId, null);
   });
 
-  it('does not carry register data into a later login OTP', async () => {
+  it('keeps pending registration intact when a login is rejected', async () => {
     const mobile = '+919800000077';
     age();
     await call('POST', '/auth/register', { body: { fullName: 'Someone Else', mobile, acceptedTerms: true } });
-    const otp = await requestOtp(mobile);
-    const response = await call('POST', '/auth/otp/verify', { body: { mobile, otp } });
-    assert.equal(response.data.registrationRequired, true);
-    assert.equal(tables.customerOtp.some((row) => row.mobile === mobile && row.pendingFullName), false);
+    age();
+    const response = await call('POST', '/auth/otp/request', { body: { mobile } });
+    assert.equal(response.status, 422);
+    assert.equal(tables.customerOtp.at(-1).pendingFullName, 'Someone Else');
   });
 
   it('rotates refresh tokens and revokes the session on late reuse', async () => {

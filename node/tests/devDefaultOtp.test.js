@@ -170,7 +170,7 @@ describe('Customer Auth Default Dev OTP (1234)', () => {
     process.env.DEV_DEFAULT_OTP = 'off';
     const mobile = '+919800000013';
 
-    const req = await call('POST', '/auth/otp/request', { mobile });
+    const req = await call('POST', '/auth/register', { mobile, fullName: 'Test User', acceptedTerms: true });
     assert.equal(req.status, 200);
     assert.equal(req.data.otpLength, 4);
     assert.match(lastSentOtp, /^\d{4}$/);

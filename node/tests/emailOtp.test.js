@@ -246,6 +246,7 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     assert.ok(customers[0].emailVerifiedAt);
 
     // Re-login via Email OTP (auto-detected without explicit channel)
+    customers[0].emailVerifiedAt = null;
     ageOtps();
     const loginReq = await call('POST', '/auth/otp/request', { body: { email } });
     assert.equal(loginReq.status, 200);
@@ -257,6 +258,7 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     });
     assert.equal(loginVerify.status, 200);
     assert.equal(loginVerify.data.isNewCustomer, false);
+    assert.ok(customers[0].emailVerifiedAt);
 
     // Profile fetch works for email-registered customer
     const me = await call('GET', '/me', { token: loginVerify.data.accessToken });
@@ -304,10 +306,8 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     assert.equal(missingEmail.code, 'VALIDATION_FAILED');
 
     const req = await call('POST', '/auth/otp/request', { body: { channel: 'email', email: 'newuser@gmail.com' } });
-    assert.equal(req.status, 200);
-    const verify = await call('POST', '/auth/otp/verify', { body: { email: 'newuser@gmail.com', otp: sentEmails[0].otp } });
-    assert.equal(verify.status, 200);
-    assert.deepEqual(verify.data, { isNewCustomer: true, registrationRequired: true });
+    assert.equal(req.status, 422);
+    assert.equal(sentEmails.length, 0);
     assert.equal(customers.length, 0);
   });
 

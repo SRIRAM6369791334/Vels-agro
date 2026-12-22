@@ -1,0 +1,24 @@
+    ok 1 - rejects a bad mobile and unknown fields
+    ok 2 - sends an OTP, stores only its hash and blocks an immediate resend
+    ok 3 - locks the OTP after five wrong attempts
+    ok 4 - rejects an expired OTP
+    ok 5 - asks an unregistered number to register, once per OTP
+    ok 6 - checks referral codes
+    ok 7 - registers first and creates the account when the OTP is verified
+    ok 8 - accepts 10-digit mobile and empty optional email/referralCode on register
+    ok 9 - does not carry register data into a later login OTP
+    ok 10 - rotates refresh tokens and revokes the session on late reuse
+    ok 11 - logs an existing customer in and out
+ok 1 - customer login and registration
+    ok 1 - shows and updates the profile but never the mobile
+    ok 2 - registers a push token
+    ok 3 - accepts a concurrent token insert only for the same session
+    ok 4 - keeps exactly one default address and repeats safely
+    ok 5 - validates the address and hides other customers records
+    ok 6 - deletes the account after an OTP and removes personal data
+ok 2 - my account
+# tests 17
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0

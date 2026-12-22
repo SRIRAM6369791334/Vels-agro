@@ -73,6 +73,20 @@ export async function requestOtp(input, ip, pending = null) {
       throw new ApiError('OTP_LIMIT', null, wait);
     }
 
+    const existing = channel === 'EMAIL'
+      ? await prisma.customer.findFirst({
+          where: { email, status: { not: 'DELETED' } },
+          orderBy: { id: 'desc' }, select: { status: true },
+        })
+      : await prisma.customer.findUnique({ where: { mobile }, select: { status: true } });
+    // Only the validated registration form can start or replace a registration.
+    if (pending && existing) throw new ApiError('ALREADY_EXISTS');
+    if (!pending && existing?.status !== 'ACTIVE') {
+      const message = 'Login unavailable. Check your details or create an account.';
+      throw new ApiError('VALIDATION_FAILED', [
+        { field: channel === 'EMAIL' ? 'email' : 'mobile', message },
+      ], null, message);
+    }
     const useDevOtp =
       channel === 'SMS'
         ? customerEnv.devDefaultOtp
@@ -83,12 +97,7 @@ export async function requestOtp(input, ip, pending = null) {
       useDevOtp ||
       String(randomInt(0, 10 ** customerEnv.otpLength)).padStart(customerEnv.otpLength, '0');
 
-    const existing =
-      channel === 'EMAIL'
-        ? await prisma.customer.findFirst({ where: { email, status: { not: 'DELETED' } }, select: { id: true } })
-        : await prisma.customer.findUnique({ where: { mobile }, select: { id: true } });
-
-    const purpose = existing ? 'LOGIN' : 'REGISTER';
+    const purpose = pending ? 'REGISTER' : 'LOGIN';
     const row = await prisma.$transaction(async (tx) => {
       await tx.customerOtp.updateMany({
         where: { ...targetFilter, consumedAt: null },
@@ -223,8 +232,15 @@ export async function verifyOtp(input) {
       : await prisma.customer.findUnique({ where: { mobile } });
 
   if (customer) {
+    if (row.purpose !== 'LOGIN') throw new ApiError('OTP_INVALID');
     if (customer.status !== 'ACTIVE') {
       throw new ApiError('ACCOUNT_BLOCKED');
+    }
+    if (channel === 'EMAIL' && !customer.emailVerifiedAt) {
+      await prisma.customer.update({
+        where: { id: customer.id, email, status: 'ACTIVE' },
+        data: { emailVerifiedAt: new Date() },
+      });
     }
     const authRes = await signedIn(prisma, customer, deviceLabel, false);
     if (guestSessionId) {
@@ -233,12 +249,10 @@ export async function verifyOtp(input) {
     }
     return authRes;
   }
-  if (!row.pendingFullName) {
-    return { isNewCustomer: true, registrationRequired: true };
-  }
+  if (row.purpose !== 'REGISTER' || !row.pendingFullName) throw new ApiError('OTP_INVALID');
 
-  const resolvedMobile = mobile ?? row.pendingMobile ?? null;
-  const resolvedEmail = email ?? row.pendingEmail ?? null;
+  const resolvedMobile = row.pendingMobile ?? null;
+  const resolvedEmail = row.pendingEmail ?? null;
   const now = new Date();
 
   const result = await prisma.$transaction(async (tx) => {

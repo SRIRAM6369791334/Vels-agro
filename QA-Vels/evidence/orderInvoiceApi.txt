@@ -1,0 +1,9 @@
+    ok 1 - completes ONLINE checkout quote -> place order -> payment verify -> intra-state CGST+SGST invoice & public tracking
+    ok 2 - places COD order (inter-state IGST), allows admin shipping & delivery, and restores stock/coupon on customer cancel
+    ok 3 - supports payment retry and signed Razorpay payment.captured webhook
+ok 1 - Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs
+# tests 3
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0

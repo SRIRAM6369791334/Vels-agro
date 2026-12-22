@@ -1,0 +1,14 @@
+    ok 1 - loads dealership details with frontend-compatible keys
+    ok 2 - saves dealership profile changes and uppercases GSTIN
+    ok 3 - decrypts the account number when loading settlement settings
+    ok 4 - encrypts account number and normalises IFSC on save
+    ok 5 - allows mechanics to read but not write dealership settings
+    ok 6 - lists sales targets scoped to the current user
+    ok 7 - upserts a sales target with a numeric amount
+    ok 8 - returns 422 with field errors for an invalid settlement payload
+ok 1 - portal dealership and settlement module
+# tests 8
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
