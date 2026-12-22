@@ -61,6 +61,7 @@ export async function createNotification(db, customerId, { type, title, body, re
       customerId: BigInt(customerId),
       type,
       welcomeSessionId,
+      ...(welcomeSessionId && { welcomeState: 'PENDING', welcomeDueAt: new Date(Date.now() + 60_000) }),
       title: String(title).slice(0, 150),
       body: String(body).slice(0, 500),
       referenceType,
@@ -84,6 +85,7 @@ export async function pushStored(notification, prisma = getPrisma(), pushToken) 
         })
       : null;
     return await sendToCustomer(notification.customerId, {
+      welcome: notification.welcomeSessionId,
       title: notification.title,
       body: notification.body,
       data: {
@@ -115,20 +117,85 @@ export async function storeWelcome(db, customerId, welcomeSessionId, isNew) {
   }
 }
 
+const WINDOW_MS = 15 * 60_000;
+const MAX_ATTEMPTS = 5;
+
 export async function deliverWelcome(db, customerId, sessionId, pushToken) {
-  if (!sessionId) return;
+  if (!sessionId || !pushToken) return;
   try {
+    const now = new Date();
     const where = { customerId, welcomeSessionId: sessionId, type: 'ACCOUNT', readAt: null,
-      createdAt: { gte: new Date(Date.now() - 15 * 60 * 1000) } };
+      createdAt: { gte: new Date(now.getTime() - WINDOW_MS) },
+      OR: [{ welcomeState: 'PENDING' }, { welcomeState: 'RETRY', welcomeDueAt: { lte: now } }] };
     const row = await db.customerNotification.findFirst({ where });
     if (!row) return;
-    const claim = await db.customerNotification.updateMany({
-      where: { ...where, id: row.id }, data: { welcomeSessionId: null },
+    const session = await db.customerSession.findFirst({
+      where: { id: sessionId, customerId, revokedAt: null, expiresAt: { gt: now } }, select: { id: true },
     });
-    if (claim.count) await pushStored(row, db, pushToken);
+    if (!session) return;
+    const attempt = row.welcomeAttempts + 1;
+    // Only the winner may submit to FCM. Never release a claim on an ambiguous response.
+    const claim = await db.customerNotification.updateMany({
+      where: { ...where, id: row.id, welcomeAttempts: row.welcomeAttempts },
+      data: { welcomeState: 'SENDING', welcomeAttempts: attempt, welcomeDueAt: new Date(Date.now() + 180_000) },
+    });
+    if (!claim.count) return;
+    const result = await pushStored(row, db, pushToken);
+    const delay = Math.max(60_000 * 2 ** (attempt - 1), result.retryMs || 0);
+    const retry = attempt < MAX_ATTEMPTS && Date.now() + delay < row.createdAt.getTime() + WINDOW_MS;
+    let state = retry ? 'RETRY' : 'FAILED';
+    if (result.sent) state = 'ACCEPTED';
+    else if (result.unknown) state = 'UNKNOWN';
+    else if (result.skipped) state = 'SKIPPED';
+    await db.customerNotification.updateMany({
+      where: { id: row.id, welcomeState: 'SENDING', welcomeAttempts: attempt },
+      data: { welcomeState: state, welcomeDueAt: state === 'RETRY' ? new Date(Date.now() + delay) : null,
+        welcomeAcceptedAt: result.sent ? new Date() : null },
+    });
+    console.info('[welcome]', String(row.id), state, 'attempt', attempt);
   } catch (err) {
     console.warn('[notifications] Welcome push failed', err.code || err.name);
   }
+}
+
+export async function retryWelcomes(db) {
+  const now = new Date();
+  const rows = await db.customerNotification.findMany({
+    where: { welcomeState: { in: ['PENDING', 'RETRY', 'SENDING'] }, welcomeDueAt: { lte: now } },
+    orderBy: { welcomeDueAt: 'asc' }, take: 50,
+  });
+  for (const row of rows) {
+    const { id, customerId, welcomeSessionId: sessionId, welcomeState, welcomeDueAt } = row;
+    const where = { id, welcomeState, welcomeDueAt };
+    if (welcomeState === 'SENDING' || row.readAt || !sessionId || Date.now() - row.createdAt.getTime() >= WINDOW_MS) {
+      await db.customerNotification.updateMany({ where,
+        data: { welcomeState: welcomeState === 'SENDING' ? 'UNKNOWN' : 'EXPIRED', welcomeDueAt: null } });
+      continue;
+    }
+    const device = await db.customerDevice.findFirst({
+      where: { customerId, sessionId, isActive: true }, orderBy: { updatedAt: 'desc' }, select: { pushToken: true },
+    });
+    if (device) await deliverWelcome(db, customerId, sessionId, device.pushToken);
+    // Defer rows still waiting for device registration or an active session.
+    await db.customerNotification.updateMany({ where, data: { welcomeDueAt: new Date(Date.now() + 60_000) } });
+  }
+}
+
+export function startWelcomeWorker() {
+  let running = false;
+  const timer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      await retryWelcomes(getPrisma());
+    } catch (err) {
+      console.warn('[welcome] Retry scan failed', err.code || err.name);
+    } finally {
+      running = false;
+    }
+  }, 30_000);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /** Store + push in one call, for code that is not inside a transaction. */

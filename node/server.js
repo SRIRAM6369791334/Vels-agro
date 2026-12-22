@@ -7,6 +7,7 @@ import { seedSuperadmin } from './src/config/seedSuperadmin.js';
 import { disconnectPrisma } from './src/config/prismaClient.js';
 import { productionWarnings } from './src/config/customerEnv.js';
 import { startUnpaidOrderSweeper } from './src/services/orderService.js';
+import { startWelcomeWorker } from './src/services/notificationService.js';
 
 const PORT = env.PORT;
 
@@ -29,6 +30,7 @@ async function startServer() {
 
   // Unpaid online orders give their stock back after the payment window (every minute).
   const stopSweeper = dbConnected ? startUnpaidOrderSweeper() : () => {};
+  const stopWelcome = dbConnected ? startWelcomeWorker() : () => {};
 
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
@@ -46,6 +48,7 @@ async function startServer() {
     forceTimer.unref();
 
     stopSweeper();
+    stopWelcome();
     server.close(async () => {
       clearTimeout(forceTimer);
       console.log('HTTP Server closed.');

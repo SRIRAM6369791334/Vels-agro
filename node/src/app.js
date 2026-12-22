@@ -206,7 +206,7 @@ app.get('/api/health', async (req, res) => {
   try {
     conn = await pool.getConnection();
     // Verify the mobile schema without reading any customer rows.
-    await conn.query('SELECT session_id FROM customer_devices WHERE 1=0 UNION ALL SELECT welcome_session_id FROM customer_notifications WHERE 1=0');
+    await conn.query('SELECT d.session_id, n.welcome_session_id, n.welcome_state, n.welcome_attempts, n.welcome_due_at, n.welcome_accepted_at FROM customer_devices d CROSS JOIN customer_notifications n WHERE 1=0');
     dbStatus = 'connected';
     healthy = true;
   } catch (err) {

@@ -136,7 +136,9 @@ describe('push notifications', () => {
       fetchImpl: async (url, options) => {
         calls.push({ url, options });
         if (url.includes('oauth2')) return reply(200, { access_token: 'access', expires_in: 3600 });
-        return replies.shift() ?? reply(200, { name: 'projects/velsagro-56f61/messages/1' });
+        const next = replies.shift();
+        if (next instanceof Error) throw next;
+        return next ?? reply(200, { name: 'projects/velsagro-56f61/messages/1' });
       },
     });
   });
@@ -144,27 +146,64 @@ describe('push notifications', () => {
   const message = { title: 'Offer', body: 'New offer', data: { offerId: 5 } };
   const sends = () => calls.filter((call) => call.url.includes('fcm'));
 
-  it('claims a welcome once on the phone registering that session', async () => {
+  function welcomeFixture() {
     devices.push({ id: 2n, customerId: 7n, pushToken: 'device-two', isActive: true });
-    const row = { id: 31n, customerId: 7n, type: 'ACCOUNT', title: 'Welcome back!', body: 'Signed in' };
-    let pending = 'new-login';
+    const row = { id: 31n, customerId: 7n, type: 'ACCOUNT', title: 'Welcome back!', body: 'Signed in',
+      createdAt: new Date(), welcomeState: 'PENDING', welcomeSessionId: 'new-login', welcomeAttempts: 0 };
+    const eligible = where => where.welcomeSessionId === row.welcomeSessionId &&
+      where.OR.some(part => part.welcomeState === row.welcomeState &&
+        (!part.welcomeDueAt || row.welcomeDueAt <= part.welcomeDueAt.lte));
     const db = {
+      customerSession: { findFirst: async () => ({ id: 'new-login' }) },
       customerNotificationPreference: { findUnique: async () => null },
       customerNotification: {
-        findFirst: async ({ where }) => where.welcomeSessionId === pending ? row : null,
+        findFirst: async ({ where }) => eligible(where) ? { ...row } : null,
         updateMany: async ({ where, data }) => {
-          if (where.welcomeSessionId !== pending) return { count: 0 };
-          pending = data.welcomeSessionId;
+          if (where.welcomeAttempts !== row.welcomeAttempts ||
+              !(where.OR ? eligible(where) : where.welcomeState === row.welcomeState)) return { count: 0 };
+          Object.assign(row, data);
           return { count: 1 };
         },
       },
     };
-    await deliverWelcome(db, 7n, 'old-login', 'device-one');
     const register = () => deliverWelcome(db, 7n, 'new-login', 'device-two');
+    return { db, row, register };
+  }
+
+  it('claims a welcome once on the phone registering that session', async () => {
+    const { db, register, row } = welcomeFixture();
+    await deliverWelcome(db, 7n, 'old-login', 'device-one');
     await Promise.all([register(), register()]);
     await register();
     assert.equal(sends().length, 1);
     assert.equal(JSON.parse(sends()[0].options.body).message.token, 'device-two');
+    assert.equal(row.welcomeState, 'ACCEPTED');
+    assert.equal(row.welcomeSessionId, 'new-login');
+    assert.ok(row.welcomeAcceptedAt);
+  });
+
+  it('retries a rejected welcome after backoff and stops after acceptance', async () => {
+    const { row, register } = welcomeFixture();
+    replies.push(fcmError(403, 'PERMISSION_DENIED'));
+    await register();
+    assert.equal(row.welcomeState, 'RETRY');
+    await register();
+    assert.equal(sends().length, 1);
+    row.welcomeDueAt = new Date(0);
+    await Promise.all([register(), register()]);
+    await register();
+    assert.equal(sends().length, 2);
+    assert.equal(row.welcomeState, 'ACCEPTED');
+    assert.equal(row.welcomeAttempts, 2);
+  });
+
+  it('does not replay a welcome if the FCM response was lost', async () => {
+    const { row, register } = welcomeFixture();
+    replies.push(new Error('lost response'));
+    await register();
+    await register();
+    assert.equal(row.welcomeState, 'UNKNOWN');
+    assert.equal(sends().length, 1);
   });
 
   it('includes the Flutter order number, numeric reference and notification kind', async () => {

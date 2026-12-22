@@ -94,24 +94,32 @@ async function accessToken() {
 const stringValues = (data) =>
   Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value)]));
 
-async function sendToToken(deviceToken, { title, body, data }) {
+async function sendToToken(deviceToken, { title, body, data, welcome }) {
   const account = await serviceAccount();
   const url = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`;
   const message = {
     token: deviceToken,
     notification: { title, body },
     ...(data && { data: stringValues(data) }),
-    android: { priority: 'HIGH' },
+    android: { priority: 'HIGH', ...(welcome && { notification: { tag: 'welcome-' + data.notificationId } }) },
   };
 
   let renewed = false;
   for (let attempt = 1; ; attempt += 1) {
-    const response = await http(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const bearer = await accessToken();
+    let response;
+    try {
+      response = await http(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      // FCM might have accepted the request before the response was lost.
+      if (welcome) return { status: 'unknown' };
+      throw err;
+    }
     if (response.ok) {
       return { status: 'sent' };
     }
@@ -129,6 +137,11 @@ async function sendToToken(deviceToken, { title, body, data }) {
       continue;
     }
     // 429 needs at least a minute, so it is left for a later send instead of waiting here.
+    if (welcome) {
+      const retry = response.headers.get('retry-after');
+      const retryMs = Number.isFinite(Number(retry)) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      return { status: 'failed', code: response.status, retryMs: retryMs || 0 };
+    }
     if ((response.status === 500 || response.status === 503) && attempt < MAX_ATTEMPTS) {
       const asked = Number(response.headers.get('retry-after')) * 1000;
       const wait = asked > 0 ? asked : 1000 * 2 ** (attempt - 1);
@@ -157,18 +170,22 @@ export async function sendToCustomer(customerId, notification, pushToken) {
     if (customer?.status !== 'ACTIVE') {
       return result;
     }
-    const devices = await prisma.customerDevice.findMany({ where: { customerId: customer.id, isActive: true, ...(pushToken && { pushToken }) } });
+    const devices = await prisma.customerDevice.findMany({ where: { customerId: customer.id, isActive: true,
+      ...(pushToken && { pushToken }), ...(notification.welcome && { sessionId: notification.welcome }) } });
 
     for (const device of devices) {
       try {
         const outcome = await sendToToken(device.pushToken, notification);
         if (outcome.status === 'sent') {
           result.sent += 1;
+        } else if (outcome.status === 'unknown') {
+          result.unknown = true;
         } else if (outcome.status === 'unregistered') {
           await prisma.customerDevice.updateMany({ where: { id: device.id }, data: { isActive: false } });
           result.removed += 1;
         } else {
           result.failed += 1;
+          if (notification.welcome) result.retryMs = outcome.retryMs;
           console.error(`Push to device ${device.id} failed: ${outcome.code}`);
         }
       } catch (error) {

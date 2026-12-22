@@ -898,6 +898,10 @@ model ProductReview {
 
 model CustomerNotification {
   welcomeSessionId String? @unique @map("welcome_session_id") @db.Char(36)
+  welcomeState String? @map("welcome_state") @db.VarChar(16)
+  welcomeAttempts Int @default(0) @map("welcome_attempts")
+  welcomeDueAt DateTime? @map("welcome_due_at")
+  welcomeAcceptedAt DateTime? @map("welcome_accepted_at")
   id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   customerId    BigInt    @map("customer_id") @db.UnsignedBigInt
   customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -911,6 +915,7 @@ model CustomerNotification {
 
   @@index([customerId, id])
   @@index([customerId, readAt])
+  @@index([welcomeState, welcomeDueAt], map: "welcome_due_idx")
   @@map("customer_notifications")
 }
 

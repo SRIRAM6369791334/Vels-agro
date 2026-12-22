@@ -37,6 +37,8 @@ function matches(row, where = {}) {
     const value = row[key];
     if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
       if ('gt' in expected) return value > expected.gt;
+      if ('gte' in expected) return value >= expected.gte;
+      if ('lte' in expected) return value <= expected.lte;
       if ('lt' in expected) return value < expected.lt;
       if ('not' in expected) return value !== expected.not;
     }
@@ -112,6 +114,8 @@ const prisma = {
     customer: (row) => tables.customer.find((item) => item.id === row.customerId),
   }),
   customerDevice: model('customerDevice'),
+  customerNotification: model('customerNotification', { readAt: null, welcomeAttempts: 0 }),
+  customerNotificationPreference: model('customerNotificationPreference'),
   customerAddress: model('customerAddress', { deletedAt: null }),
   idempotencyKey: model('idempotencyKey'),
   $transaction: async (work) => work(prisma),
