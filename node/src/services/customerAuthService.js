@@ -237,8 +237,9 @@ async function signedIn(db, customer, deviceLabel, isNewCustomer) {
 
 /** Logs in an existing customer, or creates the account when the OTP was sent by register. */
 export async function verifyOtp(input) {
-  const channel = resolveChannel(input);
   const { mobile, email, otp, deviceLabel, guestSessionId } = input;
+  // Mirror registration when the client resubmits both contacts with its original SMS selection.
+  const channel = customerEnv.emailOnly && email ? 'EMAIL' : resolveChannel(input);
   const row = await consumeOtp({ channel, mobile, email }, otp);
   const prisma = getPrisma();
   const customer =

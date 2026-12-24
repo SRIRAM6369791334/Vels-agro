@@ -205,6 +205,20 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       assert.equal(reg.data.channel, 'email');
       assert.equal(sentEmails.length, 1);
       assert.equal(sentSms.length, 0);
+      const contact = { mobile: '9800000055', email: 'ravi.vels@gmail.com' };
+      const otp = sentEmails[0].otp;
+      const wrong = await call('POST', '/auth/otp/verify', {
+        body: { ...contact, otp: otp === '0000' ? '1111' : '0000' },
+      });
+      assert.equal(wrong.code, 'OTP_INVALID');
+      assert.equal(otps[0].attemptCount, 1);
+      assert.equal(otps[0].consumedAt, null);
+      const retry = await call('POST', '/auth/otp/verify', {
+        body: { ...contact, channel: 'sms', otp },
+      });
+      assert.equal(retry.status, 200, JSON.stringify(retry));
+      assert.ok(customers[0].emailVerifiedAt);
+      assert.equal(customers[0].mobileVerifiedAt, null);
     } finally {
       customerEnv.isProduction = previous;
       process.env.OTP_HASH_SECRET = secret;
