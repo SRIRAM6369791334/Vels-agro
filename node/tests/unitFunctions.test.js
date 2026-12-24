@@ -525,7 +525,7 @@ describe('QA mobile bugfix regression tests', () => {
     clearMachineCache();
   });
 
-  it('getPublicProductDetail backfills related products from categoryId when subcategory has none', async () => {
+  it('getPublicProductDetail backfills related products from categoryId and active catalog up to 6', async () => {
     const main = {
       id: 1n, brandId: 1n, categoryId: 10n, subcategoryId: 100n,
       sku: 'VA-1', name: 'RH Claw', slug: 'rh-claw', mrp: 1450, sellingPrice: 1180, gstRate: 12,
@@ -535,6 +535,7 @@ describe('QA mobile bugfix regression tests', () => {
       subcategory: { id: 100n, name: 'RH Assy Claws', slug: 'rh-assy-claws' },
     };
     const sibling = { ...main, id: 2n, subcategoryId: 101n, sku: 'VA-2', name: 'LH Claw', slug: 'lh-claw' };
+    const otherCat = { ...main, id: 3n, categoryId: 20n, subcategoryId: 200n, sku: 'VA-3', name: 'Arm Case', slug: 'arm-case' };
     const queries = [];
     setPrismaClient({
       product: {
@@ -543,7 +544,7 @@ describe('QA mobile bugfix regression tests', () => {
           queries.push(where);
           if (where.subcategoryId === 100n) return [];
           if (where.categoryId === 10n) return [sibling];
-          return [];
+          return [sibling, otherCat];
         },
       },
     });
@@ -551,11 +552,35 @@ describe('QA mobile bugfix regression tests', () => {
       const res = mockRes();
       await getPublicProductDetail({ params: { slugOrId: '1' } }, res);
       assert.equal(res.statusCode, 200);
-      assert.equal(res.body.data.related.length, 1);
-      assert.equal(res.body.data.related[0].id, 2);
-      assert.equal(queries.length, 2);
+      assert.deepEqual(res.body.data.related.map((p) => p.id), [2, 3]);
+      assert.equal(queries.length, 3);
     } finally {
       setPrismaClient(undefined);
     }
+  });
+
+  it('getAppConfig does not cache fallback nulls when dealership lookup fails', async () => {
+    const { getAppConfig, resetAppConfigCache } = await import('../src/services/appConfigService.js');
+    resetAppConfigCache();
+    let calls = 0;
+    const flakyPrisma = {
+      dealership: {
+        findFirst: async () => {
+          calls += 1;
+          if (calls === 1) throw new Error('transient DB timeout');
+          return { tradeName: 'Vels Agro Hub', hubPhone: '+91 422 261 9000', hubEmail: 'dealership@velsagrohub.in' };
+        },
+      },
+    };
+    const first = await getAppConfig(flakyPrisma);
+    assert.equal(first.support.phone, null);
+    const second = await getAppConfig(flakyPrisma);
+    assert.equal(calls, 2);
+    assert.equal(second.support.phone, '+91 422 261 9000');
+    assert.equal(second.support.email, 'dealership@velsagrohub.in');
+    const third = await getAppConfig(flakyPrisma);
+    assert.equal(calls, 2); // healthy result IS cached
+    assert.equal(third.storeName, 'Vels Agro Hub');
+    resetAppConfigCache();
   });
 });

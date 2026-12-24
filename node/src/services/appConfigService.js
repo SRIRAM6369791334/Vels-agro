@@ -37,9 +37,13 @@ const FAQS = [
 export async function getAppConfig(prisma = getPrisma()) {
   if (cache.value && cache.expiresAt > Date.now()) return cache.value;
 
+  let dbFailed = false;
   const dealership =
     typeof prisma.dealership?.findFirst === 'function'
-      ? await prisma.dealership.findFirst({ select: { tradeName: true, hubPhone: true, hubEmail: true } }).catch(() => null)
+      ? await prisma.dealership.findFirst({ select: { tradeName: true, hubPhone: true, hubEmail: true } }).catch(() => {
+          dbFailed = true;
+          return null;
+        })
       : null;
   const env = process.env;
 
@@ -69,7 +73,9 @@ export async function getAppConfig(prisma = getPrisma()) {
     },
     faqs: FAQS,
   };
-  cache = { value, expiresAt: Date.now() + TTL_MS };
+  if (!dbFailed) {
+    cache = { value, expiresAt: Date.now() + TTL_MS };
+  }
   return value;
 }
 

@@ -1036,7 +1036,7 @@ export async function getPublicProductDetail(req, res) {
         });
         appendUnique(sameCategory);
       }
-      if (relatedRows.length === 0) {
+      if (relatedRows.length < 6) {
         const fallback = await prisma.product.findMany({
           where: baseRelatedWhere,
           select: productMetadataSelect,
