@@ -319,12 +319,35 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     });
     assert.equal(reg.status, 200);
     assert.equal(sentEmails.length, 1);
-    assert.equal(sentSms[0].otp, '1234');
-    const verified = await call('POST', '/auth/otp/verify', { body: { mobile, otp: '1234' } });
+    assert.equal(sentSms[0].otp, sentEmails[0].otp);
+    const verified = await call('POST', '/auth/otp/verify', { body: { mobile, otp: sentEmails[0].otp } });
     assert.equal(verified.status, 200);
     assert.equal(customers[0].emailVerifiedAt, null);
     const replay = await call('POST', '/auth/otp/verify', { body: { email, otp: sentEmails[0].otp } });
     assert.equal(replay.status, 400);
+  });
+
+  it('resends signup after cooldown and only accepts the latest email OTP', async () => {
+    const email = 'ravi.vels@gmail.com';
+    const body = { fullName: 'Ravi Kumar', email, mobile: '9800000055', channel: 'email', acceptedTerms: true };
+    const signup = () => call('POST', '/auth/register', { body });
+    assert.equal((await signup()).status, 200);
+    assert.equal((await signup()).status, 429);
+    assert.equal(sentEmails.length, 1);
+    otps[0].createdAt = new Date(Date.now() - 31000);
+    assert.equal((await call('POST', '/auth/otp/request', { body: { email } })).status, 422);
+    assert.equal((await signup()).status, 200);
+    assert.equal(sentEmails.length, 2);
+    assert.equal(sentSms.length, 2);
+    assert.deepEqual(sentSms.map(x => x.otp), sentEmails.map(x => x.otp));
+    assert.ok(otps[0].consumedAt);
+    assert.equal(otps[0].pendingFullName, null);
+    const verify = otp => call('POST', '/auth/otp/verify', { body: { email, otp } });
+    if (sentEmails[0].otp !== sentEmails[1].otp) {
+      assert.equal((await verify(sentEmails[0].otp)).code, 'OTP_INVALID');
+    }
+    assert.equal((await verify(sentEmails[1].otp)).status, 200);
+    assert.equal(customers[0].fullName, body.fullName);
   });
 
   it('supports Create Account with both mobile and email when channel is email', async () => {
@@ -338,7 +361,7 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
       },
     });
     assert.equal(reg.status, 200, JSON.stringify(reg));
-    assert.deepEqual(sentSms, [{ mobile: '+919800000055', otp: '1234' }]);
+    assert.deepEqual(sentSms, [{ mobile: '+919800000055', otp: sentEmails[0].otp }]);
     assert.equal(sentEmails.length, 1);
 
     const verified = await call('POST', '/auth/otp/verify', {

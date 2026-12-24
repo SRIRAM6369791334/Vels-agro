@@ -99,7 +99,7 @@ export async function requestOtp(input, ip, pending = null) {
           ? customerEnv.devDefaultOtp
           : null;
     const otp =
-      useDevOtp ||
+      (!dual && useDevOtp) ||
       String(randomInt(0, 10 ** customerEnv.otpLength)).padStart(customerEnv.otpLength, '0');
 
     const purpose = pending ? 'REGISTER' : 'LOGIN';
@@ -126,7 +126,7 @@ export async function requestOtp(input, ip, pending = null) {
     try {
       const [sent] = await Promise.all([
         channel === 'EMAIL' ? sendOtpEmail(email, otp, purpose) : sendOtpSms(mobile, otp),
-        dual ? sendOtpSms(mobile, customerEnv.devDefaultOtp ?? otp) : null,
+        dual ? sendOtpSms(mobile, otp) : null,
       ]);
       if (sent?.messageId) {
         await prisma.customerOtp.update({ where: { id: row.id }, data: { providerMessageId: sent.messageId } });
@@ -190,10 +190,9 @@ export async function consumeOtp(targetInput, otp) {
   if (consolePhone && (row.purpose !== 'REGISTER' || customerEnv.isProduction || customerEnv.smsProvider !== 'console')) {
     throw new ApiError('OTP_INVALID');
   }
-  const fixed = consolePhone && customerEnv.devDefaultOtp;
-  const expected = fixed ? hashOtp(target, fixed) : row.otpHash;
-  const actual = hashOtp(consolePhone && !fixed ? row.email : target, otp);
-  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(actual))) {
+  // Paired registrations store one hash scoped to the email, even for console verification.
+  const actual = hashOtp(consolePhone ? row.email : target, otp);
+  if (!timingSafeEqual(Buffer.from(row.otpHash), Buffer.from(actual))) {
     throw new ApiError('OTP_INVALID');
   }
 

@@ -1,0 +1,101 @@
+--- a/lib/features/auth/login_screen.dart
++++ b/lib/features/auth/login_screen.dart
+@@ -23,6 +23,7 @@
+   WidgetRef ref,
+   OtpRequest request, {
+   String title = 'Verify OTP',
++  Future<OtpRequest> Function()? onResend,
+ }) {
+   final AuthRepository repo = ref.read(authRepositoryProvider);
+   return Navigator.of(context).push(
+@@ -31,7 +32,7 @@
+           (otpContext) => OtpScreen(
+             title: title,
+             initialRequest: request,
+-            onResend: () => repo.sendOtp(request.channel, request.identifier),
++            onResend: onResend ?? () => repo.sendOtp(request.channel, request.identifier),
+             onVerify: (requestId, otp) async {
+               final AuthSession s = await repo.verifyOtp(requestId, otp);
+               await ref.read(authProvider.notifier).completeSignIn(s);
+--- a/lib/features/auth/register_screen.dart
++++ b/lib/features/auth/register_screen.dart
+@@ -53,17 +53,26 @@
+       _error = null;
+     });
+     try {
+-      final OtpRequest req = await ref
+-          .read(authRepositoryProvider)
+-          .register(
+-            name: _name.text.trim(),
+-            mobile: _mobile.text.trim(),
+-            email: _email.text.trim().toLowerCase(),
+-            referralCode: _referral.text.trim().isEmpty ? null : _referral.text.trim().toUpperCase(),
+-          );
++      final repo = ref.read(authRepositoryProvider);
++      final name = _name.text.trim();
++      final mobile = _mobile.text.trim();
++      final email = _email.text.trim().toLowerCase();
++      final referral = _referral.text.trim().toUpperCase();
++      Future<OtpRequest> submitRegistration() => repo.register(
++        name: name,
++        mobile: mobile,
++        email: email,
++        referralCode: referral.isEmpty ? null : referral,
++      );
++
++      final req = await submitRegistration();
+       if (!mounted) return;
+       setState(() => _loading = false);
+-      await openOtpAndSignIn(context, ref, req, title: 'Verify mobile number');
++      await openOtpAndSignIn(
++        context, ref, req,
++        title: req.channel == OtpChannel.email ? 'Verify email' : 'Verify mobile number',
++        onResend: submitRegistration,
++      );
+     } on AuthException catch (e) {
+       if (mounted) {
+         setState(() {
+--- a/lib/features/auth/otp_screen.dart
++++ b/lib/features/auth/otp_screen.dart
+@@ -33,7 +33,7 @@
+ class _OtpScreenState extends State<OtpScreen> {
+   static const int _length = AuthRepository.otpLength;
+   static const int _maxAttempts = 5;
+-  static const int _maxResends = 3;
++  static const int _maxResends = 2; // Three requests per ten minutes, including signup.
+   static const int _resendSeconds = 30;
+ 
+   final TextEditingController _code = TextEditingController();
+@@ -79,18 +79,19 @@
+   }
+ 
+   Future<void> _resend() async {
+-    if (_resends >= _maxResends) return;
++    if (_loading || _seconds > 0 || _resends >= _maxResends) return;
+     setState(() {
+       _loading = true;
+       _error = null;
+     });
+     try {
+-      _request = await widget.onResend();
++      final next = await widget.onResend();
++      if (!mounted) return;
++      _request = next;
+       _resends++;
+       _attempts = 0;
+       _code.clear();
+-      if (!mounted) return;
+-      showToast(context, 'A new OTP has been sent');
++      showToast(context, 'OTP resent');
+       _startTimer();
+     } on AuthException catch (e) {
+       _error = e.message;
+@@ -142,7 +143,7 @@
+             controller: _code,
+             focusNode: _focus,
+             length: _length,
+-            enabled: !_blocked,
++            enabled: !_blocked && !_loading,
+             hasError: _error != null,
+             onChanged: (v) {
+               setState(() {});
