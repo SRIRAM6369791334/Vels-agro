@@ -204,7 +204,7 @@ export const customerOpenApi = {
           },
         }),
         example: { channel: 'email', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
-        note: 'Only active customers can request login codes. Unknown and inactive targets return 422 without sending a code. For registration and registration resends submit the full form to POST /auth/register. Email-only deployments reject SMS.',
+        note: 'Only active customers can request login codes. Unknown and inactive targets return 422 without sending a code. For registration and registration resends submit the full form to POST /auth/register. In email-only production, send mobile alone for login and resend. The active account must have a verified email. Delivery is by email, and verification accepts that same mobile plus the emailed OTP.',
         errors: ['422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },

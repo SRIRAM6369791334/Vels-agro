@@ -253,6 +253,61 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     }
   });
 
+  it('sends mobile login and resend only to the verified inbox and accepts the newest code once', async () => {
+    const previous = customerEnv.isProduction;
+    try {
+      customerEnv.isProduction = true;
+      const mobile = '+919800000055';
+      const email = 'ravi.vels@gmail.com';
+      customers.push({ id: 100n, fullName: 'Ravi', mobile, email, emailVerifiedAt: new Date(), mobileVerifiedAt: null, status: 'ACTIVE' });
+      const request = body => call('POST', '/auth/otp/request', { body });
+      const verify = otp => call('POST', '/auth/otp/verify', { body: { channel: 'sms', mobile, otp } });
+      const first = await request({ channel: 'sms', mobile, email: 'other@example.com' });
+      assert.equal(first.status, 200, JSON.stringify(first));
+      assert.equal(first.data.channel, 'email');
+      assert.equal(JSON.stringify(first.data).includes(email), false);
+      assert.equal((await request({ mobile })).status, 429);
+      otps[0].createdAt = new Date(Date.now() - 31000);
+      assert.equal((await request({ mobile })).status, 200);
+      assert.deepEqual(sentEmails.map(m => m.email), [email, email]);
+      assert.equal(sentSms.length, 0);
+      assert.ok(otps[0].consumedAt);
+      const latest = sentEmails[1].otp;
+      if (sentEmails[0].otp !== latest) assert.equal((await verify(sentEmails[0].otp)).code, 'OTP_INVALID');
+      const login = await verify(latest);
+      assert.equal(login.status, 200, JSON.stringify(login));
+      assert.equal(login.data.isNewCustomer, false);
+      assert.equal(login.data.customer.id, 100);
+      assert.equal(customers[0].mobileVerifiedAt, null);
+      assert.notEqual((await verify(latest)).status, 200);
+    } finally {
+      customerEnv.isProduction = previous;
+    }
+  });
+
+  it('refuses mobile login for unverified or blocked inboxes and rejects a changed phone binding', async () => {
+    const previous = customerEnv.isProduction;
+    try {
+      customerEnv.isProduction = true;
+      const mobile = '+919800000055';
+      const account = { id: 100n, mobile, email: 'ravi.vels@gmail.com', status: 'ACTIVE', emailVerifiedAt: null };
+      customers.push(account);
+      const request = () => call('POST', '/auth/otp/request', { body: { mobile } });
+      assert.equal((await request()).status, 422);
+      account.emailVerifiedAt = new Date();
+      account.status = 'BLOCKED';
+      assert.equal((await request()).status, 422);
+      assert.equal(sentEmails.length, 0);
+      account.status = 'ACTIVE';
+      assert.equal((await request()).status, 200);
+      account.mobile = '+919800000056';
+      const result = await call('POST', '/auth/otp/verify', { body: { mobile, otp: sentEmails[0].otp } });
+      assert.equal(result.code, 'OTP_INVALID');
+    } finally {
+      customerEnv.isProduction = previous;
+    }
+  });
+
   it('disables console SMS and testing codes in production before issuing or accepting an OTP', async () => {
     const previous = customerEnv.isProduction;
     try {

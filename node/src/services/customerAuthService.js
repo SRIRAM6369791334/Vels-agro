@@ -30,10 +30,23 @@ function resolveChannel(input) {
 
 export async function requestOtp(input, ip, pending = null) {
   const mobile = input.mobile ?? pending?.pendingMobile ?? null;
-  const email = input.email ?? pending?.pendingEmail ?? null;
+  let email = input.email ?? pending?.pendingEmail ?? null;
+  const mobileLogin = Boolean(customerEnv.emailOnly && !pending && mobile && input.channel !== 'email');
+  if (mobileLogin) {
+    // Never let the caller choose the delivery address for a phone lookup.
+    const account = await getPrisma().customer.findUnique({
+      where: { mobile }, select: { status: true, email: true, emailVerifiedAt: true },
+    });
+    if (account?.status !== 'ACTIVE' || !account.emailVerifiedAt || !account.email) {
+      throw new ApiError('VALIDATION_FAILED', [
+        { field: 'mobile', message: 'Mobile login unavailable. Try email verification.' },
+      ], null, 'Mobile login unavailable. Try email verification.');
+    }
+    email = account.email;
+  }
   const dual = Boolean(pending && mobile && email && !customerEnv.isProduction && customerEnv.smsProvider === 'console');
-  const channel = dual ? 'EMAIL' : resolveChannel(input);
-  const paired = dual || Boolean(customerEnv.emailOnly && pending && mobile && email);
+  const channel = dual || mobileLogin ? 'EMAIL' : resolveChannel(input);
+  const paired = mobileLogin || dual || Boolean(customerEnv.emailOnly && pending && mobile && email);
   const target = channel === 'EMAIL' ? email : mobile;
   if (!target) {
     throw new ApiError('VALIDATION_FAILED', [
@@ -41,7 +54,7 @@ export async function requestOtp(input, ip, pending = null) {
     ]);
   }
 
-  // One registration row shares expiry, attempt budget and consumption across both channels.
+  // One OTP row shares expiry, attempt budget and consumption across both channels.
   const targets = paired ? [{ email }, { mobile }] : [channel === 'EMAIL' ? { email } : { mobile }];
   const keys = paired ? [`EMAIL:${email}`, `SMS:${mobile}`] : [`${channel}:${target}`];
   if (keys.some(key => requesting.has(key))) {
@@ -81,7 +94,7 @@ export async function requestOtp(input, ip, pending = null) {
 
     const existing = channel === 'EMAIL'
       ? await prisma.customer.findFirst({
-          where: { email, status: { not: 'DELETED' } },
+          where: mobileLogin ? { email, mobile, emailVerifiedAt: { not: null } } : { email, status: { not: 'DELETED' } },
           orderBy: { id: 'desc' }, select: { status: true },
         })
       : await prisma.customer.findUnique({ where: { mobile }, select: { status: true } });
@@ -241,19 +254,29 @@ async function signedIn(db, customer, deviceLabel, isNewCustomer) {
 export async function verifyOtp(input) {
   const { mobile, otp, deviceLabel, guestSessionId } = input;
   const prisma = getPrisma();
-  // Older apps send only the phone after signup. It identifies the challenge,
-  // but the email remains the only verified contact in email-only deployments.
+  // Mobile identifies the paired challenge. Only the email proves ownership.
   let email = input.email;
   let row;
-  if (customerEnv.emailOnly && mobile && !email) {
-    const signup = await prisma.customerOtp.findFirst({
-      where: { mobile, pendingMobile: mobile, channel: 'EMAIL', purpose: 'REGISTER', consumedAt: null },
+  const byPhone = customerEnv.emailOnly && mobile && !email;
+  if (byPhone) {
+    const challenge = await prisma.customerOtp.findFirst({
+      where: { mobile, channel: 'EMAIL', consumedAt: null },
       orderBy: { id: 'desc' },
     });
-    if (signup?.email && signup.pendingEmail === signup.email) {
-      email = signup.email;
-      row = await consumeChallenge(signup, email, otp);
+    if (!challenge?.email) {
+      throw new ApiError('VALIDATION_FAILED', [
+        { field: 'mobile', message: 'Request a new code or use email verification.' },
+      ], null, 'Request a new code or use email verification.');
     }
+    if (challenge.purpose === 'REGISTER') {
+      if (challenge.pendingMobile !== mobile || challenge.pendingEmail !== challenge.email) {
+        throw new ApiError('OTP_INVALID');
+      }
+    } else if (challenge.purpose !== 'LOGIN') {
+      throw new ApiError('OTP_INVALID');
+    }
+    email = challenge.email;
+    row = await consumeChallenge(challenge, email, otp);
   }
   const channel = customerEnv.emailOnly && email ? 'EMAIL' : resolveChannel(input);
   row ??= await consumeOtp({ channel, mobile, email }, otp);
@@ -264,6 +287,9 @@ export async function verifyOtp(input) {
 
   if (customer) {
     if (row.purpose !== 'LOGIN') throw new ApiError('OTP_INVALID');
+    if (channel === 'EMAIL' && row.mobile && (customer.mobile !== row.mobile || !customer.emailVerifiedAt)) {
+      throw new ApiError('OTP_INVALID');
+    }
     if (customer.status !== 'ACTIVE') {
       throw new ApiError('ACCOUNT_BLOCKED');
     }
