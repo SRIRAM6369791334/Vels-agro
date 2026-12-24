@@ -166,7 +166,7 @@ export const customerOpenApi = {
           },
         }),
         example: { channel: 'email', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
-        note: 'With both contacts in console development mode, emails one random OTP and logs the same code for the phone. Verify once using either channel. To resend, repeat registration with the full form after the cooldown. In email-only production, registration returns channel email when email is provided. Use the returned channel for verification. Accepts 10-digit mobile (`9800000001`) or `+919800000001`. When `channel: "email"`, `mobile` is optional and the OTP is emailed to `email`. `referralCode` is optional. `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
+        note: 'With both contacts in console development mode, emails one random OTP and logs the same code for the phone. Verify once using either channel. To resend, repeat registration with the full form after the cooldown. In email-only production, registration returns channel email when email is provided. Use the returned channel for verification. On email-only deployments, older clients may also submit the original mobile and emailed OTP for a pending signup with both contacts. This verifies only the email. Accepts 10-digit mobile (`9800000001`) or `+919800000001`. When `channel: "email"`, `mobile` is optional and the OTP is emailed to `email`. `referralCode` is optional. `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
         errors: ['409 ALREADY_EXISTS', '422 REFERRAL_INVALID', '422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },

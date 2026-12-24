@@ -33,6 +33,7 @@ export async function requestOtp(input, ip, pending = null) {
   const email = input.email ?? pending?.pendingEmail ?? null;
   const dual = Boolean(pending && mobile && email && !customerEnv.isProduction && customerEnv.smsProvider === 'console');
   const channel = dual ? 'EMAIL' : resolveChannel(input);
+  const paired = dual || Boolean(customerEnv.emailOnly && pending && mobile && email);
   const target = channel === 'EMAIL' ? email : mobile;
   if (!target) {
     throw new ApiError('VALIDATION_FAILED', [
@@ -41,8 +42,8 @@ export async function requestOtp(input, ip, pending = null) {
   }
 
   // One registration row shares expiry, attempt budget and consumption across both channels.
-  const targets = dual ? [{ email }, { mobile }] : [channel === 'EMAIL' ? { email } : { mobile }];
-  const keys = dual ? [`EMAIL:${email}`, `SMS:${mobile}`] : [`${channel}:${target}`];
+  const targets = paired ? [{ email }, { mobile }] : [channel === 'EMAIL' ? { email } : { mobile }];
+  const keys = paired ? [`EMAIL:${email}`, `SMS:${mobile}`] : [`${channel}:${target}`];
   if (keys.some(key => requesting.has(key))) {
     throw new ApiError('OTP_LIMIT');
   }
@@ -111,7 +112,7 @@ export async function requestOtp(input, ip, pending = null) {
       return tx.customerOtp.create({
         data: {
           channel,
-          mobile: dual || channel === 'SMS' ? mobile : null,
+          mobile: paired || channel === 'SMS' ? mobile : null,
           email: channel === 'EMAIL' ? email : null,
           otpHash: hashOtp(target, otp),
           purpose,
@@ -170,9 +171,16 @@ export async function consumeOtp(targetInput, otp) {
     orderBy: { id: 'desc' },
   });
 
-  if (!row) {
+  if (!row) throw new ApiError('OTP_INVALID');
+  const consolePhone = opts.channel === 'SMS' && row.channel === 'EMAIL';
+  if (consolePhone && (row.purpose !== 'REGISTER' || customerEnv.isProduction || customerEnv.smsProvider !== 'console')) {
     throw new ApiError('OTP_INVALID');
   }
+  return consumeChallenge(row, consolePhone ? row.email : target, otp);
+}
+
+async function consumeChallenge(row, target, otp) {
+  const prisma = getPrisma();
   if (row.expiresAt <= new Date()) {
     throw new ApiError('OTP_EXPIRED');
   }
@@ -186,12 +194,7 @@ export async function consumeOtp(targetInput, otp) {
     throw new ApiError('OTP_LIMIT');
   }
 
-  const consolePhone = opts.channel === 'SMS' && row.channel === 'EMAIL';
-  if (consolePhone && (row.purpose !== 'REGISTER' || customerEnv.isProduction || customerEnv.smsProvider !== 'console')) {
-    throw new ApiError('OTP_INVALID');
-  }
-  // Paired registrations store one hash scoped to the email, even for console verification.
-  const actual = hashOtp(consolePhone ? row.email : target, otp);
+  const actual = hashOtp(target, otp);
   if (!timingSafeEqual(Buffer.from(row.otpHash), Buffer.from(actual))) {
     throw new ApiError('OTP_INVALID');
   }
@@ -236,11 +239,24 @@ async function signedIn(db, customer, deviceLabel, isNewCustomer) {
 
 /** Logs in an existing customer, or creates the account when the OTP was sent by register. */
 export async function verifyOtp(input) {
-  const { mobile, email, otp, deviceLabel, guestSessionId } = input;
-  // Mirror registration when the client resubmits both contacts with its original SMS selection.
-  const channel = customerEnv.emailOnly && email ? 'EMAIL' : resolveChannel(input);
-  const row = await consumeOtp({ channel, mobile, email }, otp);
+  const { mobile, otp, deviceLabel, guestSessionId } = input;
   const prisma = getPrisma();
+  // Older apps send only the phone after signup. It identifies the challenge,
+  // but the email remains the only verified contact in email-only deployments.
+  let email = input.email;
+  let row;
+  if (customerEnv.emailOnly && mobile && !email) {
+    const signup = await prisma.customerOtp.findFirst({
+      where: { mobile, pendingMobile: mobile, channel: 'EMAIL', purpose: 'REGISTER', consumedAt: null },
+      orderBy: { id: 'desc' },
+    });
+    if (signup?.email && signup.pendingEmail === signup.email) {
+      email = signup.email;
+      row = await consumeChallenge(signup, email, otp);
+    }
+  }
+  const channel = customerEnv.emailOnly && email ? 'EMAIL' : resolveChannel(input);
+  row ??= await consumeOtp({ channel, mobile, email }, otp);
   const customer =
     channel === 'EMAIL'
       ? await prisma.customer.findFirst({ where: { email, status: { not: 'DELETED' } }, orderBy: { id: 'desc' } })

@@ -225,6 +225,34 @@ describe('Customer Email OTP Auth (Login & Register)', () => {
     }
   });
 
+  it('accepts an emailed signup code from a mobile-only client without verifying the phone', async () => {
+    const previous = customerEnv.isProduction;
+    try {
+      customerEnv.isProduction = true;
+      const mobile = '9800000055';
+      const email = 'ravi.vels@gmail.com';
+      const reg = await call('POST', '/auth/register', {
+        body: { fullName: 'Ravi Kumar', channel: 'sms', mobile, email, acceptedTerms: true },
+      });
+      assert.equal(reg.status, 200);
+      assert.equal(sentSms.length, 0);
+      const otp = sentEmails[0].otp;
+      const verify = body => call('POST', '/auth/otp/verify', { body });
+      assert.equal((await verify({ mobile: '9800000056', otp })).status, 422);
+      assert.equal(otps[0].attemptCount, 0);
+      assert.equal((await verify({ mobile, otp: otp === '0000' ? '1111' : '0000' })).code, 'OTP_INVALID');
+      assert.equal(otps[0].attemptCount, 1);
+      const retry = await verify({ channel: 'sms', mobile, otp });
+      assert.equal(retry.status, 200, JSON.stringify(retry));
+      assert.ok(customers[0].emailVerifiedAt);
+      assert.equal(customers[0].mobileVerifiedAt, null);
+      assert.equal((await verify({ email, otp })).code, 'OTP_INVALID');
+      assert.equal((await verify({ mobile, otp })).status, 422);
+    } finally {
+      customerEnv.isProduction = previous;
+    }
+  });
+
   it('disables console SMS and testing codes in production before issuing or accepting an OTP', async () => {
     const previous = customerEnv.isProduction;
     try {
