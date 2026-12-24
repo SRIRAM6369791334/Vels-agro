@@ -166,7 +166,7 @@ export const customerOpenApi = {
           },
         }),
         example: { channel: 'email', expiresInSeconds: 300, resendAfterSeconds: 30, otpLength: 4 },
-        note: 'Sends a 4-digit OTP via SMS (`channel: "sms"`, default) or Email SMTP (`channel: "email"`). Accepts 10-digit mobile (`9800000001`) or `+919800000001`. When `channel: "email"`, `mobile` is optional and the OTP is emailed to `email`. `referralCode` is optional. `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
+        note: 'With both contacts in console development mode, sends email and logs a phone OTP together. Verify either code once using its channel. In email-only production, registration returns channel email when email is provided. Use the returned channel for verification. Accepts 10-digit mobile (`9800000001`) or `+919800000001`. When `channel: "email"`, `mobile` is optional and the OTP is emailed to `email`. `referralCode` is optional. `acceptedTerms: true` is required. Then call `/auth/otp/verify`.',
         errors: ['409 ALREADY_EXISTS', '422 REFERRAL_INVALID', '422 VALIDATION_FAILED', '429 OTP_LIMIT', '503 PROVIDER_DOWN'],
       }),
     },
