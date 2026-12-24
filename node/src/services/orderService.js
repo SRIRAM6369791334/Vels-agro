@@ -831,6 +831,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
         },
       };
     } catch (gwErr) {
+      console.error('[orders] placeOrder gateway init failed:', gwErr?.message || gwErr);
       await prisma.payment.update({
         where: { id: txResult.paymentId },
         data: { failureReason: gwErr.message?.slice(0, 255) || 'Gateway initialization failed' },
