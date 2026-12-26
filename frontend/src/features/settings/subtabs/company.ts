@@ -21,9 +21,7 @@ import {
   exportStockCsv,
   exportOrdersCsv,
   exportMovementsCsv,
-  resetDemoData,
   showToast,
-  confirmDialog,
   animatePageTransition,
 } from '../../../main';
 import { renderFormField, renderSelectField, showFieldError, triggerSavedBadge, SAVED_BADGE_HTML } from '../components/form-controls';
@@ -83,10 +81,6 @@ export function renderCompanySubtab(): string {
         <button type="button" class="st-export" data-export="stock">${renderTag('boxes', 'pine', 'sm')}<span><b>Stock</b><small>Every product by location</small></span>${renderIcon('download')}</button>
         <button type="button" class="st-export" data-export="orders">${renderTag('orders', 'sky', 'sm')}<span><b>Orders</b><small>${pluralize(store.orders.length, 'sales order')}</small></span>${renderIcon('download')}</button>
         <button type="button" class="st-export" data-export="moves">${renderTag('layers', 'teal', 'sm')}<span><b>Stock ledger</b><small>${pluralize(store.moves.length, 'movement')}</small></span>${renderIcon('download')}</button>
-      </div>
-      <div class="st-danger">
-        <div><b>Reset demo data</b><small>Puts every product, order, batch and setting back to Monday morning. Your theme stays.</small></div>
-        <button type="button" class="btn btn--danger btn--sm" data-k="co-reset">${renderIcon('refresh')}Reset data</button>
       </div>
     </section>
     </div>
@@ -312,8 +306,8 @@ export function initCompanySubtab(container: HTMLElement): void {
     });
   }
 
-  // Exports & Danger Zone
-  container.addEventListener('click', async (e) => {
+  // Exports
+  container.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
     const exportBtn = target.closest<HTMLButtonElement>('[data-export]');
     if (exportBtn) {
@@ -322,22 +316,6 @@ export function initCompanySubtab(container: HTMLElement): void {
       if (kind === 'stock') exportStockCsv();
       else if (kind === 'orders') exportOrdersCsv();
       else exportMovementsCsv();
-      return;
-    }
-
-    const resetBtn = target.closest<HTMLButtonElement>('[data-k="co-reset"]');
-    if (resetBtn) {
-      playHaptic(resetBtn);
-      const confirmed = await confirmDialog(
-        'Reset all demo data?',
-        'Every change you made — orders, batches, stock, teammates and settings — goes back to how it was on Monday morning. This can’t be undone.',
-        'Reset everything'
-      );
-      if (!confirmed) return;
-
-      resetDemoData();
-      showToast('Demo data reset — reloading', { ico: 'refresh' });
-      setTimeout(() => location.reload(), 900);
     }
   });
 }
@@ -347,7 +325,7 @@ export function animateCompanySubtab(container: HTMLElement): void {
     .timeline()
     .add(animatePageTransition(container), 0)
     .add(animateCards(domQueryAll('.card', container), { stagger: 0.07 }), 0.1)
-    .add(animateRows(domQueryAll('.st-field, .st-pref, .st-export, .st-danger', container), { y: 10, stagger: 0.025 }), 0.3)
+    .add(animateRows(domQueryAll('.st-field, .st-pref, .st-export', container), { y: 10, stagger: 0.025 }), 0.3)
     .add(animateRows(domQueryAll('.st-loc', container), { x: 10, y: 0, stagger: 0.06 }), 0.35);
 
   domQueryAll('.st-loc .meter__fill', container).forEach((fillEl, idx) =>

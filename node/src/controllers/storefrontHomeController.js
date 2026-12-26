@@ -1,3 +1,4 @@
+import { loadFitment } from '../services/machineFitment.js';
 import { getPrisma } from '../config/prismaClient.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { bannerMetadataSelect, serializeBanner } from './bannerController.js';
@@ -19,15 +20,17 @@ let homeInflight = null;
 
 export function clearHomeCache() {
   homeCache = { value: null, expiresAt: 0 };
+  homeInflight = null;
 }
 
 /** Home sections that do not depend on who is asking. */
 async function getSharedHome(prisma) {
   if (process.env.NODE_ENV !== 'test' && homeCache.value && homeCache.expiresAt > Date.now()) return homeCache.value;
   if (homeInflight) return homeInflight;
-  homeInflight = (async () => {
+  const pending = (async () => {
     const now = new Date();
     const [
+      fitment,
       banners,
       brands,
       categories,
@@ -36,6 +39,7 @@ async function getSharedHome(prisma) {
       productCounts,
       dealsOfDay,
     ] = await Promise.all([
+      loadFitment(prisma),
       prisma.banner.findMany({
         where: { isActive: true, deletedAt: null },
         select: bannerMetadataSelect,
@@ -89,21 +93,23 @@ async function getSharedHome(prisma) {
       }),
     ]);
 
+    const publicProduct = (p) => ({ ...serializeProduct(p, { includeWholesale: false }), ...fitment.fields(p) });
     const value = {
       banners: banners.map(serializeBanner),
       brands: brands.map((b) => serializeBrand(b, { includeCategories: false, productCounts })),
       categories: categories.map((c) => serializeCategory(c, { includeSubcategories: true, productCounts })),
-      featuredProducts: featuredProducts.map((p) => serializeProduct(p, { includeWholesale: false })),
-      newArrivals: newArrivals.map((p) => serializeProduct(p, { includeWholesale: false })),
-      dealsOfDay: (dealsOfDay ?? []).map((p) => serializeProduct(p, { includeWholesale: false })),
+      featuredProducts: featuredProducts.map(publicProduct),
+      newArrivals: newArrivals.map(publicProduct),
+      dealsOfDay: (dealsOfDay ?? []).map(publicProduct),
       dealsEndAt: (dealsOfDay ?? []).map((p) => p.dealEndsAt).filter(Boolean).sort((a, b) => a - b)[0]?.toISOString() ?? null,
     };
-    homeCache = { value, expiresAt: Date.now() + HOME_TTL_MS };
+    if (homeInflight === pending) homeCache = { value, expiresAt: Date.now() + HOME_TTL_MS };
     return value;
   })().finally(() => {
-    homeInflight = null;
+    if (homeInflight === pending) homeInflight = null;
   });
-  return homeInflight;
+  homeInflight = pending;
+  return pending;
 }
 
 /**

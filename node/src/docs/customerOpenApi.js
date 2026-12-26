@@ -600,7 +600,7 @@ export const customerOpenApi = {
     '/catalog/machines': {
       get: operation(CATALOG, 'API-C062', 'Machine models for the Machine Finder', PUBLIC, {
         example: [{ id: 'kubota-nsp-4w', name: 'Kubota NSP-4W', make: 'Kubota', model: 'NSP-4W', label: 'Kubota NSP-4W', type: null, years: null, productCount: 12 }],
-        note: 'Built from product model code and compatible models (cached 5 minutes). Then call `GET /api/v1/products?machineId=<id>`. Each product also returns `compatibleModelIds`.',
+        note: 'Live compatibility matrix plus unmatched legacy product models. Only Compatible ratings publish parts. Then call `GET /api/v1/products?machineId=<id>`. Each product also returns `compatibleModelIds`.',
       }),
     },
     '/products/{productId}/stock-alert': {

@@ -189,6 +189,8 @@ function installMocks() {
         return found ? selectFields(found, select) : null;
       },
     },
+    compatibilityModel: { findMany: async () => [] },
+    machineModel: { findMany: async () => [] },
     product: {
       count: async ({ where }) => productsTable.filter((r) => matchesWhere(r, where)).length,
       findMany: async ({ where, select, orderBy, skip = 0, take }) => {

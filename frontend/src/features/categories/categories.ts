@@ -46,12 +46,16 @@ import {
   SubCategory,
   MachineryModel,
   CompatibilityRule,
-  INITIAL_MACHINERY_MODELS,
-  INITIAL_IMPLEMENTS,
-  INITIAL_COMPATIBILITY_RULES,
-  INITIAL_BRANDS,
 } from './category-data';
+import { request } from '../../core/api/apiClient';
 import { listAdminProducts, ApiProductItem } from '../../core/api/productService';
+
+function setCatalogFilterParam(key: 'parent' | 'brand', value: string): void {
+  const url = new URL(location.href);
+  if (value === 'all') url.searchParams.delete(key);
+  else url.searchParams.set(key, value);
+  history.replaceState(history.state, '', url);
+}
 
 function spaNavigate(url: string): void {
   const nav = (window as any).navigateTo;
@@ -191,7 +195,14 @@ async function syncCategoriesFromApi(animate = false): Promise<void> {
   }
   activeCategoriesSyncPromise = (async () => {
     try {
-      const [apiBrands, apiCats] = await Promise.all([listAdminBrands(), listAdminCategories()]);
+      const [apiBrands, apiCats, matrix] = await Promise.all([
+        listAdminBrands(), listAdminCategories(),
+        request<Matrix>('/admin/compatibility').then(res => res.data).catch((err) => {
+          showToast(err.message || 'Could not load compatibility data', { ico: 'alert' });
+          return null;
+        }),
+      ]);
+      liveMatrix = matrix;
       liveBrands = apiBrands;
       liveCategories = apiCats.map(mapApiCategory);
       const flatSubs: SubCategory[] = [];
@@ -234,55 +245,26 @@ function getStoredCategories(): MainCategory[] {
   return [...liveCategories];
 }
 
-function saveStoredCategories(cats: MainCategory[]): void {
-  liveCategories = [...cats];
-}
-
 function getStoredSubCategories(): SubCategory[] {
   return [...liveSubCategories];
 }
 
-function saveStoredSubCategories(subs: SubCategory[]): void {
-  liveSubCategories = [...subs];
-}
+type Matrix = { models: MachineryModel[]; rules: CompatibilityRule[] };
+let liveMatrix: Matrix | null | undefined;
+const getCompatibilityRules = () => liveMatrix?.rules ?? [];
+const getCompatibilityModels = () => liveMatrix?.models ?? [];
 
-function getStoredCompatibility(): CompatibilityRule[] {
+async function changeMatrix(path: string, method: 'POST' | 'PUT' | 'DELETE', data?: object) {
+  await request('/admin/compatibility/' + path, { method, body: data && JSON.stringify(data) });
+  // Always read back the committed state, including cascaded rule deletions.
   try {
-    const raw = localStorage.getItem('Vels:compatibility');
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return [...INITIAL_COMPATIBILITY_RULES];
-}
-
-function saveStoredCompatibility(rules: CompatibilityRule[]): void {
-  try {
-    localStorage.setItem('Vels:compatibility', JSON.stringify(rules));
-  } catch {}
-}
-
-function getStoredMachineryModels(): MachineryModel[] {
-  try {
-    const raw = localStorage.getItem('Vels:machinery_models');
-    if (raw) {
-      const list: MachineryModel[] = JSON.parse(raw);
-      if (list && list.length > 0) {
-        return list.map((m) => ({
-          ...m,
-          imageUrl:
-            m.imageUrl && (m.imageUrl.includes('/brand/cat_') || m.imageUrl.includes('/brand/tractor_bg'))
-              ? ''
-              : m.imageUrl,
-        }));
-      }
-    }
-  } catch {}
-  return [...INITIAL_MACHINERY_MODELS];
-}
-
-function saveStoredMachineryModels(models: MachineryModel[]): void {
-  try {
-    localStorage.setItem('Vels:machinery_models', JSON.stringify(models));
-  } catch {}
+    liveMatrix = (await request<Matrix>('/admin/compatibility')).data;
+    if (!liveMatrix.models.some(m => m.brandId === brandFilter)) brandFilter = 'all';
+  } catch {
+    liveMatrix = null;
+    showToast('Saved. Reload to see updated compatibility data.', { ico: 'alert' });
+  }
+  if (path.startsWith('rules/') || method === 'DELETE') refreshBrandView();
 }
 
 const SUBTABS = ['list', 'sub', 'brands'];
@@ -322,7 +304,19 @@ const subEl = (key: string) => domQuery(`[data-sub="${key}"]`, containerEl);
 
 // -------------------------------------------------------------
 // 1. SUBTAB: MAIN CATEGORIES (Products Catalog Layout Clone)
-// -------------------------------------------------------------
+function downloadCatalogCsv(name: string, rows: unknown[][]): void {
+  const csv = rows.map((row) => row.map((value) => {
+    const text = String(value ?? '');
+    const safe = typeof value === 'string' && /^\s*[=+@-]/.test(text) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+  link.download = `vels_${name}_${Date.now()}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function renderMainCategoriesSubtabHTML(): string {
   const cats = getStoredCategories().sort((a, b) => a.order - b.order);
   const subs = getStoredSubCategories();
@@ -374,9 +368,9 @@ function renderMainCategoriesSubtabHTML(): string {
         {
           key: 'status',
           icon: 'check',
-          label: 'Storefront sync',
-          value: 1,
-          fmt: 'pct',
+          label: 'Active categories',
+          value: cats.filter((c) => c.active).length,
+          suffix: 'active',
           ico: 'sage',
         },
       ],
@@ -510,11 +504,9 @@ function renderCategoryPcardHTML(cat: MainCategory, isFirst: boolean, isLast: bo
           <b class="num">${cat.productCount || 0}</b>
         </div>
         <div class="pcard__loc" role="listitem">
-          <span>Sync</span>
-          <span class="meter">
-            <i style="width:100%; background:var(--pine, #009140)"></i>
-          </span>
-          <b class="num">100%</b>
+          <span>Active</span>
+          <span class="meter"><i style="width:${cat.active ? '100%' : '0%'}; background:var(--pine)"></i></span>
+          <b class="num">${cat.active ? 'Yes' : 'No'}</b>
         </div>
       </div>
 
@@ -808,35 +800,13 @@ function updateMainCategoriesGrid(animate = false): void {
 
   const cats = getStoredCategories();
 
-  // Filter
-  let filtered = cats.filter((c) => {
-    if (catBrandFilter !== 'all' && String(c.brandId || '') !== String(catBrandFilter)) return false;
-    if (catFilter !== 'all' && c.id !== catFilter) return false;
-    if (catFeaturedOnly && !c.featured) return false;
-    if (searchCategoryQuery) {
-      const q = searchCategoryQuery.toLowerCase();
-      if (!c.name.toLowerCase().includes(q) && !c.code.toLowerCase().includes(q) && !c.slug.toLowerCase().includes(q)) {
-        return false;
-      }
-    }
-    return true;
-  });
+  const filtered = getFilteredCategories();
 
   const brandSelect = queryOne<HTMLSelectElement>('#cat-brand-filter-select', subEl('list'));
   if (brandSelect) {
     brandSelect.value = catBrandFilter;
   }
 
-  // Sort
-  if (catSort === 'order') {
-    filtered.sort((a, b) => a.order - b.order);
-  } else if (catSort === 'name') {
-    filtered.sort((a, b) => a.name.localeCompare(b.name));
-  } else if (catSort === 'skus') {
-    filtered.sort((a, b) => (b.productCount || 0) - (a.productCount || 0));
-  } else if (catSort === 'subs') {
-    filtered.sort((a, b) => (b.subCategoryCount || 0) - (a.subCategoryCount || 0));
-  }
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / catPageSize));
   if (catCurrentPage > totalPages) catCurrentPage = totalPages;
@@ -848,7 +818,7 @@ function updateMainCategoriesGrid(animate = false): void {
   // Render cards
   if (filtered.length === 0) {
     const activeBrandObj =
-      catBrandFilter !== 'all' ? liveBrands.find((b) => String(b.id) === String(catBrandFilter)) : null;
+      catBrandFilter !== 'all' && !cats.some((c) => c.brandId === catBrandFilter) ? liveBrands.find((b) => String(b.id) === String(catBrandFilter)) : null;
     grid.innerHTML = `
       <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
         <div style="font-size: 32px; margin-bottom: 8px;">🚜</div>
@@ -876,6 +846,7 @@ function updateMainCategoriesGrid(animate = false): void {
     queryOne('#btn-clear-cat-filters', grid)?.addEventListener('click', () => {
       catFilter = 'all';
       catBrandFilter = 'all';
+      setCatalogFilterParam('brand', 'all');
       catFeaturedOnly = false;
       searchCategoryQuery = '';
       catCurrentPage = 1;
@@ -887,7 +858,8 @@ function updateMainCategoriesGrid(animate = false): void {
     grid.innerHTML = pageItems
       .map((cat, idx) => {
         const globalIdx = pageStart + idx;
-        return renderCategoryPcardHTML(cat, globalIdx === 0, globalIdx === filtered.length - 1, searchCategoryQuery);
+        const canReorder = catSort === 'order';
+        return renderCategoryPcardHTML(cat, !canReorder || globalIdx === 0, !canReorder || globalIdx === filtered.length - 1, searchCategoryQuery);
       })
       .join('');
   }
@@ -965,6 +937,8 @@ function bindMainCategoriesEvents(): void {
   const brandFilterSel = queryOne<HTMLSelectElement>('#cat-brand-filter-select', view);
   brandFilterSel?.addEventListener('change', () => {
     catBrandFilter = brandFilterSel.value || 'all';
+    catFilter = 'all';
+    setCatalogFilterParam('brand', catBrandFilter);
     catCurrentPage = 1;
     updateMainCategoriesGrid(true);
   });
@@ -977,6 +951,8 @@ function bindMainCategoriesEvents(): void {
     const cat = btn.dataset.cat || 'all';
     if (cat === 'all' && catBrandFilter !== 'all') {
       catBrandFilter = 'all';
+      setCatalogFilterParam('brand', 'all');
+      catFilter = 'all';
       catCurrentPage = 1;
       updateMainCategoriesGrid(true);
       return;
@@ -1039,23 +1015,10 @@ function bindMainCategoriesEvents(): void {
   // Export CSV
   queryOne('#btn-export-cats', view)?.addEventListener('click', () => {
     const cats = getStoredCategories().sort((a, b) => a.order - b.order);
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      ['ID,Name,Code,Slug,Order,SubCategories,SKUs,Featured']
-        .concat(
-          cats.map(
-            (c) =>
-              `"${c.id}","${c.name}","${c.code}","${c.slug}",${c.order},${c.subCategoryCount},${c.productCount},${c.featured}`
-          )
-        )
-        .join('\n');
-    const encoded = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encoded);
-    link.setAttribute('download', `vels_categories_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCatalogCsv('categories', [
+      ['ID', 'Name', 'Code', 'Slug', 'Order', 'SubCategories', 'SKUs', 'Featured'],
+      ...cats.map((c) => [c.id, c.name, c.code, c.slug, c.order, c.subCategoryCount, c.productCount, c.featured]),
+    ]);
     showToast('Categories CSV exported!', { ico: 'check' });
   });
 
@@ -1069,7 +1032,7 @@ function bindMainCategoriesEvents(): void {
     if (upBtn) {
       e.stopPropagation();
       const id = upBtn.dataset.id;
-      const cats = getStoredCategories().sort((a, b) => a.order - b.order);
+      const cats = getFilteredCategories();
       const idx = cats.findIndex((c) => c.id === id);
       if (idx > 0) {
         const wrap = queryOne('#cat-pc-wrap', view);
@@ -1082,7 +1045,6 @@ function bindMainCategoriesEvents(): void {
         const newPrevOrder = prev.order === curr.order ? curr.order + 1 : curr.order;
         curr.order = newCurrOrder;
         prev.order = newPrevOrder;
-        saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
         Flip.from(state, {
           duration: 0.32,
@@ -1108,7 +1070,7 @@ function bindMainCategoriesEvents(): void {
     if (downBtn) {
       e.stopPropagation();
       const id = downBtn.dataset.id;
-      const cats = getStoredCategories().sort((a, b) => a.order - b.order);
+      const cats = getFilteredCategories();
       const idx = cats.findIndex((c) => c.id === id);
       if (idx !== -1 && idx < cats.length - 1) {
         const wrap = queryOne('#cat-pc-wrap', view);
@@ -1121,7 +1083,6 @@ function bindMainCategoriesEvents(): void {
         const newNextOrder = next.order === curr.order ? Math.max(0, curr.order - 1) : curr.order;
         curr.order = newCurrOrder;
         next.order = newNextOrder;
-        saveStoredCategories(cats);
         updateMainCategoriesGrid(false);
         Flip.from(state, {
           duration: 0.32,
@@ -1216,7 +1177,7 @@ function renderSubCategoriesSubtabHTML(): string {
     .flatMap((s) => (s.minHPRange || '').match(/\d+/g) || [])
     .map(Number)
     .filter((n) => Number.isFinite(n) && n > 0 && n <= 300);
-  const maxHp = parsedHpNums.length ? Math.max(...parsedHpNums) : 65;
+  const maxHp = parsedHpNums.length ? Math.max(...parsedHpNums) : 0;
 
   return `
     ${renderPageHeader({
@@ -1396,7 +1357,7 @@ function renderSubCategoryPcardHTML(sub: SubCategory, cats: MainCategory[], quer
         <span class="meter">
           <i style="width:80%; background:${parent?.accentColor || '#009140'}"></i>
         </span>
-        <b class="num">${escapeHtml(sub.implementType.slice(0, 14))}</b>
+        <b class="num" style="white-space:normal;overflow-wrap:anywhere">${escapeHtml(sub.implementType)}</b>
       </div>
 
       <!-- Action Controls (.pcard__acts) -->
@@ -1475,7 +1436,7 @@ function updateSubCategoriesTable(animate = false): void {
   // Render cards
   if (filtered.length === 0) {
     const parentCatObj =
-      subParentFilter !== 'all' ? cats.find((c) => String(c.id) === String(subParentFilter)) : null;
+      subParentFilter !== 'all' && !subs.some((s) => s.parentId === subParentFilter) ? cats.find((c) => String(c.id) === String(subParentFilter)) : null;
     grid.innerHTML = `
       <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
         <div style="font-size: 32px; margin-bottom: 8px;">⚙️</div>
@@ -1502,6 +1463,7 @@ function updateSubCategoriesTable(animate = false): void {
     });
     queryOne('#btn-clear-sub-filters', grid)?.addEventListener('click', () => {
       subParentFilter = 'all';
+      setCatalogFilterParam('parent', subParentFilter);
       subActiveOnly = false;
       searchSubQuery = '';
       subCurrentPage = 1;
@@ -1603,6 +1565,7 @@ function bindSubCategoriesEvents(): void {
     const parent = btn.dataset.parent || 'all';
     if (subParentFilter !== parent) {
       subParentFilter = parent;
+      setCatalogFilterParam('parent', subParentFilter);
       subCurrentPage = 1;
       updateSubCategoriesTable(true);
     }
@@ -1658,23 +1621,10 @@ function bindSubCategoriesEvents(): void {
   // Export CSV
   queryOne('#btn-export-subs', view)?.addEventListener('click', () => {
     const subs = getStoredSubCategories();
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      ['ID,ParentName,Name,Code,ImplementType,ProductsCount,HPRange,Active']
-        .concat(
-          subs.map(
-            (s) =>
-              `"${s.id}","${s.parentName}","${s.name}","${s.code}","${s.implementType}",${s.productCount},"${s.minHPRange || ''}",${s.active}`
-          )
-        )
-        .join('\n');
-    const encoded = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encoded);
-    link.setAttribute('download', `vels_subcategories_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCatalogCsv('subcategories', [
+      ['ID', 'ParentName', 'Name', 'Code', 'ImplementType', 'ProductsCount', 'HPRange', 'Active'],
+      ...subs.map((s) => [s.id, s.parentName, s.name, s.code, s.implementType, s.productCount, s.minHPRange, s.active]),
+    ]);
     showToast('Sub-categories CSV exported!', { ico: 'check' });
   });
 
@@ -1747,14 +1697,30 @@ function animateSubCategoriesEntrance(): void {
 
 // -------------------------------------------------------------
 // 3. SUBTAB: BRAND & MODEL COMPATIBILITY (Matrix & Cards Clone)
-// -------------------------------------------------------------
+function refreshBrandView(): void {
+  const view = subEl('brands');
+  if (!view) return;
+  const scroll = view.querySelector('#brand-matrix-view')?.scrollLeft ?? 0;
+  view.innerHTML = renderBrandCompatibilitySubtabHTML();
+  const table = view.querySelector('#brand-matrix-view');
+  updateCompatibilityMatrix();
+  if (table) table.scrollLeft = scroll;
+  bindBrandMatrixEvents();
+}
+
+function countFlaggedModels(models: MachineryModel[], rules: CompatibilityRule[]): number {
+  const flagged = new Set(rules.filter((r) => r.status === 'not_recommended').map((r) => r.modelId));
+  return models.filter((m) => flagged.has(m.id)).length;
+}
+
 function renderBrandCompatibilitySubtabHTML(): string {
-  const brands = INITIAL_BRANDS;
-  const models = getStoredMachineryModels();
-  const rules = getStoredCompatibility();
-  const flagged = rules.filter((r) => r.status === 'not_recommended').length;
+  const models = getCompatibilityModels();
+  const brands = Array.from(new Map(models.map((m) => [m.brandId, m.brandName])),
+    ([id, name]) => ({ id, name }));
+  const rules = getCompatibilityRules();
+  const flagged = countFlaggedModels(models, rules);
   const firstBrand = liveBrands[0] || null;
-  const firstBrandCats = firstBrand ? liveCategories.filter((c) => c.brandId === String(firstBrand.id)) : liveCategories;
+  const firstBrandCats = firstBrand ? liveCategories.filter((c) => c.brandId === String(firstBrand.id)) : [];
   const firstCat = firstBrandCats[0] || null;
   const firstCatSubs = firstCat ? liveSubCategories.filter((s) => s.parentId === firstCat.id) : [];
 
@@ -1773,13 +1739,10 @@ function renderBrandCompatibilitySubtabHTML(): string {
         <button type="button" class="btn btn--primary magnetic" id="btn-add-brand">
           ${renderIcon('plus')}<span>Add Brand</span>
         </button>
-        <button type="button" class="btn btn--ghost pc-export" id="btn-export-matrix">
+        <button type="button" class="btn btn--ghost pc-export" id="btn-export-matrix" ${liveMatrix ? '' : 'disabled'}>
           ${renderIcon('download')}<span>Export Matrix</span>
         </button>
-        <button type="button" class="btn btn--ghost" id="btn-reset-rules">
-          ${renderIcon('refresh')}<span>Reset Defaults</span>
-        </button>
-        <button type="button" class="btn btn--ghost" id="btn-add-model">
+        <button type="button" class="btn btn--ghost" id="btn-add-model" ${liveMatrix ? '' : 'disabled'}>
           ${renderIcon('plus')}<span>Add Model</span>
         </button>
       `,
@@ -1789,7 +1752,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
           icon: 'grid',
           label: 'Catalog Brands',
           value: liveBrands.length,
-          suffix: 'active lines',
+          suffix: 'total',
           ico: 'pine',
         },
         {
@@ -1803,9 +1766,9 @@ function renderBrandCompatibilitySubtabHTML(): string {
         {
           key: 'implements',
           icon: 'box',
-          label: 'Implements Mapped',
-          value: INITIAL_IMPLEMENTS.length,
-          suffix: 'attachments',
+          label: 'Subcategories',
+          value: liveSubCategories.length,
+          suffix: 'columns',
           ico: 'teal',
         },
         {
@@ -1859,7 +1822,10 @@ function renderBrandCompatibilitySubtabHTML(): string {
       <div class="cat-pgn-controls" id="live-brands-pgn-controls"></div>
     </div>
 
-    <!-- Products Catalog Clone Toolbar (.pc-bar) -->
+    <h2 class="card__title">Compatibility matrix</h2>
+    <p class="card__sub">${liveMatrix === undefined ? 'Loading matrix…' : !liveMatrix ? 'Matrix unavailable. Reload to retry.' :
+      !liveSubCategories.length ? 'Add a subcategory to create a matrix column.' :
+      'Choose a rating for each model and subcategory. Changes save immediately. Choose Unrated to remove a rating.'}</p>
     <div class="pc-bar">
       <!-- Brand Filter Chips -->
       <div class="chips pc-cats" role="group" aria-label="Brand Filter" id="brand-chips">
@@ -1869,8 +1835,8 @@ function renderBrandCompatibilitySubtabHTML(): string {
         ${brands
           .map(
             (b) => `
-          <button type="button" class="chip" data-brand="${b.id}" aria-pressed="${brandFilter === b.id}">
-            ${escapeHtml(b.name.split(' ')[0])} <b>${models.filter((m) => m.brandId === b.id).length}</b>
+          <button type="button" class="chip" data-brand="${escapeHtml(b.id)}" aria-pressed="${brandFilter === b.id}">
+            ${escapeHtml(b.name)} <b>${models.filter((m) => m.brandId === b.id).length}</b>
           </button>
         `
           )
@@ -1929,7 +1895,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
         <thead>
           <tr>
             <th>Machinery Model / Specs</th>
-            ${INITIAL_IMPLEMENTS.map((imp) => `<th>${escapeHtml(imp.name)}<br><small style="color:var(--muted); font-weight:normal;">Min ${imp.minHP}HP · ${imp.hitchType}</small></th>`).join('')}
+            ${liveSubCategories.map((imp) => `<th>${escapeHtml(imp.name)}<br><small>${escapeHtml(imp.parentName)} · ${escapeHtml(imp.code)}</small></th>`).join('')}
           </tr>
         </thead>
         <tbody id="brand-matrix-tbody"></tbody>
@@ -1947,13 +1913,13 @@ function renderBrandModelPcardHTML(
   rules: CompatibilityRule[],
   query: string
 ): string {
-  const compImplements = INITIAL_IMPLEMENTS.filter((imp) => {
+  const compImplements = liveSubCategories.filter((imp) => {
     const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
-    const status = rule?.status || (mod.horsePower >= imp.minHP ? 'compatible' : 'incompatible');
+    const status = rule?.status || 'unrated';
     return status === 'compatible';
   });
 
-  const ballastImplements = INITIAL_IMPLEMENTS.filter((imp) => {
+  const ballastImplements = liveSubCategories.filter((imp) => {
     const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
     return rule?.status === 'not_recommended';
   });
@@ -2005,13 +1971,11 @@ function renderBrandModelPcardHTML(
 
       <!-- Attachments & Fit Status (.pcard__avail) -->
       <div class="pcard__avail">
-        <span><b class="num">${compImplements.length}</b> / ${INITIAL_IMPLEMENTS.length} Implements Fit</span>
+        <span><b class="num">${compImplements.length}</b> / ${liveSubCategories.length} Compatible</span>
         <span>${
           ballastImplements.length > 0
             ? `<b style="color:var(--amber, #f59e0b);">⚠️ ${ballastImplements.length} Needs Ballast</b>`
-            : compImplements.length === INITIAL_IMPLEMENTS.length
-              ? '<b style="color:var(--pine, #009140);">✅ 100% Fit Verified</b>'
-              : `<b style="color:var(--muted, #64748b);">${INITIAL_IMPLEMENTS.length - compImplements.length} Below Min HP</b>`
+            : `<b>${liveSubCategories.filter(s => !rules.some(r => r.modelId === mod.id && r.implementId === s.id)).length} unrated</b>`
         }</span>
       </div>
 
@@ -2075,7 +2039,7 @@ function renderLiveBrandsDirectory(): void {
               <small style="color:var(--muted, #64748b); display:block;">${escapeHtml(b.code || b.slug)} · ${escapeHtml(b.origin || 'India')}</small>
             </div>
           </div>
-          <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.4; min-height:32px;">${escapeHtml(b.description || 'Verified machinery & spare-parts brand line')}</div>
+          <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.4; min-height:32px;">${escapeHtml(b.description || '')}</div>
           <div style="display:flex; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border, #f1f5f9); font-size:12px;">
             <span><b>${b.categoryCount}</b> Categories</span>
             <span style="margin-left:auto; display:flex; gap:6px; align-items:center;">
@@ -2111,8 +2075,8 @@ function renderLiveBrandsDirectory(): void {
 }
 
 function getFilteredBrandModels(rules: CompatibilityRule[]): MachineryModel[] {
-  const allModels = getStoredMachineryModels();
-  const implementsList = INITIAL_IMPLEMENTS;
+  const allModels = getCompatibilityModels();
+  const implementsList = liveSubCategories;
 
   const filtered = allModels.filter((m) => {
     if (brandFilter !== 'all' && m.brandId !== brandFilter) return false;
@@ -2151,7 +2115,7 @@ function getFilteredBrandModels(rules: CompatibilityRule[]): MachineryModel[] {
 
 function transitionBrandModelsPage(nextPage: number): void {
   const isMatrix = brandViewMode === 'matrix';
-  const rules = getStoredCompatibility();
+  const rules = getCompatibilityRules();
   animatePagedTransition({
     view: subEl('brands'),
     containerSelector: isMatrix ? '#brand-matrix-tbody' : '#brand-cards-container',
@@ -2175,9 +2139,9 @@ function updateCompatibilityMatrix(animate = false): void {
   const matrixTbody = queryOne('#brand-matrix-tbody', view);
   if (!wrap || !cardsContainer || !matrixTbody) return;
 
-  const allModels = getStoredMachineryModels();
-  const implementsList = INITIAL_IMPLEMENTS;
-  const rules = getStoredCompatibility();
+  const allModels = getCompatibilityModels();
+  const implementsList = liveSubCategories;
+  const rules = getCompatibilityRules();
   const filtered = getFilteredBrandModels(rules);
 
   const { page } = clampPage(brandCurrentPage, filtered.length, brandPageSize);
@@ -2190,9 +2154,9 @@ function updateCompatibilityMatrix(animate = false): void {
     cardsContainer.innerHTML = `
       <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
         <div style="font-size: 32px; margin-bottom: 8px;">🚜</div>
-        <p class="empty__title" style="font-weight:700; font-size:16px;">No machinery models match</p>
-        <p class="empty__text" style="color:var(--muted); font-size:13px; margin-bottom:14px;">Try another brand filter or clear your search query.</p>
-        <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-brand-filters">Clear filters</button>
+        <p class="empty__title">${liveMatrix === undefined ? 'Loading matrix…' : !liveMatrix ? 'Matrix unavailable' : allModels.length ? 'No machinery models match' : 'No machinery models yet'}</p>
+        <p class="empty__text">${allModels.length ? 'Try another filter.' : liveMatrix ? 'Use Add Model to register a model under a catalog brand.' : ''}</p>
+        ${allModels.length ? '<button type="button" class="btn btn--ghost btn--sm" id="btn-clear-brand-filters">Clear filters</button>' : ''}
       </div>
     `;
     queryOne('#btn-clear-brand-filters', cardsContainer)?.addEventListener('click', () => {
@@ -2216,20 +2180,16 @@ function updateCompatibilityMatrix(animate = false): void {
       const cellsHtml = implementsList
         .map((imp) => {
           const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
-          const status = rule?.status || (mod.horsePower >= imp.minHP ? 'compatible' : 'incompatible');
-          const pillClass = `matrix-pill--${status}`;
-          const pillLabel =
-            status === 'compatible'
-              ? '✅ Compatible'
-              : status === 'not_recommended'
-              ? '⚠️ Needs Ballast'
-              : '❌ Incompatible';
-
+          const status = rule?.status || '';
           return `
             <td>
-              <button type="button" class="matrix-cell-btn btn-toggle-rule" data-model="${mod.id}" data-imp="${imp.id}" title="${escapeHtml(rule?.notes || pillLabel)} (Click to toggle status)">
-                <span class="matrix-pill ${pillClass}">${pillLabel}</span>
-              </button>
+              <select class="matrix-pill matrix-pill--${status || 'unrated'}" data-rule data-model="${mod.id}" data-imp="${imp.id}"
+                aria-label="${escapeHtml(mod.name)} / ${escapeHtml(imp.name)}">
+                <option value="">Unrated</option>
+                <option value="compatible" ${status === 'compatible' ? 'selected' : ''}>Compatible</option>
+                <option value="not_recommended" ${status === 'not_recommended' ? 'selected' : ''}>Needs ballast</option>
+                <option value="incompatible" ${status === 'incompatible' ? 'selected' : ''}>Incompatible</option>
+              </select>
             </td>
           `;
         })
@@ -2256,13 +2216,18 @@ function updateCompatibilityMatrix(animate = false): void {
     })
     .join('');
 
+  if (!pageItems.length) {
+    const message = !liveMatrix ? 'No data available' : allModels.length ? 'No matching models' : 'Add a model to start rating compatibility.';
+    matrixTbody.innerHTML = `<tr><td colspan="${implementsList.length + 1}">${message}</td></tr>`;
+  }
+
   // 3. Update Footer & Pagination Bar
   const startIdx = filtered.length === 0 ? 0 : pageStart + 1;
   const endIdx = Math.min(filtered.length, pageStart + pageItems.length);
   const summaryHtml =
     filtered.length === 0
-      ? `Showing compatibility for 0 of ${allModels.length} machinery models &middot; ${implementsList.length} implements evaluated`
-      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${filtered.length}</b>${filtered.length !== allModels.length ? ` (from ${allModels.length} total)` : ''} machinery models &middot; <b>${implementsList.length}</b> implements evaluated`;
+      ? `Showing compatibility for 0 of ${allModels.length} machinery models &middot; ${implementsList.length} subcategories`
+      : `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${filtered.length}</b>${filtered.length !== allModels.length ? ` (from ${allModels.length} total)` : ''} machinery models &middot; <b>${implementsList.length}</b> subcategories`;
 
   renderPaginationWidget({
     view,
@@ -2277,7 +2242,7 @@ function updateCompatibilityMatrix(animate = false): void {
   });
 
   // 4. Update Header / Toolbar UI elements
-  const flaggedCount = rules.filter((r) => r.status === 'not_recommended').length;
+  const flaggedCount = countFlaggedModels(allModels, rules);
   queryOne('#brand-flagged-count', subEl('brands'))?.replaceChildren(
     document.createTextNode(String(flaggedCount))
   );
@@ -2307,9 +2272,8 @@ function bindBrandMatrixEvents(): void {
 
   // Segmented control (Grid vs List vs Matrix)
   const segEl = queryOne('.brand-view-seg', view);
-  let brandSegCtrl: ReturnType<typeof initSegmentedControl> | null = null;
   if (segEl) {
-    brandSegCtrl = initSegmentedControl(segEl, (newMode) => {
+    initSegmentedControl(segEl, (newMode) => {
       const targetMode = newMode as 'grid' | 'list' | 'matrix';
       const matrixView = queryOne('#brand-matrix-view', view);
       const wrap = queryOne('#brand-pc-wrap', view);
@@ -2440,50 +2404,21 @@ function bindBrandMatrixEvents(): void {
   });
 
   // Delegated click & cascade handlers on view (persist across async brand re-renders)
-  const resetCompatibilityRules = () => {
-    void confirmDialog(
-      'Reset all compatibility matrix rules to factory defaults?',
-      'Reset Compatibility Matrix',
-      'Reset',
-      false
-    ).then((ok) => {
-      if (!ok) return;
-      saveStoredCompatibility([...INITIAL_COMPATIBILITY_RULES]);
-      updateCompatibilityMatrix(true);
-      showToast('Compatibility rules restored to defaults', { ico: 'check' });
-    });
-  };
-
   const exportCompatibilityMatrixCsv = () => {
-    const models = getStoredMachineryModels();
-    const implementsList = INITIAL_IMPLEMENTS;
-    const rules = getStoredCompatibility();
+    const models = getCompatibilityModels();
+    const implementsList = liveSubCategories;
+    const rules = getCompatibilityRules();
 
-    let csv = 'Model,Brand,HP,Drive,PTO,Linkage,Price,' + implementsList.map((i) => `"${i.name}"`).join(',') + '\n';
-    models.forEach((mod) => {
-      const row = [
-        `"${mod.name}"`,
-        `"${mod.brandName}"`,
-        mod.horsePower,
-        `"${mod.driveType}"`,
-        mod.ptoRPM,
-        `"${mod.hitchCategory}"`,
-        mod.price,
+    downloadCatalogCsv('machinery_compatibility', [
+      ['Model', 'Brand', 'HP', 'Drive', 'PTO', 'Linkage', 'Price', ...implementsList.map((i) => i.parentName + ' / ' + i.name + ' (' + i.code + ')')],
+      ...models.map((mod) => [
+        mod.name, mod.brandName, mod.horsePower, mod.driveType, mod.ptoRPM, mod.hitchCategory, mod.price,
         ...implementsList.map((imp) => {
           const rule = rules.find((r) => r.modelId === mod.id && r.implementId === imp.id);
-          return `"${rule?.status || (mod.horsePower >= imp.minHP ? 'compatible' : 'incompatible')}"`;
+          return rule?.status || 'unrated';
         }),
-      ];
-      csv += row.join(',') + '\n';
-    });
-
-    const encoded = encodeURI('data:text/csv;charset=utf-8,' + csv);
-    const link = document.createElement('a');
-    link.setAttribute('href', encoded);
-    link.setAttribute('download', `vels_machinery_compatibility_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+      ]),
+    ]);
     showToast('Machinery matrix CSV exported!', { ico: 'check' });
   };
 
@@ -2504,7 +2439,7 @@ function bindBrandMatrixEvents(): void {
     const cascadeSubSel = queryOne<HTMLSelectElement>('#cascade-sub', view);
     if (!cascadeSubSel) return;
     const selectedCatId = cascadeCatSel?.value || '';
-    const allSubs = getStoredSubCategories().filter((s) => !selectedCatId || String(s.parentId) === selectedCatId);
+    const allSubs = getStoredSubCategories().filter((s) => String(s.parentId) === selectedCatId);
     cascadeSubSel.innerHTML = allSubs.length
       ? allSubs.map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.code)})</option>`).join('')
       : '<option value="">No sub-categories yet</option>';
@@ -2516,7 +2451,7 @@ function bindBrandMatrixEvents(): void {
     const cascadeCatSel = queryOne<HTMLSelectElement>('#cascade-cat', view);
     if (!cascadeCatSel) return;
     const selectedBrandId = cascadeBrandSel?.value || '';
-    const allCats = getStoredCategories().filter((c) => !selectedBrandId || String(c.brandId || '') === selectedBrandId);
+    const allCats = getStoredCategories().filter((c) => String(c.brandId || '') === selectedBrandId);
     cascadeCatSel.innerHTML = allCats.length
       ? allCats.map((c) => `<option value="${c.id}">${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`).join('')
       : '<option value="">No categories linked</option>';
@@ -2538,10 +2473,6 @@ function bindBrandMatrixEvents(): void {
         return;
       }
 
-      if (target.closest('#btn-reset-rules')) {
-        resetCompatibilityRules();
-        return;
-      }
 
       if (target.closest('#btn-export-matrix')) {
         exportCompatibilityMatrixCsv();
@@ -2591,17 +2522,8 @@ function bindBrandMatrixEvents(): void {
       if (openMatrixBtn) {
         const modelId = openMatrixBtn.dataset.id;
         if (modelId) {
-          brandViewMode = 'matrix';
+          queryOne<HTMLButtonElement>('.brand-view-seg [data-value="matrix"]', view)?.click();
           const matrixView = queryOne('#brand-matrix-view', view);
-          const wrap = queryOne('#brand-pc-wrap', view);
-          if (wrap) wrap.hidden = true;
-          if (matrixView) matrixView.hidden = false;
-
-          domQueryAll('.brand-view-seg button', view).forEach((b) => {
-            const val = b.dataset.value || b.textContent?.trim().toLowerCase();
-            b.setAttribute('aria-pressed', String(val === 'matrix'));
-          });
-
           const targetRow = queryOne(`tr[data-model-row="${modelId}"]`, matrixView);
           if (targetRow) {
             targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2614,7 +2536,7 @@ function bindBrandMatrixEvents(): void {
       const editBtn = target.closest('[data-act="edit-model"]') as HTMLElement;
       if (editBtn) {
         const modelId = editBtn.dataset.id;
-        const models = getStoredMachineryModels();
+        const models = getCompatibilityModels();
         const mod = models.find((m) => m.id === modelId);
         if (mod) showAddEditModelDialog(mod);
         return;
@@ -2623,45 +2545,41 @@ function bindBrandMatrixEvents(): void {
       const delBtn = target.closest('[data-act="del-model"]') as HTMLElement;
       if (delBtn) {
         const modelId = delBtn.dataset.id;
-        const models = getStoredMachineryModels();
+        const models = getCompatibilityModels();
         const mod = models.find((m) => m.id === modelId);
         if (!mod) return;
-        void confirmDialog(`Delete machinery model "${mod.name}"?`, 'Delete Model', 'Delete', true).then((ok) => {
+        void confirmDialog(`Delete model "${mod.name}"?`, 'This also removes its compatibility ratings.', 'Delete', true).then(async (ok) => {
           if (!ok) return;
-          const next = getStoredMachineryModels().filter((m) => m.id !== modelId);
-          saveStoredMachineryModels(next);
-          showToast(`Model "${mod.name}" deleted`, { ico: 'trash' });
-          updateCompatibilityMatrix(true);
+          try {
+            await changeMatrix('models/' + mod.id, 'DELETE');
+            showToast('Model deleted', { ico: 'trash' });
+          } catch (err: any) {
+            showToast(err.message || 'Could not delete model', { ico: 'alert' });
+          }
         });
         return;
       }
 
-      const toggleRuleBtn = target.closest('.btn-toggle-rule') as HTMLElement;
-      if (toggleRuleBtn) {
-        const modelId = toggleRuleBtn.dataset.model;
-        const impId = toggleRuleBtn.dataset.imp;
-        if (!modelId || !impId) return;
-
-        const rules = getStoredCompatibility();
-        let rule = rules.find((r) => r.modelId === modelId && r.implementId === impId);
-        if (!rule) {
-          rule = { modelId, implementId: impId, status: 'compatible' };
-          rules.push(rule);
-        }
-
-        if (rule.status === 'compatible') rule.status = 'not_recommended';
-        else if (rule.status === 'not_recommended') rule.status = 'incompatible';
-        else rule.status = 'compatible';
-
-        saveStoredCompatibility(rules);
-        updateCompatibilityMatrix(false);
-        animateWobble(toggleRuleBtn);
-        showToast(`Rule updated: ${rule.status.replace('_', ' ')}`, { ico: 'check' });
-      }
     });
 
-    view.addEventListener('change', (e) => {
+    view.addEventListener('change', async (e) => {
       const target = e.target as HTMLElement;
+      if (target instanceof HTMLSelectElement && target.matches('[data-rule]')) {
+        const { model, imp } = target.dataset;
+        const status = target.value;
+        const controls = view.querySelectorAll<HTMLSelectElement>('[data-rule]');
+        controls.forEach(el => el.disabled = true);
+        try {
+          await changeMatrix(`rules/${model}/${imp}`, status ? 'PUT' : 'DELETE', status ? { status } : undefined);
+          showToast(status ? 'Rating saved' : 'Rating removed', { ico: 'check' });
+        } catch (err: any) {
+          target.value = getCompatibilityRules().find(r => r.modelId === model && r.implementId === imp)?.status ?? '';
+          showToast(err.message || 'Could not save rating', { ico: 'alert' });
+        } finally {
+          controls.forEach(el => el.disabled = false);
+        }
+        return;
+      }
       if (target.id === 'cascade-brand') repopulateCascadeCats();
       else if (target.id === 'cascade-cat') repopulateCascadeSubs();
       else if (target.id === 'cascade-sub') updateCascadeBadge();
@@ -3547,7 +3465,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
     }
 
     if (!isEdit) {
-      payload.sortOrder = getStoredCategories().length + 1;
+      payload.sortOrder = Math.min(9999, Math.max(0, ...liveCategories.map((c) => c.order)) + 1);
     }
 
     try {
@@ -3562,6 +3480,7 @@ function showAddEditCategoryDialog(catToEdit?: MainCategory): void {
         searchCategoryQuery = '';
         if (catBrandFilter !== 'all' && String(created.brandId || '') !== String(catBrandFilter)) {
           catBrandFilter = 'all';
+          setCatalogFilterParam('brand', 'all');
         }
         showToast(`Category "${created.name}" created!`, { ico: 'check' });
       }
@@ -3791,6 +3710,11 @@ function showAddEditSubCategoryDialog(subToEdit?: SubCategory): void {
         showToast('Sub-category updated!', { ico: 'check' });
       } else {
         const created = await createAdminSubcategory(payload as any);
+        subParentFilter = parentId;
+        setCatalogFilterParam('parent', subParentFilter);
+        subActiveOnly = false;
+        searchSubQuery = '';
+        subCurrentPage = 1;
         showToast(`Sub-category "${created.name}" added!`, { ico: 'check' });
       }
       closeModal();
@@ -3808,22 +3732,19 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
   if (!modalEl) return;
   rescueToastBeforeModalRender();
   const isEdit = !!modelToEdit;
-  const activeImage = modelToEdit?.imageUrl && !modelToEdit.imageUrl.includes('/brand/cat_') && !modelToEdit.imageUrl.includes('/brand/tractor_bg')
-    ? modelToEdit.imageUrl
-    : '';
-  const mergedBrandChoices = [
-    ...liveBrands.map((b) => ({ id: b.slug || String(b.id), name: b.name })),
-    ...INITIAL_BRANDS.filter(
-      (ib) => !liveBrands.some((lb) => lb.name.toLowerCase() === ib.name.split(' ')[0].toLowerCase() || (lb.slug || '').toLowerCase() === ib.id)
-    ).map((ib) => ({ id: ib.id, name: ib.name })),
-  ];
+  const activeImage = modelToEdit?.imageUrl || '';
+  const mergedBrandChoices = liveBrands.map(b => ({ id: String(b.id), name: b.name }));
+  if (!mergedBrandChoices.length) {
+    showToast('Create a catalog brand first', { ico: 'alert' });
+    return;
+  }
 
   modalEl.innerHTML = `
     <div class="cat-dialog">
       <header class="cat-dialog__header">
         <div class="cat-dialog__header-left">
           <h3 class="cat-dialog__title">${isEdit ? 'Edit Machinery Model' : 'Register Machinery Model'}</h3>
-          <p class="cat-dialog__sub">Add tractor or combine specification to the interoperability matrix</p>
+          <p class="cat-dialog__sub">Enter the specifications for this model</p>
         </div>
         <button type="button" class="btn btn--icon btn--ghost btn-close-modal" aria-label="Close modal">${renderIcon('close')}</button>
       </header>
@@ -3852,7 +3773,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
           <div class="cat-form-group">
             <label for="mod-in-hp">Power Rating (HP)</label>
-            <input type="number" id="mod-in-hp" value="${modelToEdit ? modelToEdit.horsePower : 50}" min="10" max="250" />
+            <input type="number" id="mod-in-hp" value="${modelToEdit ? modelToEdit.horsePower : ''}" required min="10" max="250" />
           </div>
           <div class="cat-form-group">
             <label for="mod-in-drive">Chassis Drive Type</label>
@@ -3884,7 +3805,7 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
         <!-- Price -->
         <div class="cat-form-group">
           <label for="mod-in-price">Ex-Showroom Price (INR ₹)</label>
-          <input type="number" id="mod-in-price" value="${modelToEdit ? modelToEdit.price : 650000}" step="10000" />
+          <input type="number" id="mod-in-price" value="${modelToEdit ? modelToEdit.price : ''}" step="0.01" required min="0" />
         </div>
 
         <!-- Machinery Image URL (Optional) -->
@@ -3911,61 +3832,41 @@ function showAddEditModelDialog(modelToEdit?: MachineryModel): void {
 
   const closeModal = wireCatModalDismiss(modalEl);
 
-  modalEl.querySelector('.btn-save-mod')?.addEventListener('click', () => {
+  const save = modalEl.querySelector<HTMLButtonElement>('.btn-save-mod')!;
+  save.addEventListener('click', async () => {
     const name = (modalEl.querySelector('#mod-in-name') as HTMLInputElement).value.trim();
     const brandId = (modalEl.querySelector('#mod-in-brand') as HTMLSelectElement).value;
     const modelCode = (modalEl.querySelector('#mod-in-code') as HTMLInputElement).value.trim();
-    const hp = Number((modalEl.querySelector('#mod-in-hp') as HTMLInputElement).value) || 45;
+    const hp = Number((modalEl.querySelector('#mod-in-hp') as HTMLInputElement).value);
     const drive = (modalEl.querySelector('#mod-in-drive') as HTMLSelectElement).value as '2WD' | '4WD';
     const pto = Number((modalEl.querySelector('#mod-in-pto') as HTMLSelectElement).value) || 540;
     const hitch = (modalEl.querySelector('#mod-in-hitch') as HTMLSelectElement).value as any;
-    const price = Number((modalEl.querySelector('#mod-in-price') as HTMLInputElement).value) || 600000;
+    const price = Number((modalEl.querySelector('#mod-in-price') as HTMLInputElement).value);
     const imageUrl = (modalEl.querySelector('#mod-in-image') as HTMLInputElement).value.trim();
 
-    if (!name) {
-      showToast('Please enter model name', { ico: 'alert' });
+    if (!brandId || !name || !modelCode) {
+      showToast('Brand, name and model code are required', { ico: 'alert' });
       return;
     }
-
-    const brand = mergedBrandChoices.find((b) => b.id === brandId);
-    const models = getStoredMachineryModels();
-
-    if (isEdit) {
-      const target = models.find((m) => m.id === modelToEdit.id);
-      if (target) {
-        target.name = name;
-        target.brandId = brandId;
-        target.brandName = brand?.name.split(' ')[0] || 'Vels';
-        target.modelCode = modelCode || target.modelCode;
-        target.horsePower = hp;
-        target.driveType = drive;
-        target.ptoRPM = pto;
-        target.hitchCategory = hitch;
-        target.price = price;
-        target.imageUrl = imageUrl;
-      }
-      showToast(`Model "${name}" updated!`, { ico: 'check' });
-    } else {
-      const newMod: MachineryModel = {
-        id: `mod-${Date.now()}`,
-        brandId,
-        brandName: brand?.name.split(' ')[0] || 'Vels',
-        name,
-        modelCode: modelCode || `VELS-${hp}-${drive}`,
-        horsePower: hp,
-        driveType: drive,
-        ptoRPM: pto,
-        hitchCategory: hitch,
-        price,
-        imageUrl,
-      };
-      models.push(newMod);
-      showToast(`Machinery model "${newMod.name}" registered!`, { ico: 'check' });
+    const invalid = modalEl.querySelector<HTMLInputElement>('input:invalid');
+    if (invalid) return void invalid.reportValidity();
+    save.disabled = true;
+    try {
+      await changeMatrix(modelToEdit ? 'models/' + modelToEdit.id : 'models', modelToEdit ? 'PUT' : 'POST', {
+        brandId, name, modelCode, horsePower: hp, driveType: drive, ptoRPM: pto, hitchCategory: hitch, price, imageUrl: imageUrl || null,
+      });
+      if (save.isConnected) closeModal();
+      brandFilter = 'all';
+      brandFlaggedOnly = false;
+      searchBrandQuery = '';
+      brandCurrentPage = 1;
+      refreshBrandView();
+      showToast(isEdit ? 'Model updated' : 'Model created', { ico: 'check' });
+    } catch (err: any) {
+      showToast(err.message || 'Could not save model', { ico: 'alert' });
+    } finally {
+      save.disabled = false;
     }
-
-    saveStoredMachineryModels(models);
-    closeModal();
-    updateCompatibilityMatrix(true);
   });
 }
 
@@ -4018,14 +3919,15 @@ function showSubCategoryProductsDrawer(subId: string): void {
     spaNavigate(`/products/catalog?categoryId=${encodeURIComponent(sub.parentId)}&subcategoryId=${encodeURIComponent(sub.id)}`);
   });
 
+  const listEl = document.querySelector('#sub-drawer-prods-list');
+  const titleEl = document.querySelector('#sub-drawer-prods-title');
   void listAdminProducts({ subcategoryId: Number(sub.id) })
     .then((items: ApiProductItem[]) => {
-      const listEl = document.querySelector('#sub-drawer-prods-list');
-      const titleEl = document.querySelector('#sub-drawer-prods-title');
+      if (!listEl?.isConnected) return;
       if (titleEl) {
         titleEl.textContent = `Mapped Storefront SKUs (${items.length})`;
       }
-      if (!listEl) return;
+
       if (!items.length) {
         listEl.innerHTML = `<div class="card" style="padding: 16px; text-align:center; color:var(--muted); font-size:13px;">No products mapped directly to "${escapeHtml(sub.name)}" yet.</div>`;
         return;
@@ -4051,7 +3953,7 @@ function showSubCategoryProductsDrawer(subId: string): void {
         .join('');
     })
     .catch(() => {
-      const listEl = document.querySelector('#sub-drawer-prods-list');
+
       if (listEl) {
         listEl.innerHTML = `<div class="card" style="padding: 16px; text-align:center; color:var(--bad, #dc2626); font-size:13px;">Unable to load mapped products right now.</div>`;
       }
@@ -4106,7 +4008,9 @@ export const page = {
     // Support query params from HTML5 search or hash e.g. ?parent=1 or ?brand=1
     const qs = new URLSearchParams(window.location.search || (window.location.hash.split('?')[1] || ''));
     const parentParam = qs.get('parent');
-    if (parentParam) {
+    if (sub === 'sub' && parentParam) {
+      searchSubQuery = '';
+      subActiveOnly = false;
       subParentFilter = parentParam;
       subCurrentPage = 1;
     } else if (sub === 'sub') {
@@ -4114,7 +4018,10 @@ export const page = {
       subCurrentPage = 1;
     }
     const brandParam = qs.get('brand');
-    if (brandParam) {
+    if (sub === 'list' && brandParam) {
+      searchCategoryQuery = '';
+      catFilter = 'all';
+      catFeaturedOnly = false;
       catBrandFilter = brandParam;
       catCurrentPage = 1;
     } else if (sub === 'list') {

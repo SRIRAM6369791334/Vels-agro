@@ -265,6 +265,8 @@ describe('Complete API Route Matrix, RBAC & Middleware Integration Suite', () =>
       brand: { ...emptyModel },
       category: { ...emptyModel },
       subcategory: { ...emptyModel },
+      compatibilityModel: { ...emptyModel },
+      machineModel: { ...emptyModel },
       product: { ...emptyModel },
       productImage: { ...emptyModel },
       coupon: { ...emptyModel },

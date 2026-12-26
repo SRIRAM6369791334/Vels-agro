@@ -41,6 +41,9 @@ import { handleRazorpayWebhook } from './services/orderService.js';
 import { handleCourierWebhook } from './services/courierService.js';
 import adminReviewRoutes from './routes/adminReviewRoutes.js';
 import adminReturnRoutes from './routes/adminReturnRoutes.js';
+import { clearHomeCache } from './controllers/storefrontHomeController.js';
+import { clearSharedCache } from './middlewares/sharedCache.js';
+import adminCompatibilityRoutes from './routes/adminCompatibilityRoutes.js';
 import adminMachineModelRoutes from './routes/adminMachineModelRoutes.js';
 
 const app = express();
@@ -317,6 +320,18 @@ app.use('/api/v1/admin/auth', authRoutes);
 app.use('/api/v1/admin/dashboard-users', dashboardUserRoutes);
 app.use('/api/v1/admin/roles', roleRoutes);
 app.use('/api/v1/admin/banners', adminBannerRoutes);
+// Finder counts, filtered listings and product details must change together.
+app.use(/^\/api\/v1\/admin\/(banners|brands|categories|subcategories|products|machine-models|compatibility)\b/, (req, res, next) => {
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+    res.once('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        clearSharedCache();
+        clearHomeCache();
+      }
+    });
+  }
+  next();
+});
 app.use('/api/v1/admin/brands', adminBrandRoutes);
 app.use('/api/v1/admin/categories', adminCategoryRoutes);
 app.use('/api/v1/admin/subcategories', adminSubcategoryRoutes);
@@ -324,6 +339,7 @@ app.use('/api/v1/admin/products', adminProductRoutes);
 app.use('/api/v1/admin/coupons', adminCouponRoutes);
 app.use('/api/v1/admin/reviews', adminReviewRoutes);
 app.use('/api/v1/admin/returns', adminReturnRoutes);
+app.use('/api/v1/admin/compatibility', adminCompatibilityRoutes);
 app.use('/api/v1/admin/machine-models', adminMachineModelRoutes);
 app.use('/api/v1/admin', adminOrderRoutes);
 app.use('/api/v1/admin', auditRoutes);

@@ -330,6 +330,7 @@ model Banner {
 }
 
 model Brand {
+  compatibilityModels CompatibilityModel[]
   id             BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
   name           String     @unique @db.VarChar(120)
   slug           String     @unique @db.VarChar(140)
@@ -394,6 +395,7 @@ model Category {
 }
 
 model Subcategory {
+  compatibilityRules CompatibilityRule[]
   id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   categoryId     BigInt    @map("category_id") @db.UnsignedBigInt
   category       Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -1014,4 +1016,32 @@ model MachineModel {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("machine_models")
+}
+
+model CompatibilityModel {
+  id            BigInt @id @default(autoincrement()) @db.UnsignedBigInt
+  brandId       BigInt @map("brand_id") @db.UnsignedBigInt
+  brand         Brand @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  name          String @db.VarChar(120)
+  modelCode     String @unique @map("model_code") @db.VarChar(60)
+  horsePower    Int @map("horse_power")
+  driveType     String @map("drive_type") @db.VarChar(3)
+  ptoRPM        Int @map("pto_rpm")
+  hitchCategory String @map("hitch_category") @db.VarChar(5)
+  price         Decimal @db.Decimal(14,2)
+  imageUrl      String? @map("image_url") @db.VarChar(500)
+  rules         CompatibilityRule[]
+  @@unique([brandId, name])
+  @@map("compatibility_models")
+}
+
+model CompatibilityRule {
+  modelId       BigInt @map("model_id") @db.UnsignedBigInt
+  subcategoryId BigInt @map("subcategory_id") @db.UnsignedBigInt
+  model         CompatibilityModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  subcategory   Subcategory @relation(fields: [subcategoryId], references: [id], onDelete: Cascade)
+  status        String @db.VarChar(20)
+  @@id([modelId, subcategoryId])
+  @@index([subcategoryId])
+  @@map("compatibility_rules")
 }

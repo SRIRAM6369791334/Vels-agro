@@ -411,31 +411,6 @@ select.st-in {
 .st-export > .ico {
   color: var(--muted);
 }
-.st-danger {
-  border: 1px dashed color-mix(in srgb, var(--bad) 45%, transparent);
-  background: color-mix(in srgb, var(--bad) 6%, var(--surface));
-  border-radius: 16px;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-top: 14px;
-  padding: 14px;
-  display: flex;
-}
-.st-danger > div {
-  flex: 220px;
-}
-.st-danger b {
-  color: var(--bad);
-  font-weight: 600;
-  display: block;
-}
-.st-danger small {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  display: block;
-}
 .st-members .card__head {
   flex-wrap: wrap;
 }

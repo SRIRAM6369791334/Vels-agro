@@ -664,7 +664,6 @@ For a known parent `section` with path segments `rest`:
 | Match system | `mobile` | Set theme `system`; checked when active. |
 | Accent colour… | `sparkle` | Open accent popover. |
 | separator | none | `-` |
-| Reset demo data | `refresh`, `danger: true` | Confirm, reset local data, toast `Demo data reset`, reload. |
 | Sign out | `logout` | Run sign-out flow. |
 
 - Account button content:
@@ -3235,7 +3234,7 @@ For a known parent `section` with path segments `rest`:
 | Business details | Card/form | Trading/legal/contact/address/tax/currency/timezone/fiscal start; dirty indicator; save button | `[data-k="co-d-t"]`, `[data-k="co-form"]`, `[data-k="co-dirty"]`, `[data-k="co-save"]` |
 | Stock preferences | Card/preferences | Expiry warning segmented control + live expiring lot count; low-stock mode segmented control; default ship-from location select; week starts segmented control; saved badges per pref row | `[data-k="co-p-t"]`, `[data-k="pref-exp"]`, `[data-k="pref-low"]`, `[data-k="pref-loc"]`, `[data-k="pref-week"]`, `[data-k="co-exp-n"]`, `[data-k="co-loc"]` |
 | Locations | Card/list | Site count subtitle, location rows with kind icon/tone, address/city/manager, capacity meter, stock/capacity, Manage link | `[data-k="co-l-t"]`, `[data-k="co-locs"]` |
-| Your data | Card/actions | Export Stock/Orders/Stock ledger buttons; Reset demo data danger zone | `[data-k="co-x-t"]`, `[data-export="stock|orders|moves"]`, `[data-k="co-reset"]` |
+| Your data | Card/actions | Export Stock/Orders/Stock ledger buttons | `[data-k="co-x-t"]`, `[data-export="stock|orders|moves"]` |
 
 #### B. Input Fields
 | Field label | Code key | Type | Required? | Validation seen | Options source | Default value | Suggested DB column + type |
@@ -3271,7 +3270,6 @@ For a known parent `section` with path segments `rest`:
 | Export Stock (`[data-export="stock"]`) | Downloads stock CSV | Client-side export via `exportStockCsv()`; no backend endpoint in this file. |
 | Export Orders (`[data-export="orders"]`) | Downloads orders CSV | Client-side export via `exportOrdersCsv()`; no backend endpoint. |
 | Export Stock ledger (`[data-export="moves"]`) | Downloads movements CSV | Client-side export via `exportMovementsCsv()`; no backend endpoint. |
-| Reset data (`[data-k="co-reset"]`) | Confirms destructive reset, resets demo data, reloads page | Client-side `resetDemoData()` + `location.reload()`; no backend endpoint in this file. |
 | Manage (locations card) | Navigates to warehouses locations | Route navigation to `/warehouses/locations` |
 
 #### E. Navigation / Links

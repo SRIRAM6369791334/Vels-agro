@@ -511,6 +511,7 @@ describe('QA mobile bugfix regression tests', () => {
   it('listMachineModels defaults missing machine type to Paddy Transplanter and excludes part modelCode when compatibleModels exist', async () => {
     clearMachineCache();
     const fakePrisma = {
+      compatibilityModel: { findMany: async () => [] },
       product: {
         findMany: async () => [
           { modelCode: 'ARM-BUSH-4PC', compatibleModels: 'Kubota SPV-6MD' },
@@ -538,6 +539,8 @@ describe('QA mobile bugfix regression tests', () => {
     const otherCat = { ...main, id: 3n, categoryId: 20n, subcategoryId: 200n, sku: 'VA-3', name: 'Arm Case', slug: 'arm-case' };
     const queries = [];
     setPrismaClient({
+      compatibilityModel: { findMany: async () => [] },
+      machineModel: { findMany: async () => [] },
       product: {
         findFirst: async () => main,
         findMany: async ({ where }) => {

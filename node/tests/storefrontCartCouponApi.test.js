@@ -446,6 +446,8 @@ function installMocks() {
             subcategories: subcategoriesTable.filter((s) => s.categoryId === c.id && !s.deletedAt),
           })),
     },
+    compatibilityModel: { findMany: async () => [] },
+    machineModel: { findMany: async () => [] },
     product: {
       findMany: async ({ where, take } = {}) => {
         const list = productsTable.filter((p) => matchesWhere(p, where)).map(hydrateProduct);

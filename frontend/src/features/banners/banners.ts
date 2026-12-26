@@ -317,7 +317,7 @@ function renderShell(): void {
                   totalCount === 0
                     ? `<button type="button" class="btn btn--primary" id="ban-empty-add-btn">+ Create First Banner</button>`
                     : `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-                         <button type="button" class="btn btn--primary" id="ban-empty-add-btn">+ Create ${state.placementFilter === 'PROMO' ? 'Offers & Promo ' : ''}Banner</button>
+                         <button type="button" class="btn btn--primary" id="ban-empty-add-btn">+ Create Banner</button>
                          <button type="button" class="btn btn--ghost" id="ban-empty-clear-btn">Reset Filters</button>
                        </div>`
                 }
@@ -526,7 +526,7 @@ function openBannerModal(existing?: BannerItem): void {
   let previewSrc = existing?.imageUrl ? resolveBannerImageUrl(existing.imageUrl) : '';
 
   const initialPlacement: BannerPlacement =
-    existing?.placement ?? (state.placementFilter !== 'ALL' ? state.placementFilter : 'HOME');
+    existing?.placement ?? 'HOME';
   const initialLinkType: BannerLinkType =
     existing?.linkType ?? (initialPlacement === 'PROMO' ? 'OFFER' : 'NONE');
   const initialTarget = existing?.linkTargetId ?? '';
@@ -606,7 +606,7 @@ function openBannerModal(existing?: BannerItem): void {
             <input type="text" id="ban-button-text" maxlength="40" placeholder="e.g. Claim Discount / Shop Now" value="${existing?.buttonText ? escapeHtml(existing.buttonText) : ''}" />
           </div>
 
-          <div class="ban-field">
+          <div class="ban-field" style="display: none">
             <label for="ban-placement">Placement</label>
             <select id="ban-placement">
               <option value="HOME" ${initialPlacement === 'HOME' ? 'selected' : ''}>Homepage Hero</option>
@@ -821,7 +821,7 @@ function openBannerModal(existing?: BannerItem): void {
   const targetDatalist = modal.querySelector<HTMLDataListElement>('#ban-target-suggestions')!;
   const quickPicksWrap = modal.querySelector<HTMLElement>('#ban-quick-picks-wrap')!;
   const quickPicksEl = modal.querySelector<HTMLElement>('#ban-quick-picks')!;
-  const placementSelectModal = modal.querySelector<HTMLSelectElement>('#ban-placement')!;
+
   const customWrap = modal.querySelector<HTMLElement>('#ban-custom-url-wrap')!;
   const customInput = modal.querySelector<HTMLInputElement>('#ban-custom-link')!;
   const deepLinkPreview = modal.querySelector<HTMLElement>('#ban-deeplink-preview')!;
@@ -865,13 +865,6 @@ function openBannerModal(existing?: BannerItem): void {
     syncDeepLinkUi();
   });
 
-  placementSelectModal.addEventListener('change', () => {
-    if (placementSelectModal.value === 'PROMO' && linkTypeSelect.value === 'NONE') {
-      linkTypeSelect.value = 'OFFER';
-      syncDeepLinkUi();
-    }
-  });
-
   linkTypeSelect.addEventListener('change', syncDeepLinkUi);
   targetInput.addEventListener('input', syncDeepLinkUi);
   customInput.addEventListener('input', syncDeepLinkUi);
@@ -900,7 +893,7 @@ function openBannerModal(existing?: BannerItem): void {
     const title = (modal.querySelector('#ban-title') as HTMLInputElement).value.trim();
     const subtitle = (modal.querySelector('#ban-subtitle') as HTMLTextAreaElement).value.trim();
     const buttonText = (modal.querySelector('#ban-button-text') as HTMLInputElement).value.trim();
-    const placement = (modal.querySelector('#ban-placement') as HTMLSelectElement).value as BannerPlacement;
+    const placement = initialPlacement;
     const badgeText = (modal.querySelector('#ban-badge') as HTMLInputElement).value.trim();
     const sortOrder = Number((modal.querySelector('#ban-sort-order') as HTMLInputElement).value) || 0;
     const isActive = activeCheckbox.checked;
@@ -952,6 +945,7 @@ function openBannerModal(existing?: BannerItem): void {
         showToast(`Banner "${updated.title}" updated.`);
       } else {
         const created = await createBanner(payload);
+        if (state.placementFilter !== 'ALL') state.placementFilter = 'HOME';
         state.banners = [created, ...state.banners];
         showToast(`Banner "${created.title}" created.`);
       }

@@ -283,6 +283,10 @@ export async function deleteBrand(req, res) {
     });
     if (!existing) return sendError(res, 404, 'Brand not found.');
 
+    if (await prisma.compatibilityModel.count({ where: { brandId: id } })) {
+      return sendError(res, 409, 'Move or delete this brand’s compatibility models first.');
+    }
+
     const activeChildCount = await prisma.category.count({
       where: { brandId: id, deletedAt: null },
     });

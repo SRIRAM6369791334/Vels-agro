@@ -1820,12 +1820,6 @@ function Z(...e) {
     ps.get(`*`)?.forEach((e) => t.add(e)),
     t.forEach((e) => e()));
 }
-function gs() {
-  try {
-    localStorage.removeItem(us);
-  } catch {}
-  ((X = ls()), Z(...fs));
-}
 function _s(e, t, n, r, i = Qo) {
   (X.activity.unshift({ id: Xo(`a`), at: Date.now(), who: i, kind: e, title: t, text: n, href: r }),
     (X.activity.length = Math.min(X.activity.length, 120)));
@@ -5024,18 +5018,6 @@ function kd() {
         },
         { label: `Accent colour…`, icon: `sparkle`, onSelect: () => Ad(n) },
         `-`,
-        {
-          label: `Reset demo data`,
-          icon: `refresh`,
-          danger: !0,
-          onSelect: async () => {
-            (await tl(
-              `Reset demo data?`,
-              `Every change you made here goes back to the starting data.`,
-              `Reset`,
-            )) && (gs(), $(`Demo data reset`), location.reload());
-          },
-        },
         { label: `Sign out`, icon: `logout`, onSelect: Nd },
       ],
       { align: `end` },
@@ -5317,7 +5299,6 @@ const renderTrendBadge = Ic;
 const findSupplierById = Ss;
 const PO_STATUS_NAMES = Mo;
 const closeCurrentPopover = Kc;
-const resetDemoData = gs;
 const KANBAN_STAGES = ko;
 const bindQuickActions = dl;
 const queryOne = io;
@@ -5498,7 +5479,6 @@ export {
   findSupplierById,
   PO_STATUS_NAMES,
   closeCurrentPopover,
-  resetDemoData,
   KANBAN_STAGES,
   bindQuickActions,
   queryOne,
@@ -5675,7 +5655,6 @@ export {
   findSupplierById as Hn,
   PO_STATUS_NAMES as Ht,
   closeCurrentPopover as I,
-  resetDemoData as In,
   KANBAN_STAGES as It,
   bindQuickActions as J,
   queryOne as Jn,

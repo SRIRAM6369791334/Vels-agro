@@ -17,6 +17,7 @@ const disabled = () => process.env.SHARED_CACHE === 'off' || process.env.NODE_EN
 
 export function clearSharedCache() {
   store.clear();
+  inflight.clear();
 }
 
 export function sharedCache(ttlMs = Number(process.env.SHARED_CACHE_TTL_MS || 30_000)) {
@@ -54,7 +55,7 @@ export function sharedCache(ttlMs = Number(process.env.SHARED_CACHE_TTL_MS || 30
 
     const originalJson = res.json.bind(res);
     res.json = (body) => {
-      if (res.statusCode === 200) {
+      if (res.statusCode === 200 && inflight.get(key) === mine) {
         if (store.size >= MAX_ENTRIES) store.delete(store.keys().next().value);
         store.set(key, { status: 200, body, expiresAt: Date.now() + ttlMs });
         finish({ status: 200, body });

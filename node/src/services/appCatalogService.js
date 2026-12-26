@@ -1,7 +1,8 @@
 import { getPrisma } from '../config/prismaClient.js';
 import { ApiError } from '../utils/customerResponse.js';
 import { createNotification, pushStored } from './notificationService.js';
-import { machineNamesOf, machineSlug, parseMachine } from '../utils/machineModels.js';
+import { loadFitment } from './machineFitment.js';
+import { machineSlug } from '../utils/machineModels.js';
 
 /**
  * Small catalogue helpers that only the mobile app needs:
@@ -51,51 +52,11 @@ export async function searchSuggestions(q, prisma = getPrisma()) {
   return value;
 }
 
-const MACHINE_CACHE_TTL_MS = 5 * 60 * 1000;
-const machineCache = { value: null, expiresAt: 0 };
+// Compatibility export for older callers. Finder reads now use the current database state.
+export function clearMachineCache() {}
 
-export function clearMachineCache() {
-  machineCache.value = null;
-  machineCache.expiresAt = 0;
-}
-
-/**
- * Machine models for the Machine Finder screen (cached 5 minutes).
- * Names come from products; make / type / years come from machine_models when the admin added them.
- */
 export async function listMachineModels(prisma = getPrisma()) {
-  if (machineCache.value && machineCache.expiresAt > Date.now()) return machineCache.value;
-  const [rows, details] = await Promise.all([
-    prisma.product.findMany({
-      where: { deletedAt: null, isActive: true },
-      select: { modelCode: true, compatibleModels: true },
-    }),
-    typeof prisma.machineModel?.findMany === 'function'
-      ? prisma.machineModel.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] })
-      : [],
-  ]);
-  const counts = new Map();
-  for (const r of rows) for (const n of machineNamesOf(r)) counts.set(n, (counts.get(n) ?? 0) + 1);
-  const bySlug = new Map(details.map((d, i) => [d.slug, { ...d, order: i }]));
-
-  const value = [...counts.entries()]
-    .map(([name, productCount]) => {
-      const base = parseMachine(name);
-      const d = bySlug.get(base.id);
-      return {
-        ...base,
-        ...(d && { make: d.make, model: d.model, label: `${d.make} ${d.model}` }),
-        type: d?.type || 'Paddy Transplanter',
-        years: d?.years ?? null,
-        productCount,
-        _order: d ? d.order : Number.MAX_SAFE_INTEGER,
-      };
-    })
-    .sort((a, b) => a._order - b._order || b.productCount - a.productCount || a.name.localeCompare(b.name))
-    .map(({ _order, ...m }) => m);
-  machineCache.value = value;
-  machineCache.expiresAt = Date.now() + MACHINE_CACHE_TTL_MS;
-  return value;
+  return (await loadFitment(prisma)).list();
 }
 
 // Admin: machine details used by the Machine Finder ------------------------------------

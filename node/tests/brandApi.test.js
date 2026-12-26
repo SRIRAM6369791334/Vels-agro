@@ -133,6 +133,7 @@ function installMocks() {
   nextSubcategoryId = 1n;
 
   setPrismaClient({
+    compatibilityModel: { count: async () => 0 },
     brand: {
       findMany: async ({ where, select }) => {
         const filtered = brandsTable
@@ -348,6 +349,23 @@ describe('Brands -> Categories -> Subcategories HTTP APIs', () => {
 
   beforeEach(() => {
     installMocks();
+  });
+
+  it('requires authentication and rejects invalid compatibility data before a write', async () => {
+    const base = '/api/v1/admin/compatibility';
+    assert.equal((await api(base, { method: 'GET' })).status, 401);
+    const model = {
+      name: 'Example', modelCode: 'EX', brandId: '1', horsePower: 50, driveType: '4WD',
+      ptoRPM: 540, hitchCategory: 'Cat-2', price: 100, imageUrl: null,
+    };
+    for (const invalid of [{ price: -1 }, { modelCode: ' ' }, { horsePower: 0 }, { driveType: 'X' }, { imageUrl: 'invalid' }]) {
+      const result = await api(base + '/models', { method: 'POST', token: adminToken, body: { ...model, ...invalid } });
+      assert.equal(result.status, 400);
+    }
+    const missing = await api(base + '/models', { method: 'POST', token: adminToken, body: model });
+    assert.equal(missing.status, 404);
+    const badRule = await api(base + '/rules/1/2', { method: 'PUT', token: adminToken, body: { status: 'unknown' } });
+    assert.equal(badRule.status, 400);
   });
 
   it('creates brands with 1:1 logos, links categories & subcategories, and serves cascading hierarchy APIs', async () => {

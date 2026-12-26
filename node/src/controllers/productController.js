@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { getPrisma } from '../config/prismaClient.js';
 import { machineIdsOf } from '../utils/machineModels.js';
-import { resolveMachineName } from '../services/appCatalogService.js';
+import { loadFitment } from '../services/machineFitment.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
 import { notifyBackInStock } from '../services/appCatalogService.js';
@@ -909,10 +909,8 @@ export async function listPublicProducts(req, res) {
     if (featured === 'true') where.isFeatured = true;
     if (inStock === 'true') where.stockQty = { gt: 0 };
     const machineInput = String(machineId || machine || '').trim().slice(0, 80);
-    if (machineInput) {
-      const m = await resolveMachineName(machineInput);
-      where.AND = [...(where.AND ?? []), { OR: [{ modelCode: m }, { compatibleModels: { contains: m } }] }];
-    }
+    const fitment = await loadFitment(prisma);
+    if (machineInput) where.AND = [await fitment.productFilter(machineInput)];
     if (dealsOnly === 'true') {
       where.isDealOfDay = true;
       where.AND = [...(where.AND ?? []), { OR: [{ dealEndsAt: null }, { dealEndsAt: { gt: new Date() } }] }];
@@ -969,7 +967,7 @@ export async function listPublicProducts(req, res) {
       success: true,
       statusCode: 200,
       message: 'Active products fetched successfully.',
-      data: rows.map((r) => serializeProduct(r, { includeWholesale: false })),
+      data: rows.map((r) => ({ ...serializeProduct(r, { includeWholesale: false }), ...fitment.fields(r) })),
       meta: {
         page: pageNum,
         limit: limitNum,
@@ -1047,12 +1045,13 @@ export async function getPublicProductDetail(req, res) {
       }
     }
 
-    const related = relatedRows.map((r) => serializeProduct(r, { includeWholesale: false }));
+    const fitment = await loadFitment(prisma);
+    const related = relatedRows.map((r) => ({ ...serializeProduct(r, { includeWholesale: false }), ...fitment.fields(r) }));
     return sendSuccess(
       res,
       200,
       'Product detail fetched successfully.',
-      serializeProduct(row, { related, includeWholesale: false })
+      { ...serializeProduct(row, { related, includeWholesale: false }), ...fitment.fields(row) }
     );
   } catch (err) {
     console.error('getPublicProductDetail error:', err);
