@@ -43,6 +43,7 @@ import adminReviewRoutes from './routes/adminReviewRoutes.js';
 import adminReturnRoutes from './routes/adminReturnRoutes.js';
 import { clearHomeCache } from './controllers/storefrontHomeController.js';
 import { clearSharedCache } from './middlewares/sharedCache.js';
+import adminCustomerRoutes from './routes/adminCustomerRoutes.js';
 import adminCompatibilityRoutes from './routes/adminCompatibilityRoutes.js';
 import adminMachineModelRoutes from './routes/adminMachineModelRoutes.js';
 
@@ -339,6 +340,7 @@ app.use('/api/v1/admin/products', adminProductRoutes);
 app.use('/api/v1/admin/coupons', adminCouponRoutes);
 app.use('/api/v1/admin/reviews', adminReviewRoutes);
 app.use('/api/v1/admin/returns', adminReturnRoutes);
+app.use('/api/v1/admin/customers', adminCustomerRoutes);
 app.use('/api/v1/admin/compatibility', adminCompatibilityRoutes);
 app.use('/api/v1/admin/machine-models', adminMachineModelRoutes);
 app.use('/api/v1/admin', adminOrderRoutes);

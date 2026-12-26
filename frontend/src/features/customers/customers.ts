@@ -45,11 +45,9 @@ function activateSubtab(subtab: CustomerSubtab): void {
   if (!mountedSubtabs.has(subtab)) {
     mountedSubtabs.add(subtab);
     const subContainer = getSubtabContainer(subtab);
-    if (subtab === 'farmers') {
-      renderFarmersSubtab(subContainer);
-    } else if (subtab === 'stockists') {
+    if (subtab === 'stockists') {
       mountStockistsSubtab(subContainer);
-    } else {
+    } else if (subtab === 'shoppers') {
       mountShoppersSubtab(subContainer);
     }
   }
@@ -107,7 +105,7 @@ export const page: FeaturePage = {
     }
 
     const customerId = params[1];
-    if (customerId) {
+    if (customerId && targetSub !== 'farmers') {
       openCustomerProfileDrawer(customerId, targetSub);
     } else {
       closeActiveCustomerDrawer();
