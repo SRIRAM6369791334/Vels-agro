@@ -1,7 +1,45 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { usePartner } from '../partner'
+import { partnerApi, usePartner } from '../partner'
 import { useWorkspace, Header, Stats, date, money, label, Grid, Status, Export, month } from '../Workspace'
+
+function Fulfilment({order}) {
+  const {refresh}=useWorkspace()
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [rejecting,setRejecting]=useState(false)
+  const next={CONFIRMED:'PACKED',PACKED:'SHIPPED',SHIPPED:'DELIVERED'}[order.status]
+  const pending=order.decision==='PENDING'
+  async function submit(event){
+    event.preventDefault()
+    if(busy)return
+    const form=new FormData(event.currentTarget)
+    const action=event.nativeEvent.submitter.value
+    setBusy(true)
+    setError('')
+    try{
+      await partnerApi('fulfilment','POST',{number:order.number,assignedAt:order.assignedAt,action,...Object.fromEntries([...form].filter(([,v])=>v.trim()))})
+    }catch(err){setError(err.message)}
+    finally{await refresh();setBusy(false)}
+  }
+  if(!next && order.status!=='PLACED')return null
+  return <form onSubmit={submit}>
+    <fieldset disabled={busy} className="live-tools" style={{border:0}}>
+      {pending ? rejecting ? <>
+        <input name="reason" placeholder="Reason for rejection" required minLength={2} maxLength={255}/>
+        <button className="btn btn--primary" value="REJECT">Confirm rejection</button>
+        <button type="button" onClick={()=>setRejecting(false)}>Back</button>
+      </> : <>
+        <button className="btn btn--primary" value="ACCEPT">Accept order</button>
+        <button type="button" className="btn btn--outline" onClick={()=>setRejecting(true)}>Reject order</button>
+      </> : <>
+        {next==='SHIPPED' && <><input name="courierName" placeholder="Courier (optional)" maxLength={100}/><input name="trackingNumber" placeholder="Tracking number (optional)" maxLength={100}/></>}
+        {next && <button className="btn btn--primary" value={next}>{next==='DELIVERED' && order.paymentMethod==='COD'?'Confirm COD collected & delivered':'Mark as '+label(next)}</button>}
+      </>}
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+  </form>
+}
 
 export default function Orders(){
   const {orders:referred,assignedOrders=[],earned,customers}=useWorkspace()
@@ -36,6 +74,7 @@ export default function Orders(){
     {selected && <section className="live-panel live-detail"><div className="live-line"><h2>{selected.number}</h2><Status status={selected.status}/><button className="btn btn--outline btn--sm" onClick={()=>select(null)}>Close</button></div>
       <p>{selected.customer} · Placed {date(selected.placedAt)} {selected.deliveredAt && ' · Delivered '+date(selected.deliveredAt)}</p>
       {assigned && <p>Assigned {date(selected.assignedAt)} · {selected.paymentMethod}<br/>{selected.phone} {selected.address}</p>}
+      {assigned && <Fulfilment key={selected.number+selected.assignedAt} order={selected}/> }
       {selected.items.map((item,i)=><div className="live-line" key={i}><span>{item.productName} × {item.quantity}</span>{money(item.lineTotal)}</div>)}
       <div className="live-line"><b>Order total</b><b>{money(selected.total)}</b></div>
       {!assigned && <div className="live-line"><span>Commission · {selected.rate ?? 0}% on {money(selected.eligible)}</span><b>{money(selected.commission)}</b></div>}
@@ -46,7 +85,7 @@ export default function Orders(){
           {[...new Set(orders.map(o=>o.status))].map(s=><option key={s} value={s}>{label(s)}</option>)}</select>
         <input aria-label="Order month" type="month" value={period} onChange={e=>setPeriod(e.target.value)}/>
         {customer && <button onClick={()=>setParams({})}>{customer.fullName} ×</button>}</>}
-      rows={list.map(o=>[<><b>{o.number}</b><small>{o.customer}</small></>,date(o.placedAt),<Status status={o.status}/>,money(o.total),assigned?date(o.assignedAt):money(o.commission),
+      rows={list.map(o=>[<><b>{o.number}</b><small>{o.customer}</small></>,date(o.placedAt),<><Status status={o.status}/>{assigned && <small>{label(o.decision)}</small>}</>,money(o.total),assigned?date(o.assignedAt):money(o.commission),
         <button className="btn btn--outline btn--sm" onClick={()=>select(o.number)}>View order</button>])}/>
   </div>
 }

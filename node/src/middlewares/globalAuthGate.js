@@ -74,7 +74,8 @@ export function globalAuthGate(req, res, next) {
   }
 
   const fullPath = normalizeApiPath(req);
-  const cookieRoute = (req.method === 'GET' && /^\/api\/v1\/auth\/partner\/(sessions?|dashboard)$/.test(fullPath))
+  const cookieRoute = (req.method === 'POST' && fullPath === '/api/v1/auth/partner/fulfilment')
+    || (req.method === 'GET' && /^\/api\/v1\/auth\/partner\/(sessions?|dashboard)$/.test(fullPath))
     || (req.method === 'PUT' && /^\/api\/v1\/auth\/partner\/(password|targets\/\d{4}-\d{2})$/.test(fullPath))
     || (req.method === 'DELETE' && /^\/api\/v1\/auth\/partner\/sessions\/[^/]+$/.test(fullPath));
   if (cookieRoute && req.get('X-Requested-With') === 'PartnerPortal'

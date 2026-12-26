@@ -19,7 +19,7 @@ export async function partnerDashboard({ id: userId, role }) {
       } },
       ...(dealer && { assignments: {
         orderBy: { assignedAt:'desc' },
-        select: { assignedAt:true, order:{ select:{
+        where:{decision:{not:"REJECTED"}}, select: { decision:true,assignedAt:true, order:{ select:{
           orderNumber:true, placedAt:true, status:true, grandTotal:true, paymentMethod:true,
           shipName:true, shipPhone:true, shipAddressLine:true, shipArea:true, shipCityDistrict:true, shipState:true, shipPincode:true,
           items:{select:{productName:true,quantity:true,lineTotal:true,sku:true},orderBy:{id:'asc'}},
@@ -66,7 +66,7 @@ export async function partnerDashboard({ id: userId, role }) {
   });
   const paid = payouts.reduce((sum, payout) => sum.plus(payout.amount), decimal(0));
   return {
-    ...(dealer && { assignedOrders: assignments.map(({assignedAt,order:o})=>({
+    ...(dealer && { assignedOrders: assignments.map(({decision,assignedAt,order:o})=>({ decision,
       assignedAt, number:o.orderNumber, placedAt:o.placedAt, status:o.status, total:o.grandTotal,
       items:o.items, paymentMethod:o.paymentMethod, customer:o.shipName,
       ...(o.status !== 'CANCELLED' && { phone:o.shipPhone, address:[o.shipAddressLine,o.shipArea,o.shipCityDistrict,o.shipState,o.shipPincode].filter(Boolean).join(', ') }),

@@ -1,3 +1,6 @@
+import { advanceOrder } from '../services/advanceOrder.js';
+import { notifyEvent } from '../services/notificationService.js';
+import { PortalError } from '../utils/portalErrors.js';
 import { partnerDashboard } from '../services/partnerDashboard.js';
 import { upsertSalesTarget } from '../services/portalSettingsService.js';
 import { salesTargetPeriodParamSchema, salesTargetUpdateSchema } from '../validators/portalSettingsValidator.js';
@@ -95,4 +98,43 @@ router.delete('/sessions/:id', portalAsyncHandler(async (req, res) => {
 
 }));
 
+
+const fulfilment = z.object({
+  number:z.string().min(1).max(32), assignedAt:z.string().datetime(),
+  action:z.enum(['ACCEPT','REJECT','PACKED','SHIPPED','DELIVERED']),
+  reason:z.string().trim().min(2).max(255).optional(),
+  courierName:z.string().trim().min(1).max(100).optional(),
+  trackingNumber:z.string().trim().min(1).max(100).optional(),
+});
+router.post('/fulfilment', portalValidate(fulfilment), portalAsyncHandler(async(req,res)=>{
+  if(req.user.role!=='dealer') throw portalForbidden('Dealer access required.');
+  const {number,assignedAt,action,reason,courierName,trackingNumber}=req.body;
+  const db=getPrisma();
+  const conflict=()=>{throw new PortalError(409,'Assignment or order changed. Refresh and retry.','ORDER_CHANGED');};
+  const result=await db.$transaction(async tx=>{
+    const row=await tx.dealerAssignment.findFirst({
+      where:{assignedAt:new Date(assignedAt),order:{orderNumber:number},dealer:{userId:req.user.id,status:'ACTIVE',partnerType:'DEALER'}},
+      include:{order:true},
+    });
+    if(!row || row.decision==='REJECTED') throw portalForbidden('Order unavailable.');
+    const {order}=row;
+    let status=action;
+    if(action==='ACCEPT'||action==='REJECT'){
+      if(row.decision!=='PENDING'||!['PLACED','CONFIRMED'].includes(order.status)) conflict();
+      if(action==='REJECT'&&!reason) throw new PortalError(422,'Provide a rejection reason.','REASON_REQUIRED');
+      await tx.dealerAssignment.update({where:{orderId:order.id},data:{
+        decision:action==='ACCEPT'?'ACCEPTED':'REJECTED',reason:action==='REJECT'?reason:null,decidedAt:new Date(),
+      }});
+      status=action==='REJECT'?order.status:'CONFIRMED';
+    } else if(row.decision!=='ACCEPTED'||({CONFIRMED:'PACKED',PACKED:'SHIPPED',SHIPPED:'DELIVERED'})[order.status]!==action) conflict();
+    if(status!==order.status) await advanceOrder(tx,order,{status,courierName,trackingNumber},{id:req.user.id,user_type:'DEALER'});
+    return {status,id:order.id,customerId:order.customerId};
+  },{isolationLevel:'Serializable'}).catch(err=>{
+    if(['P2034','P2025'].includes(err.code)) conflict();
+    throw err;
+  });
+  const message=action==='REJECT'?'Awaiting dealer reassignment':action==='ACCEPT'?'Accepted by dealer':action.toLowerCase();
+  await notifyEvent(db,result.customerId,'ORDER','Order update',number+' · '+message,result.id);
+  return sendPortalSuccess(res,{data:{status:result.status}});
+}));
 export default router;

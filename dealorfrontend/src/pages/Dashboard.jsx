@@ -40,7 +40,7 @@ export default function Dashboard(){
     {dealer && <section className="live-panel">
       <div className="live-line"><h2>Assigned orders · {assignedOrders.length}</h2><Link to="/orders?view=assigned">View all ↗</Link></div>
       {assignedOrders.slice(0,5).map(o=><Link key={o.number} className="live-line" to={'/orders?view=assigned&order='+encodeURIComponent(o.number)}>
-        <span><b>{o.number}</b><small>{o.customer} · Assigned {date(o.assignedAt)}</small></span>
+        <span><b>{o.number}</b><small>{o.customer} · {o.decision} · Assigned {date(o.assignedAt)}</small></span>
         <Status status={o.status}/><b>{money(o.total)}</b>
       </Link>)}
       {!assignedOrders.length && <p className="live-empty">No orders assigned yet.</p>}

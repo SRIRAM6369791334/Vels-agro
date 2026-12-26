@@ -1,0 +1,1 @@
+ALTER TABLE dealer_assignments ADD decision VARCHAR(12) NOT NULL DEFAULT 'PENDING', ADD reason VARCHAR(255) NULL, ADD decided_at DATETIME(3) NULL;

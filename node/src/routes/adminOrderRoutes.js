@@ -89,12 +89,12 @@ router.get(assignmentPath, requirePermission('orders.read'), validate(orderIdPar
   res.set('Cache-Control','private, no-store');
   const db = getPrisma();
   const order = await db.order.findUnique({ where: { id: req.valid.params.id },
-    select: { status:true, assignment:{ select:{dealer:{select:dealerFields}} } } });
+    select: { status:true, assignment:{ select:{decision:true,reason:true,dealer:{select:dealerFields}} } } });
   if (!order) return sendError(res,404,'Order not found.');
   const editable = assignable.includes(order.status) && (req.user.user_type === 'SUPER_ADMIN' ||
     req.user.permissions.some(p=>['*','orders.update'].includes(p)));
   const dealers = editable ? await db.partnerProfile.findMany({ where:eligibleDealer, select:dealerFields, orderBy:{user:{fullName:'asc'}} }) : [];
-  return sendSuccess(res,200,'Assignment loaded.',{ editable, current:order.assignment ? option(order.assignment.dealer) : null, dealers:dealers.map(option) });
+  return sendSuccess(res,200,'Assignment loaded.',{ editable, decision:order.assignment?.decision, reason:order.assignment?.reason, current:order.assignment ? option(order.assignment.dealer) : null, dealers:dealers.map(option) });
 });
 
 const partnerId = z.string().regex(/^[1-9]\d{0,17}$/).nullable();
@@ -113,7 +113,7 @@ router.patch(assignmentPath, requirePermission('orders.update'), validate(orderI
         }
         const dealer = await tx.partnerProfile.findFirst({where:{...eligibleDealer,id:BigInt(dealerId)},select:{id:true}});
         if (!dealer) return 'Choose an active dealer.';
-        const data = {dealerId:dealer.id, assignedAt:new Date(), assignedBy:req.user.user_type+':'+req.user.id};
+        const data = {decision:"PENDING",reason:null,decidedAt:null,dealerId:dealer.id, assignedAt:new Date(), assignedBy:req.user.user_type+':'+req.user.id};
         await tx.dealerAssignment.upsert({where:{orderId},create:{orderId,...data},update:data});
       },{isolationLevel:'Serializable'});
       if(error) return sendError(res,409,error);

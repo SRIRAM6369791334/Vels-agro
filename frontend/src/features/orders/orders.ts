@@ -396,11 +396,14 @@ async function dealerAssignment(panel: HTMLElement, id: number) {
   const path = '/admin/orders/'+id+'/assignment';
   const display = (p:Dealer)=>p.name+' · '+p.area+' (#'+p.id+')';
   try {
-    const {data} = await assignmentRequest<{current: Dealer|null; dealers:Dealer[]; editable:boolean}>(path);
+    const {data} = await assignmentRequest<{decision?:string; reason?:string; current: Dealer|null; dealers:Dealer[]; editable:boolean}>(path);
     const {current,dealers,editable} = data;
+    const signature=JSON.stringify(data);
+    if(panel.dataset.signature===signature && panel.querySelector('p')) return;
+    panel.dataset.signature=signature;
     panel.innerHTML = '<h3>Assigned dealer</h3>';
     const info = document.createElement('p');
-    info.textContent = current ? display(current) : 'Unassigned';
+    info.textContent = current ? [display(current),data.decision,data.reason].filter(Boolean).join(' · ') : 'Unassigned';
     panel.append(info);
     if (!editable) return;
     const row = document.createElement('div');
@@ -430,6 +433,7 @@ async function dealerAssignment(panel: HTMLElement, id: number) {
         await assignmentRequest(path,{method:'PATCH',body:JSON.stringify({dealerId:select.value==='remove'?null:select.value,previous:current?.id ?? null})});
         showToast('Dealer assignment saved',{ico:'check'});
       } catch(error) { showToast((error as Error).message,{ico:'alert'}); }
+      delete panel.dataset.signature;
       await dealerAssignment(panel,id);
     };
     row.append(select,save);
@@ -2165,6 +2169,25 @@ function cn(e, t) {
     closeDrawer();
   }
 }
+let orderPoll: number;
+async function refreshLiveOrders() {
+  if(document.hidden || !N || N.hidden || !I('all')) return;
+  const open=B?.kind==='order' && B.id.startsWith('api-') ? B : null;
+  if(!open) return syncOrdersFromApi();
+  const panel=open.el.querySelector('[data-assignment]');
+  if(!panel || panel.contains(document.activeElement)) return;
+  const id=Number(open.id.slice(4));
+  try {
+    const order=await getAdminOrderById(id);
+    if(B!==open) return;
+    const mapped=mapApiOrderToStore(order);
+    if(findOrderById(open.id)?._apiStatus!==order.status){
+      store.orders=[mapped,...store.orders.filter(item=>item.id!==open.id)];
+      gt(); q(false); ut();
+    }
+    await dealerAssignment(panel,id);
+  } catch { /* Retry on the next visible refresh. */ }
+}
 export const page = {
   title: (e) =>
     ({
@@ -2203,6 +2226,8 @@ export const page = {
     void syncOrdersFromApi();
   },
   enter({ params, same }) {
+    clearInterval(orderPoll);
+    orderPoll=window.setInterval(refreshLiveOrders,12000);
     let n = Le.includes(params[0]) ? params[0] : `all`;
     if (!(same && n === Re && ze.has(n))) {
       sn(n);

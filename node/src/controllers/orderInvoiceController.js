@@ -1,3 +1,4 @@
+import { advanceOrder } from '../services/advanceOrder.js';
 import { notifyEvent } from '../services/notificationService.js';
 import { getPrisma } from '../config/prismaClient.js';
 import { sendSuccess, sendError } from '../utils/response.js';
@@ -140,40 +141,7 @@ export async function transitionAdminOrder(req, res) {
         });
       }
 
-      const now = new Date();
-      const data = { status: body.status };
-      if (body.status === 'CONFIRMED' && !existing.confirmedAt) data.confirmedAt = now;
-      if (body.status === 'SHIPPED') {
-        if (!existing.confirmedAt) data.confirmedAt = now;
-        data.shippedAt = now;
-        if (body.courierName !== undefined) data.courierName = body.courierName;
-        if (body.trackingNumber !== undefined) data.trackingNumber = body.trackingNumber;
-        if (body.trackingUrl !== undefined) data.trackingUrl = body.trackingUrl;
-      }
-      if (body.status === 'DELIVERED') {
-        data.deliveredAt = now;
-        if (existing.paymentMethod === 'COD') {
-          await tx.payment.updateMany({
-            where: { orderId: existing.id, method: 'COD', status: 'COD_PENDING' },
-            data: { status: 'COD_COLLECTED', paidAt: now },
-          });
-        }
-      }
-
-      await tx.order.update({ where: { id: existing.id, status: existing.status }, data });
-      await tx.orderStatusHistory.create({
-        data: {
-          orderId: existing.id,
-          fromStatus: existing.status,
-          toStatus: body.status,
-          note: body.note || `Order moved to ${body.status}`,
-          changedByType: req.user?.user_type || 'SYSTEM',
-          changedById: req.user?.id ? BigInt(req.user.id) : null,
-        },
-      });
-
-      await issueOrderInvoice(tx, existing.id);
-
+      await advanceOrder(tx, existing, body, req.user ?? {});
       return tx.order.findFirst({
         where: { id: existing.id },
         include: {

@@ -134,6 +134,7 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
     }),
     paymentMethod: order.paymentMethod,
     status: order.status,
+    dealerDecision: order.assignment?.decision ?? null,
     totals: {
       itemsMrpTotal: round2(order.itemsMrpTotal),
       itemsTotal: round2(order.itemsTotal),
@@ -264,6 +265,7 @@ function orderItemImage(item) {
 }
 
 const fullOrderInclude = {
+  assignment: { select: { decision:true } },
   customer: { select: { id: true, fullName: true, mobile: true, email: true } },
   items: {
     orderBy: { id: 'asc' },

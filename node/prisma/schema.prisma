@@ -1067,6 +1067,9 @@ model PartnerPayout {
 }
 
 model DealerAssignment {
+  decision String @default("PENDING") @db.VarChar(12)
+  reason String? @db.VarChar(255)
+  decidedAt DateTime? @map("decided_at")
   orderId BigInt @id @map("order_id") @db.UnsignedBigInt
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   dealerId BigInt @map("dealer_id") @db.UnsignedBigInt
