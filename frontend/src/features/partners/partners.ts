@@ -99,9 +99,9 @@ function profile(p: Partner) {
     if (action === 'reset-password') {
       const attrs = 'type="password" autocomplete="new-password" minlength="12" maxlength="72"';
       return drawer('Reset password for ' + p.user.fullName,
-        `<p>${title(p.partnerType)} · ${esc(p.user.email)} · ${esc(p.referralCode)}</p>
+        `<p>${title(p.partnerType)} &middot; ${esc(p.user.email)} &middot; ${esc(p.referralCode)}</p>
         <p>This signs the partner out on all devices and invalidates unused reset links.</p>
-        <div class="partner-fields">${field('password','New password (12–72 characters)', '', attrs)}
+        <div class="partner-fields">${field('password','New password (12 to 72 characters)', '', attrs)}
         ${field('confirmation','Confirm new password','',attrs)}</div>`,
         save('Reset password'), async data => {
           const password = String(data.get('password'));
