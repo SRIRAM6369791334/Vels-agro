@@ -35,7 +35,7 @@ export async function listAdminOrders(req, res) {
     const skip = (page - 1) * limit;
 
     const where = {};
-    if (status && ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].includes(String(status))) {
+    if (status && ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].includes(String(status))) {
       where.status = String(status);
     }
     if (paymentMethod && ['ONLINE', 'COD'].includes(String(paymentMethod))) {
@@ -106,8 +106,9 @@ export async function getAdminOrderById(req, res) {
 
 const ALLOWED_TRANSITIONS = {
   PAYMENT_PENDING: ['CONFIRMED', 'CANCELLED'],
-  PLACED: ['CONFIRMED', 'SHIPPED', 'CANCELLED'],
-  CONFIRMED: ['SHIPPED', 'CANCELLED'],
+  PLACED: ['CONFIRMED', 'CANCELLED'],
+  CONFIRMED: ['PACKED', 'CANCELLED'],
+  PACKED: ['SHIPPED', 'CANCELLED'],
   SHIPPED: ['DELIVERED'],
   DELIVERED: [],
   CANCELLED: [],
@@ -159,7 +160,7 @@ export async function transitionAdminOrder(req, res) {
         }
       }
 
-      await tx.order.update({ where: { id: existing.id }, data });
+      await tx.order.update({ where: { id: existing.id, status: existing.status }, data });
       await tx.orderStatusHistory.create({
         data: {
           orderId: existing.id,
@@ -199,6 +200,7 @@ export async function transitionAdminOrder(req, res) {
     return sendSuccess(res, 200, `Order moved to ${body.status}.`, after);
   } catch (err) {
     if (err.statusCode) return sendError(res, err.statusCode, err.message);
+    if (err.code === 'P2025') return sendError(res, 409, 'Order changed. Refresh and try again.');
     console.error('transitionAdminOrder error:', err);
     return sendError(res, 500, 'Failed to transition order.');
   }

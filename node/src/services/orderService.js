@@ -96,6 +96,7 @@ function trackingEvent(order, h) {
     note: h.note ?? null,
     createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
   };
+  if (h.toStatus === 'PACKED') event.status = 'packed';
   if (h.toStatus === 'CONFIRMED') event.status = 'processing';
   if (order.paymentMethod !== 'ONLINE') return event;
   if (h.toStatus === 'PAYMENT_PENDING' && order.status !== 'PAYMENT_PENDING' &&
@@ -1177,7 +1178,7 @@ export async function listCustomerOrders(customerId, { page = 1, limit = 20, sta
   const and = [];
   // App tabs: Active = still moving, Delivered, Closed = cancelled / returned / RTO
   if (filter === 'active') {
-    and.push({ status: { in: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'SHIPPED'] } });
+    and.push({ status: { in: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED'] } });
     and.push({ NOT: { shipments: { some: { status: { in: ['RTO', 'RTO_DELIVERED', 'LOST', 'DAMAGED'] } } } } });
   } else if (filter === 'delivered') {
     and.push({ status: 'DELIVERED' }, { NOT: { returnRequests: { some: { status: { in: OPEN_RETURN_STATUSES } } } } });
@@ -1249,7 +1250,7 @@ export async function cancelOrderInternal(tx, order, reason, { actorType, actorI
     const latestOrder = await tx.order.findFirst({ where: { id: order.id }, select: { status: true } });
     currentStatus = latestOrder?.status ?? currentStatus;
   }
-  if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(currentStatus)) {
+  if (!['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PACKED'].includes(currentStatus)) {
     throw new ApiError('NOT_CANCELLABLE', null, null, `Order in status "${currentStatus}" cannot be cancelled.`);
   }
   // A shipment that the courier has already picked up cannot be cancelled from here.
@@ -1434,7 +1435,7 @@ export async function getCustomerOrderInvoice(customerId, orderId, prisma = getP
     throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
   }
   let invoice = order.invoices.find((i) => i.status === 'ISSUED') || order.invoices[0];
-  if (!invoice && ['PLACED', 'CONFIRMED', 'SHIPPED', 'DELIVERED'].includes(order.status)) {
+  if (!invoice && ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED'].includes(order.status)) {
     invoice = await issueOrderInvoice(prisma, order.id);
   }
   if (!invoice) {

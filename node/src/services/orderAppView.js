@@ -1,6 +1,6 @@
 /**
  * Mobile app view of an order: the app shows 11 statuses and a 7 step timeline,
- * the backend stores 6 order statuses + shipment + return data. This maps one to the other
+ * the backend stores 7 order statuses + shipment + return data. This maps one to the other
  * so the approved app screens work without changing the admin order flow.
  *
  * App statuses (OrderStatus enum in the app):
@@ -49,6 +49,7 @@ export function computeAppStatus(order) {
       if (shipment?.status === 'OUT_FOR_DELIVERY') return 'outForDelivery';
       if (['RTO', 'RTO_DELIVERED', 'LOST', 'DAMAGED'].includes(shipment?.status)) return 'deliveryFailed';
       return 'shipped';
+    case 'PACKED': return 'packed';
     case 'CONFIRMED':
     case 'PLACED':
       if (shipment && PACKED_SHIPMENT.includes(shipment.status)) return 'packed';
@@ -71,7 +72,7 @@ export function buildTimeline(order, appStatus) {
     placed: order.placedAt,
     paymentConfirmed: order.paymentMethod === 'COD' ? paid?.paidAt ?? null : paid?.paidAt ?? order.confirmedAt,
     processing: order.confirmedAt,
-    packed: shipment?.createdAt ?? null,
+    packed: order.statusHistory?.find(h => h.toStatus === 'PACKED')?.createdAt ?? shipment?.createdAt ?? null,
     shipped: order.shippedAt ?? shipment?.shippedAt ?? null,
     outForDelivery: null,
     delivered: order.deliveredAt,
@@ -105,7 +106,7 @@ export function appOrderFields(order) {
     appStatus,
     appStatusLabel: LABELS[appStatus],
     timeline: buildTimeline(order, appStatus),
-    canCancel: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED'].includes(order.status) && (!shipment || PACKED_SHIPMENT.includes(shipment.status) || shipment.status === 'CANCELLED'),
+    canCancel: ['PAYMENT_PENDING', 'PLACED', 'CONFIRMED', 'PACKED'].includes(order.status) && (!shipment || PACKED_SHIPMENT.includes(shipment.status) || shipment.status === 'CANCELLED'),
     canReturn: order.status === 'DELIVERED' && !ret && Boolean(returnOpenUntil && returnOpenUntil > new Date()),
     returnWindowEndsAt: iso(returnOpenUntil),
     shipment: shipment

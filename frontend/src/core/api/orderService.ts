@@ -4,6 +4,7 @@ export type ApiOrderStatus =
   | 'PAYMENT_PENDING'
   | 'PLACED'
   | 'CONFIRMED'
+  | 'PACKED'
   | 'SHIPPED'
   | 'DELIVERED'
   | 'CANCELLED';
@@ -133,7 +134,7 @@ export async function getAdminOrderById(id: number): Promise<ApiOrderItem> {
 export async function transitionAdminOrder(
   id: number,
   payload: {
-    status: 'CONFIRMED' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+    status: 'CONFIRMED' | 'PACKED' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
     note?: string;
     courierName?: string;
     trackingNumber?: string;

@@ -701,6 +701,19 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
       assert.equal(view.appStatus, 'processing');
     }
     assert.equal(current.statusHistory.at(-1).status, 'processing');
+    const advance = status => api(`/api/v1/admin/orders/${created.id}/transition`, {
+      method: 'PATCH', token: adminToken, body: { status },
+    });
+    assert.equal((await advance('SHIPPED')).status, 409);
+    const before = alerts.length;
+    assert.equal((await advance('PACKED')).status, 200);
+    assert.equal((await advance('PACKED')).status, 409);
+    assert.equal(alerts.length, before + 1);
+    const packed = (await api(url, flutter)).body.data;
+    assert.equal(packed.status, 'PACKED');
+    assert.equal(packed.appStatus, 'packed');
+    assert.equal(packed.shippedAt, null);
+    assert.equal(packed.statusHistory.at(-1).status, 'packed');
   });
 
   it('places COD order (inter-state IGST), allows admin shipping & delivery, and restores stock/coupon on customer cancel', async () => {
@@ -726,13 +739,17 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.equal(codOrder.invoice.cgstAmount, 0);
     assert.equal(productsTable[0].stockQty, 6);
 
-    // Admin transitions order CONFIRMED -> SHIPPED -> DELIVERED (auto collects COD)
+    // Admin transitions order CONFIRMED -> PACKED -> SHIPPED -> DELIVERED (auto collects COD)
     const confRes = await api(`/api/v1/admin/orders/${codOrder.id}/transition`, {
       method: 'PATCH',
       token: adminToken,
       body: { status: 'CONFIRMED', note: 'Packed at Coimbatore' },
     });
     assert.equal(confRes.status, 200);
+    const packRes = await api(`/api/v1/admin/orders/${codOrder.id}/transition`, {
+      method: 'PATCH', token: adminToken, body: { status: 'PACKED' },
+    });
+    assert.equal(packRes.status, 200);
     const shipRes = await api(`/api/v1/admin/orders/${codOrder.id}/transition`, {
       method: 'PATCH',
       token: adminToken,
