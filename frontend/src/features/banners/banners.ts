@@ -105,22 +105,10 @@ function getTargetSuggestions(linkType: BannerLinkType): TargetSuggestionItem[] 
     return [...schemes, ...discounts];
   }
   if (linkType === 'CATEGORY') {
-    return liveCategoryTargets.length
-      ? liveCategoryTargets
-      : [
-          { value: 'planting-claws', label: 'Planting Claws (planting-claws)' },
-          { value: 'planting-arms', label: 'Planting Arms (planting-arms)' },
-          { value: 'shafts-joints', label: 'Shafts & Joints (shafts-joints)' },
-          { value: 'push-mechanism', label: 'Push Mechanism (push-mechanism)' },
-        ];
+    return liveCategoryTargets;
   }
   if (linkType === 'PRODUCT') {
-    return liveProductTargets.length
-      ? liveProductTargets
-      : [
-          { value: 'VA-CLW-001', label: 'VA-CLW-001 · Titanium RH Planting Claw' },
-          { value: 'VA-ARM-001', label: 'VA-ARM-001 · High-Speed Rotary Arm Case' },
-        ];
+    return liveProductTargets;
   }
   if (linkType === 'DEALER') {
     return [
@@ -451,42 +439,52 @@ function bindShellEvents(): void {
   });
 }
 
-async function loadBanners(): Promise<void> {
-  state.loading = true;
-  state.error = null;
-  renderShell();
-
-  try {
-    const [banners, cats, prods, coupons] = await Promise.all([
-      listBanners(),
-      listAdminCategories().catch(() => []),
-      listAdminProducts().catch(() => []),
-      listAdminCoupons().catch(() => []),
-    ]);
-    state.banners = sortBanners(banners);
-    if (cats.length) {
-      liveCategoryTargets = cats.map((c: any) => {
+async function refreshDynamicTargets(): Promise<void> {
+  const [cats, prods, coupons] = await Promise.all([
+    listAdminCategories().catch(() => null),
+    listAdminProducts().catch(() => null),
+    listAdminCoupons().catch(() => null),
+  ]);
+  if (cats) {
+    liveCategoryTargets = cats
+      .filter((c: any) => c.isActive !== false)
+      .map((c: any) => {
         const slugOrId = (c.slug || String(c.id || '')).trim();
         return {
           value: slugOrId,
           label: `${c.name} (${slugOrId})`,
         };
       });
-    }
-    if (prods.length) {
-      liveProductTargets = prods.slice(0, 20).map((p: any) => ({
+  }
+  if (prods) {
+    liveProductTargets = prods
+      .filter((p: any) => p.isActive !== false)
+      .map((p: any) => ({
         value: p.slug || String(p.id),
         label: `${p.sku} · ${p.name}`,
       }));
-    }
-    if (coupons.length) {
-      liveCouponTargets = coupons
-        .filter((c: any) => c.isActive !== false)
-        .map((c: any) => ({
-          value: c.code,
-          label: `${c.code} · ${c.title || 'Coupon'}`,
-        }));
-    }
+  }
+  if (coupons) {
+    liveCouponTargets = coupons
+      .filter((c: any) => c.isActive !== false)
+      .map((c: any) => ({
+        value: c.code,
+        label: `${c.code} · ${c.title || 'Coupon'}`,
+      }));
+  }
+}
+
+async function loadBanners(): Promise<void> {
+  state.loading = true;
+  state.error = null;
+  renderShell();
+
+  try {
+    const [banners] = await Promise.all([
+      listBanners(),
+      refreshDynamicTargets(),
+    ]);
+    state.banners = sortBanners(banners);
   } catch (err: any) {
     state.error = err?.message || 'Unable to load banners from server.';
   } finally {
@@ -869,8 +867,11 @@ function openBannerModal(existing?: BannerItem): void {
 
     if (!isNone && !isCustom && suggestions.length > 0) {
       quickPicksWrap.hidden = false;
-      quickPicksEl.innerHTML = suggestions
-        .slice(0, 8)
+      const visibleSuggestions =
+        linkType === 'CATEGORY' || linkType === 'COUPON'
+          ? suggestions
+          : suggestions.slice(0, 12);
+      quickPicksEl.innerHTML = visibleSuggestions
         .map(
           (item) =>
             `<button type="button" class="ban-copy-btn ban-quick-pick" data-pick-val="${escapeHtml(item.value)}" title="${escapeHtml(item.label)}">${escapeHtml(item.label.length > 36 ? `${item.label.slice(0, 35)}…` : item.label)}</button>`
@@ -896,6 +897,9 @@ function openBannerModal(existing?: BannerItem): void {
   targetInput.addEventListener('input', syncDeepLinkUi);
   customInput.addEventListener('input', syncDeepLinkUi);
   syncDeepLinkUi();
+  void refreshDynamicTargets().then(() => {
+    if (modal.isConnected) syncDeepLinkUi();
+  });
 
   modal.querySelector('#ban-modal-copy-link')?.addEventListener('click', async () => {
     const text = deepLinkPreview.textContent || '';
