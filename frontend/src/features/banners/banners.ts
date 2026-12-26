@@ -19,11 +19,22 @@ import {
   validateBannerImageUrl,
 } from '../../core/api/bannerService';
 import { listAdminCategories } from '../../core/api/categoryService';
+import { listAdminCoupons } from '../../core/api/couponService';
 import { listAdminProducts } from '../../core/api/productService';
-import { getStoredCoupons, getStoredDealerSchemes, getStoredDiscounts } from '../promotions/promotions-data';
+import { getStoredDealerSchemes, getStoredDiscounts } from '../promotions/promotions-data';
 
-let liveCategoryNames: string[] = [];
+let liveCategoryTargets: Array<{ value: string; label: string }> = [];
+let liveCouponTargets: Array<{ value: string; label: string }> = [];
 let liveProductTargets: Array<{ value: string; label: string }> = [];
+
+function sortBanners(list: BannerItem[]): BannerItem[] {
+  return [...list].sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    const at = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const bt = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return bt - at;
+  });
+}
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 type PlacementFilter = 'ALL' | BannerPlacement;
@@ -74,10 +85,7 @@ interface TargetSuggestionItem {
 
 function getTargetSuggestions(linkType: BannerLinkType): TargetSuggestionItem[] {
   if (linkType === 'COUPON') {
-    return getStoredCoupons().map((c) => ({
-      value: c.code,
-      label: `${c.code} · ${c.title || 'Coupon'}`,
-    }));
+    return liveCouponTargets;
   }
   if (linkType === 'DISCOUNT') {
     return getStoredDiscounts().map((d) => ({
@@ -97,10 +105,14 @@ function getTargetSuggestions(linkType: BannerLinkType): TargetSuggestionItem[] 
     return [...schemes, ...discounts];
   }
   if (linkType === 'CATEGORY') {
-    const cats = liveCategoryNames.length
-      ? liveCategoryNames
-      : ['Planting Claws', 'Planting Arms', 'Shafts & Joints', 'Push Mechanism'];
-    return cats.map((name) => ({ value: name, label: name }));
+    return liveCategoryTargets.length
+      ? liveCategoryTargets
+      : [
+          { value: 'planting-claws', label: 'Planting Claws (planting-claws)' },
+          { value: 'planting-arms', label: 'Planting Arms (planting-arms)' },
+          { value: 'shafts-joints', label: 'Shafts & Joints (shafts-joints)' },
+          { value: 'push-mechanism', label: 'Push Mechanism (push-mechanism)' },
+        ];
   }
   if (linkType === 'PRODUCT') {
     return liveProductTargets.length
@@ -445,20 +457,35 @@ async function loadBanners(): Promise<void> {
   renderShell();
 
   try {
-    const [banners, cats, prods] = await Promise.all([
+    const [banners, cats, prods, coupons] = await Promise.all([
       listBanners(),
       listAdminCategories().catch(() => []),
       listAdminProducts().catch(() => []),
+      listAdminCoupons().catch(() => []),
     ]);
-    state.banners = banners;
+    state.banners = sortBanners(banners);
     if (cats.length) {
-      liveCategoryNames = cats.map((c) => c.name);
+      liveCategoryTargets = cats.map((c: any) => {
+        const slugOrId = (c.slug || String(c.id || '')).trim();
+        return {
+          value: slugOrId,
+          label: `${c.name} (${slugOrId})`,
+        };
+      });
     }
     if (prods.length) {
-      liveProductTargets = prods.slice(0, 12).map((p) => ({
-        value: p.sku || String(p.id),
+      liveProductTargets = prods.slice(0, 20).map((p: any) => ({
+        value: p.slug || String(p.id),
         label: `${p.sku} · ${p.name}`,
       }));
+    }
+    if (coupons.length) {
+      liveCouponTargets = coupons
+        .filter((c: any) => c.isActive !== false)
+        .map((c: any) => ({
+          value: c.code,
+          label: `${c.code} · ${c.title || 'Coupon'}`,
+        }));
     }
   } catch (err: any) {
     state.error = err?.message || 'Unable to load banners from server.';
@@ -606,7 +633,7 @@ function openBannerModal(existing?: BannerItem): void {
             <input type="text" id="ban-button-text" maxlength="40" placeholder="e.g. Claim Discount / Shop Now" value="${existing?.buttonText ? escapeHtml(existing.buttonText) : ''}" />
           </div>
 
-          <div class="ban-field" style="display: none">
+          <div class="ban-field">
             <label for="ban-placement">Placement</label>
             <select id="ban-placement">
               <option value="HOME" ${initialPlacement === 'HOME' ? 'selected' : ''}>Homepage Hero</option>
@@ -893,7 +920,7 @@ function openBannerModal(existing?: BannerItem): void {
     const title = (modal.querySelector('#ban-title') as HTMLInputElement).value.trim();
     const subtitle = (modal.querySelector('#ban-subtitle') as HTMLTextAreaElement).value.trim();
     const buttonText = (modal.querySelector('#ban-button-text') as HTMLInputElement).value.trim();
-    const placement = initialPlacement;
+    const placement = ((modal.querySelector('#ban-placement') as HTMLSelectElement)?.value as BannerPlacement) || initialPlacement;
     const badgeText = (modal.querySelector('#ban-badge') as HTMLInputElement).value.trim();
     const sortOrder = Number((modal.querySelector('#ban-sort-order') as HTMLInputElement).value) || 0;
     const isActive = activeCheckbox.checked;
@@ -941,12 +968,14 @@ function openBannerModal(existing?: BannerItem): void {
 
       if (isEdit && existing) {
         const updated = await updateBanner(existing.id, payload);
-        state.banners = state.banners.map((item) => (item.id === existing.id ? updated : item));
+        state.banners = sortBanners(state.banners.map((item) => (item.id === existing.id ? updated : item)));
         showToast(`Banner "${updated.title}" updated.`);
       } else {
         const created = await createBanner(payload);
-        if (state.placementFilter !== 'ALL') state.placementFilter = 'HOME';
-        state.banners = [created, ...state.banners];
+        if (state.placementFilter !== 'ALL' && state.placementFilter !== placement) {
+          state.placementFilter = 'ALL';
+        }
+        state.banners = sortBanners([created, ...state.banners]);
         showToast(`Banner "${created.title}" created.`);
       }
 

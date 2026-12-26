@@ -8,6 +8,13 @@ import {
   validateBannerDataUrl,
 } from '../utils/bannerImage.js';
 import { BANNER_PLACEMENTS, resolveBannerDeepLink } from '../utils/bannerDeepLink.js';
+import { clearSharedCache } from '../middlewares/sharedCache.js';
+import { clearHomeCache } from './storefrontHomeController.js';
+
+function invalidateBannerCaches() {
+  clearSharedCache();
+  clearHomeCache();
+}
 
 export const bannerMetadataSelect = {
   id: true,
@@ -210,6 +217,7 @@ export async function createBanner(req, res) {
     });
 
     const serialized = serializeBanner(created);
+    invalidateBannerCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'CREATE',
@@ -315,6 +323,7 @@ export async function updateBanner(req, res) {
 
     const beforeSerialized = serializeBanner(existing);
     const afterSerialized = serializeBanner(updated);
+    invalidateBannerCaches();
 
     await logAudit({
       ...getActorMeta(req),
@@ -356,6 +365,7 @@ export async function deleteBanner(req, res) {
     });
 
     const beforeSerialized = serializeBanner(existing);
+    invalidateBannerCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'DELETE',

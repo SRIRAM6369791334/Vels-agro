@@ -17,6 +17,9 @@
 | 6 | **Medium** | Tracking Timeline | `ApiMappers.withTracking()` appends duplicate scan events on every merge without deduplication |
 | 7 | **Low** | Return Window | `Order.canReturn` hardcodes `< 7` days instead of reading server `canReturn` / `returnWindowEndsAt` |
 | 8 | **Low** | Config / Release Check | Verify `ApiConfig.baseUrl` and `FCM_SERVICE_ACCOUNT_JSON` alignment with backend |
+| 9 | **High** | Banners | Uploaded banner `imageUrl`, `badgeText`, and `deepLink` are ignored (`PromoBanner` renders hardcoded gradients) |
+| 10 | **High** | Banners | Banner tap handler only handles `CATEGORY` links; `COUPON`, `DISCOUNT`, `OFFER`, `PRODUCT`, `DEALER`, `CUSTOM` are ignored |
+| 11 | **Low** | Home UI Polish | Banner title peeks/clips, search placeholder wraps to 2 lines, 4 categories leave an orphan tile in 3-col grid |
 
 ---
 
@@ -153,6 +156,52 @@
 - Verify on a real device after backend FCM config (`FCM_SERVICE_ACCOUNT_JSON`) is finalized that:
   - Foreground notification displays via `LocalAlerts` (`vels_alerts` channel),
   - Background/killed notification opens the exact order screen on tap.
+
+---
+
+## 9. [HIGH] Banner images, `badgeText`, and `deepLink` are ignored
+
+- **Files:**
+  - `lib/api/domain_service/api_mappers.dart` (`banner`, lines `136–153`)
+  - `lib/features/home/home_screen.dart` (`_BannerCarousel`, lines `395–455`)
+- **Current behavior:**
+  The admin panel enforces exact `1200×400 px` uploaded images and optional `badgeText` + `deepLink`, and `/api/v1/banners` / `/api/v1/storefront/home` return all of them. However, `ApiMappers.banner()` drops `imageUrl`, `badgeText`, and `deepLink`, so the Home carousel renders hardcoded green/magenta gradients and icons instead.
+- **What to fix:**
+  Pass `imageUrl` (via `ApiConfig.absolute`), `badgeText`, `linkType`, `linkTargetId`, and `deepLink` onto `PromoBanner`, and render the network image with a gradient fallback when loading or unavailable.
+
+---
+
+## 10. [HIGH] Banner tap handler ignores non-`CATEGORY` deep links
+
+- **Files:**
+  - `lib/api/domain_service/api_mappers.dart` (lines `136–153`)
+  - `lib/features/home/home_screen.dart` (lines `414–418`)
+- **Current behavior:**
+  ```dart
+  onTap: () => Nav.openListing(
+    context,
+    title: b.title,
+    query: ProductQuery(categoryId: b.categoryId),
+  ),
+  ```
+  Tapping `COUPON`, `DISCOUNT`, `OFFER`, `PRODUCT`, `DEALER`, or `CUSTOM` banners always opens the generic product listing instead of routing to the target coupon, product detail, deals screen, or URL.
+- **What to fix:**
+  Route by `linkType` / `deepLink`:
+  - `CATEGORY` → `Nav.openListing(categoryId: resolvedId)` *(Admin quick-pick now sends category `slug` so `categoryIdBySlug` matches cleanly)*
+  - `PRODUCT` → `Nav.openProduct(context, targetId)`
+  - `COUPON` → open Coupons sheet/screen (or copy/apply code)
+  - `DISCOUNT` / `OFFER` → open Deals / Offers listing
+  - `CUSTOM` → handle safe `velsagro://` route or `https://` external link
+
+---
+
+## 11. [LOW] Home screen minor UI polish (observed on `vivo_1901` 720×1544)
+
+- **File:** `lib/features/home/home_screen.dart`
+- **Observed issues:**
+  - Banner title (`Extra ₹500 Off on Bulk Spares`) clips slightly at the right edge when adjacent carousel card peeks in (`viewportFraction: 0.92`).
+  - Rotating search hint (`Search part no. e.g. SHM-VP51310-R`) wraps onto 2 lines inside the 46 px search box (`maxLines: 1, overflow: TextOverflow.ellipsis` recommended).
+  - *Shop by Category* 3-column grid shows 4 items, leaving `Push Mechanism` alone on row 2 (2×2 grid or horizontal strip looks cleaner when count is 4).
 
 ---
 
