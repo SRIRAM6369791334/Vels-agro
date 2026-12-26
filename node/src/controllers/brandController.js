@@ -11,6 +11,14 @@ import {
   streamImageRow,
   subcategoryMetadataSelect,
 } from './categoryController.js';
+import { clearSharedCache } from '../middlewares/sharedCache.js';
+import { clearHomeCache } from './storefrontHomeController.js';
+import { deleteCachedImage, serveCachedDbImage } from '../utils/imageCache.js';
+
+function invalidateBrandCaches() {
+  clearSharedCache();
+  clearHomeCache();
+}
 
 export const brandMetadataSelect = {
   id: true,
@@ -202,6 +210,7 @@ export async function createBrand(req, res) {
     });
 
     const serialized = serializeBrand(created);
+    invalidateBrandCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'CREATE',
@@ -253,6 +262,8 @@ export async function updateBrand(req, res) {
 
     const before = serializeBrand(existing);
     const after = serializeBrand(updated);
+    deleteCachedImage(`brand:${after.id}`);
+    invalidateBrandCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'UPDATE',
@@ -304,6 +315,8 @@ export async function deleteBrand(req, res) {
     });
 
     const before = serializeBrand(existing);
+    deleteCachedImage(`brand:${before.id}`);
+    invalidateBrandCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'DELETE',
@@ -426,11 +439,18 @@ export async function serveBrandImage(req, res) {
     if (!/^[1-9]\d{0,17}$/.test(String(rawId || ''))) {
       return sendError(res, 404, 'Brand image not found.');
     }
-    const row = await getPrisma().brand.findFirst({
-      where: { id: BigInt(rawId), deletedAt: null },
-      select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+    const served = await serveCachedDbImage(req, res, {
+      keyPrefix: 'brand',
+      id: rawId,
+      label: 'Brand',
+      loader: () =>
+        getPrisma().brand.findFirst({
+          where: { id: BigInt(rawId), deletedAt: null },
+          select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+        }),
     });
-    return streamImageRow(res, row, 'brand', 'Brand');
+    if (!served) return sendError(res, 404, 'Brand image not found.');
+    return served;
   } catch (err) {
     console.error('serveBrandImage error:', err);
     return sendError(res, 500, 'Failed to load brand image.');

@@ -14,7 +14,7 @@ import { couponSelect, serializeCoupon } from './couponController.js';
 import { createOrTouchGuestSession, getActorFromRequest } from '../services/cartWishlistService.js';
 
 
-const HOME_TTL_MS = Number(process.env.HOME_CACHE_TTL_MS || 30_000);
+const HOME_TTL_MS = Number(process.env.HOME_CACHE_TTL_MS || 300_000);
 let homeCache = { value: null, expiresAt: 0 };
 let homeInflight = null;
 

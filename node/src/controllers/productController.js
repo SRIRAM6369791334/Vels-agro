@@ -5,12 +5,20 @@ import { loadFitment } from '../services/machineFitment.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
 import { notifyBackInStock } from '../services/appCatalogService.js';
+import { clearSharedCache } from '../middlewares/sharedCache.js';
+import { clearHomeCache } from './storefrontHomeController.js';
+import { deleteCachedImage, serveCachedDbImage } from '../utils/imageCache.js';
 import {
   getActorMeta,
   resolveOptionalImageFields,
   slugify,
   streamImageRow,
 } from './categoryController.js';
+
+function invalidateProductCaches() {
+  clearSharedCache();
+  clearHomeCache();
+}
 
 export const productImageMetadataSelect = {
   id: true,
@@ -476,6 +484,7 @@ export async function createProduct(req, res) {
     }
 
     const serialized = serializeProduct(created);
+    invalidateProductCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'CREATE',
@@ -618,6 +627,7 @@ export async function updateProduct(req, res) {
 
     const before = serializeProduct(existing);
     const after = serializeProduct(updated);
+    invalidateProductCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'UPDATE',
@@ -774,6 +784,8 @@ export async function deleteProductImage(req, res) {
     if (!existing) return sendError(res, 404, 'Product image not found.');
 
     await prisma.productImage.delete({ where: { id: imageId } });
+    deleteCachedImage(`product-image:${String(imageId)}`);
+    invalidateProductCaches();
 
     if (existing.isPrimary) {
       const nextImg = await prisma.productImage.findFirst({
@@ -849,6 +861,7 @@ export async function deleteProduct(req, res) {
     });
 
     const before = serializeProduct(existing);
+    invalidateProductCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'DELETE',
@@ -1065,11 +1078,18 @@ export async function serveProductImage(req, res) {
     if (!/^[1-9]\d{0,17}$/.test(String(rawId || ''))) {
       return sendError(res, 404, 'Product image not found.');
     }
-    const row = await getPrisma().productImage.findFirst({
-      where: { id: BigInt(rawId), product: { deletedAt: null } },
-      select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+    const served = await serveCachedDbImage(req, res, {
+      keyPrefix: 'product-image',
+      id: rawId,
+      label: 'Product',
+      loader: () =>
+        getPrisma().productImage.findFirst({
+          where: { id: BigInt(rawId), product: { deletedAt: null } },
+          select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+        }),
     });
-    return streamImageRow(res, row, 'product-image', 'Product');
+    if (!served) return sendError(res, 404, 'Product image not found.');
+    return served;
   } catch (err) {
     console.error('serveProductImage error:', err);
     return sendError(res, 500, 'Failed to load product image.');

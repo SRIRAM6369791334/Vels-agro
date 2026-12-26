@@ -10,6 +10,7 @@ import {
 import { BANNER_PLACEMENTS, resolveBannerDeepLink } from '../utils/bannerDeepLink.js';
 import { clearSharedCache } from '../middlewares/sharedCache.js';
 import { clearHomeCache } from './storefrontHomeController.js';
+import { deleteCachedImage, serveCachedDbImage } from '../utils/imageCache.js';
 
 function invalidateBannerCaches() {
   clearSharedCache();
@@ -323,6 +324,7 @@ export async function updateBanner(req, res) {
 
     const beforeSerialized = serializeBanner(existing);
     const afterSerialized = serializeBanner(updated);
+    deleteCachedImage(`banner:${afterSerialized.id}`);
     invalidateBannerCaches();
 
     await logAudit({
@@ -365,6 +367,7 @@ export async function deleteBanner(req, res) {
     });
 
     const beforeSerialized = serializeBanner(existing);
+    deleteCachedImage(`banner:${beforeSerialized.id}`);
     invalidateBannerCaches();
     await logAudit({
       ...getActorMeta(req),
@@ -411,29 +414,22 @@ export async function serveBannerImage(req, res) {
       return sendError(res, 400, 'Invalid banner ID.');
     }
 
-    const prisma = getPrisma();
-    const row = await prisma.banner.findFirst({
-      where: { id: BigInt(rawId), deletedAt: null },
-      select: {
-        imageData: true,
-        imageMime: true,
-        imageUrl: true,
-      },
+    const served = await serveCachedDbImage(req, res, {
+      keyPrefix: 'banner',
+      id: rawId,
+      label: 'Banner',
+      loader: () =>
+        getPrisma().banner.findFirst({
+          where: { id: BigInt(rawId), deletedAt: null },
+          select: {
+            imageData: true,
+            imageMime: true,
+            updatedAt: true,
+          },
+        }),
     });
-
-    if (!row) {
-      return sendError(res, 404, 'Banner image not found.');
-    }
-
-    if (row.imageData && row.imageMime) {
-      const buffer = Buffer.isBuffer(row.imageData) ? row.imageData : Buffer.from(row.imageData);
-      res.set('Content-Type', row.imageMime);
-      res.set('Cache-Control', 'public, max-age=86400');
-      res.set('Cross-Origin-Resource-Policy', 'cross-origin');
-      return res.status(200).send(buffer);
-    }
-
-    return sendError(res, 404, 'Banner image not available.');
+    if (!served) return sendError(res, 404, 'Banner image not available.');
+    return served;
   } catch (err) {
     console.error('serveBannerImage error:', err);
     return sendError(res, 500, 'Failed to serve banner image.');

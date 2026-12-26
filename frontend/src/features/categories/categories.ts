@@ -1252,7 +1252,7 @@ function renderSubCategoriesSubtabHTML(): string {
         <button type="button" class="chip pc-low" id="sub-btn-active" aria-pressed="${subActiveOnly}">
           ${renderIcon('check')}Active only <b id="sub-active-count">${subs.filter((s) => s.active).length}</b>
         </button>
-        <label class="search pc-search">
+        <label class="search pc-search" style="min-width:225px;">
           ${renderIcon('search')}
           <input
             type="search"
@@ -1816,7 +1816,30 @@ function renderBrandCompatibilitySubtabHTML(): string {
     </div>
 
     <!-- Live Brands Directory Cards (Synced with MySQL / TiDB) -->
-    <div id="live-brands-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; margin-bottom:20px;"></div>
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px;">
+      <label class="search pc-search" style="min-width:220px; max-width:320px; flex:1 1 220px;">
+        ${renderIcon('search')}
+        <input
+          type="search"
+          placeholder="Search brand, code, origin…"
+          aria-label="Search brands"
+          id="live-brand-search-input"
+          value="${escapeHtml(liveBrandSearch)}"
+        />
+      </label>
+      <select id="live-brand-tier-filter" aria-label="Filter brands by tier" style="height:36px; padding:0 10px; border-radius:10px; border:1px solid var(--border, #e2e8f0); background:var(--surface, #fff); font-size:12.5px;">
+        <option value="all" ${liveBrandTierFilter === 'all' ? 'selected' : ''}>All Tiers</option>
+        <option value="OEM" ${liveBrandTierFilter === 'OEM' ? 'selected' : ''}>OEM</option>
+        <option value="PARTNER" ${liveBrandTierFilter === 'PARTNER' ? 'selected' : ''}>PARTNER</option>
+        <option value="COMPATIBLE" ${liveBrandTierFilter === 'COMPATIBLE' ? 'selected' : ''}>COMPATIBLE</option>
+      </select>
+      <select id="live-brand-status-filter" aria-label="Filter brands by status" style="height:36px; padding:0 10px; border-radius:10px; border:1px solid var(--border, #e2e8f0); background:var(--surface, #fff); font-size:12.5px;">
+        <option value="all" ${liveBrandStatusFilter === 'all' ? 'selected' : ''}>All Status</option>
+        <option value="active" ${liveBrandStatusFilter === 'active' ? 'selected' : ''}>Active</option>
+        <option value="inactive" ${liveBrandStatusFilter === 'inactive' ? 'selected' : ''}>Inactive</option>
+      </select>
+    </div>
+    <div id="live-brands-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(310px, 1fr)); gap:14px; align-items:stretch; margin-bottom:20px;"></div>
     <div class="cat-pgn-bar" id="live-brands-pgn-bar" aria-label="Live brands pagination" style="margin-top:-6px; margin-bottom:20px;" hidden>
       <p class="pc-foot" id="live-brands-foot"></p>
       <div class="cat-pgn-controls" id="live-brands-pgn-controls"></div>
@@ -1848,7 +1871,7 @@ function renderBrandCompatibilitySubtabHTML(): string {
         <button type="button" class="chip pc-low" id="brand-btn-flagged" aria-pressed="${brandFlaggedOnly}">
           ${renderIcon('alert')}Needs Ballast <b id="brand-flagged-count">${flagged}</b>
         </button>
-        <label class="search pc-search">
+        <label class="search pc-search" style="min-width:225px;">
           ${renderIcon('search')}
           <input
             type="search"
@@ -2000,50 +2023,80 @@ function renderBrandModelPcardHTML(
   `;
 }
 
+let liveBrandSearch = '';
+let liveBrandTierFilter: 'all' | BrandTier = 'all';
+let liveBrandStatusFilter: 'all' | 'active' | 'inactive' = 'all';
+
+function getFilteredLiveBrands(): ApiBrandItem[] {
+  const q = liveBrandSearch.trim().toLowerCase();
+  return liveBrands.filter((b) => {
+    if (liveBrandTierFilter !== 'all' && b.tier !== liveBrandTierFilter) return false;
+    if (liveBrandStatusFilter === 'active' && !b.isActive) return false;
+    if (liveBrandStatusFilter === 'inactive' && b.isActive) return false;
+    if (!q) return true;
+    return [b.name, b.code, b.slug, b.origin, b.description]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+}
+
 function renderLiveBrandsDirectory(): void {
   const view = subEl('brands');
   const grid = queryOne('#live-brands-grid', view);
   const bar = queryOne('#live-brands-pgn-bar', view);
   if (!grid) return;
 
+  const filteredBrands = getFilteredLiveBrands();
+
   if (liveBrands.length === 0) {
-    grid.innerHTML = `<div class="card" style="grid-column:1/-1; padding:28px; text-align:center;">
+    grid.innerHTML = `<div class="card" style="grid-column:1/-1; padding:28px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:6px;">
       <b>No catalog brands loaded yet</b>
-      <p style="font-size:13px; color:var(--muted, #64748b); margin:6px 0 12px;">Create your Vels brand with its 1:1 logo to organize Categories → Sub-categories → Products.</p>
+      <p style="font-size:13px; color:var(--muted, #64748b); margin:0 0 8px;">Create your Vels brand with its 1:1 logo to organize Categories → Sub-categories → Products.</p>
       <button type="button" class="btn btn--primary btn--sm" id="btn-empty-add-brand">${renderIcon('plus')}<span>Add Brand</span></button>
     </div>`;
     if (bar) bar.hidden = true;
     return;
   }
 
-  const { page } = clampPage(liveBrandCurrentPage, liveBrands.length, LIVE_BRAND_PAGE_SIZE);
+  if (filteredBrands.length === 0) {
+    grid.innerHTML = `<div class="card" style="grid-column:1/-1; padding:24px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:6px;">
+      <b>No brands match your filter</b>
+      <p style="font-size:12.5px; color:var(--muted, #64748b); margin:0;">Try clearing the brand search, tier, or status filter.</p>
+    </div>`;
+    if (bar) bar.hidden = true;
+    return;
+  }
+
+  const { page } = clampPage(liveBrandCurrentPage, filteredBrands.length, LIVE_BRAND_PAGE_SIZE);
   liveBrandCurrentPage = page;
   const start = (page - 1) * LIVE_BRAND_PAGE_SIZE;
-  const pageBrands = liveBrands.slice(start, start + LIVE_BRAND_PAGE_SIZE);
+  const pageBrands = filteredBrands.slice(start, start + LIVE_BRAND_PAGE_SIZE);
 
   grid.innerHTML = pageBrands
     .map((b) => {
       const logoSrc = resolveCategoryImageUrl(b.imageUrl);
       const tierColor = b.tier === 'OEM' ? '#009140' : b.tier === 'PARTNER' ? '#0284c7' : '#d97706';
       return `
-        <article class="card" style="padding:14px; display:flex; flex-direction:column; gap:10px; border:1px solid var(--border, #e2e8f0);" data-brand-card="${b.id}">
+        <article class="card" style="padding:14px 16px; height:100%; display:flex; flex-direction:column; gap:10px; border:1px solid var(--border, #e2e8f0); opacity:${b.isActive ? '1' : '0.72'};" data-brand-card="${b.id}">
           <div style="display:flex; align-items:center; gap:12px;">
-            <span style="width:54px; height:54px; border-radius:12px; overflow:hidden; border:1px solid var(--border, #e2e8f0); flex-shrink:0; display:flex; align-items:center; justify-content:center; background:#f8fafc;">
+            <span style="width:52px; height:52px; border-radius:12px; overflow:hidden; border:1px solid var(--border, #e2e8f0); flex-shrink:0; display:flex; align-items:center; justify-content:center; background:#f8fafc;">
               ${renderImageOrIconHtml(logoSrc, b.name, 'award', tierColor, 'width:100%;height:100%;object-fit:cover;')}
             </span>
             <div style="min-width:0; flex:1;">
-              <div style="display:flex; align-items:center; gap:6px;">
-                <b style="font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.name)}</b>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <b style="font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:140px;">${escapeHtml(b.name)}</b>
                 <span class="tag" style="--c:${tierColor}; font-size:10px;">${b.tier}</span>
+                ${b.isActive ? '' : `<span class="tag" style="--c:#64748b; font-size:10px;">Inactive</span>`}
               </div>
-              <small style="color:var(--muted, #64748b); display:block;">${escapeHtml(b.code || b.slug)} · ${escapeHtml(b.origin || 'India')}</small>
+              <small style="color:var(--muted, #64748b); display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(b.code || b.slug)} · ${escapeHtml(b.origin || 'India')}</small>
             </div>
           </div>
-          <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.4; min-height:32px;">${escapeHtml(b.description || '')}</div>
-          <div style="display:flex; align-items:center; gap:8px; padding-top:8px; border-top:1px solid var(--border, #f1f5f9); font-size:12px;">
-            <span><b>${b.categoryCount}</b> Categories</span>
-            <span style="margin-left:auto; display:flex; gap:6px; align-items:center;">
-              <button type="button" class="btn btn--ghost btn--xs" data-act="view-brand-cats" data-id="${b.id}">Categories →</button>
+          <div style="font-size:12px; color:var(--muted, #64748b); line-height:1.45; min-height:35px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">${escapeHtml(b.description || '')}</div>
+          <div style="margin-top:auto; display:flex; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--border, #f1f5f9); font-size:12px; flex-wrap:nowrap; white-space:nowrap;">
+            <span style="white-space:nowrap;"><b>${b.categoryCount}</b> ${b.categoryCount === 1 ? 'Category' : 'Categories'}</span>
+            <span style="margin-left:auto; display:flex; gap:4px; align-items:center; flex-shrink:0;">
+              <button type="button" class="btn btn--ghost btn--xs" data-act="toggle-brand-active" data-id="${b.id}" title="${b.isActive ? 'Deactivate brand' : 'Activate brand'}" style="color:${b.isActive ? '#15803d' : '#64748b'};">${b.isActive ? 'Active' : 'Inactive'}</button>
+              <button type="button" class="btn btn--ghost btn--xs" data-act="view-brand-cats" data-id="${b.id}">Cats →</button>
               ${renderIconButton('edit', `Edit ${b.name}`, `data-act="edit-brand" data-id="${b.id}"`, 'ibtn--sm')}
               ${renderIconButton('trash', `Delete ${b.name}`, `data-act="del-brand" data-id="${b.id}"`, 'ibtn--sm')}
             </span>
@@ -2054,20 +2107,20 @@ function renderLiveBrandsDirectory(): void {
     .join('');
 
   if (bar) {
-    bar.hidden = liveBrands.length <= LIVE_BRAND_PAGE_SIZE;
+    bar.hidden = filteredBrands.length <= LIVE_BRAND_PAGE_SIZE;
     if (!bar.hidden) {
       const startIdx = start + 1;
-      const endIdx = Math.min(liveBrands.length, start + pageBrands.length);
+      const endIdx = Math.min(filteredBrands.length, start + pageBrands.length);
       renderPaginationWidget({
         view,
         footSelector: '#live-brands-foot',
         controlsSelector: '#live-brands-pgn-controls',
         sizeSelectId: 'live-brands-size-select',
         ariaLabel: 'Live brands pages',
-        summaryHtml: `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${liveBrands.length}</b> brands`,
+        summaryHtml: `Showing <b>${startIdx}&ndash;${endIdx}</b> of <b>${filteredBrands.length}</b> brands`,
         currentPage: page,
         pageSize: LIVE_BRAND_PAGE_SIZE,
-        totalFiltered: liveBrands.length,
+        totalFiltered: filteredBrands.length,
         showSizeSelect: false,
       });
     }
@@ -2152,11 +2205,11 @@ function updateCompatibilityMatrix(animate = false): void {
   // 1. Populate Cards Container (.pc-grid)
   if (filtered.length === 0) {
     cardsContainer.innerHTML = `
-      <div class="card pc-empty" style="grid-column: 1/-1; padding: 40px 20px; text-align: center;">
-        <div style="font-size: 32px; margin-bottom: 8px;">🚜</div>
-        <p class="empty__title">${liveMatrix === undefined ? 'Loading matrix…' : !liveMatrix ? 'Matrix unavailable' : allModels.length ? 'No machinery models match' : 'No machinery models yet'}</p>
-        <p class="empty__text">${allModels.length ? 'Try another filter.' : liveMatrix ? 'Use Add Model to register a model under a catalog brand.' : ''}</p>
-        ${allModels.length ? '<button type="button" class="btn btn--ghost btn--sm" id="btn-clear-brand-filters">Clear filters</button>' : ''}
+      <div class="card pc-empty" style="grid-column: 1/-1; padding: 44px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;">
+        <div style="font-size: 32px; line-height: 1; margin-bottom: 4px;">🚜</div>
+        <p class="empty__title" style="margin: 0;">${liveMatrix === undefined ? 'Loading matrix…' : !liveMatrix ? 'Matrix unavailable' : allModels.length ? 'No machinery models match' : 'No machinery models yet'}</p>
+        <p class="empty__text" style="margin: 0; max-width: 420px;">${allModels.length ? 'Try another filter.' : liveMatrix ? 'Use Add Model to register a model under a catalog brand.' : ''}</p>
+        ${allModels.length ? '<button type="button" class="btn btn--ghost btn--sm" id="btn-clear-brand-filters" style="margin-top: 6px;">Clear filters</button>' : ''}
       </div>
     `;
     queryOne('#btn-clear-brand-filters', cardsContainer)?.addEventListener('click', () => {
@@ -2363,6 +2416,24 @@ function bindBrandMatrixEvents(): void {
     }
   });
 
+  // Live brands search & filters
+  const liveBrandSearchInput = queryOne('#live-brand-search-input', view) as HTMLInputElement | null;
+  liveBrandSearchInput?.addEventListener('input', (e) => {
+    liveBrandSearch = (e.target as HTMLInputElement).value;
+    liveBrandCurrentPage = 1;
+    renderLiveBrandsDirectory();
+  });
+  queryOne<HTMLSelectElement>('#live-brand-tier-filter', view)?.addEventListener('change', (e) => {
+    liveBrandTierFilter = ((e.target as HTMLSelectElement).value as 'all' | BrandTier) || 'all';
+    liveBrandCurrentPage = 1;
+    renderLiveBrandsDirectory();
+  });
+  queryOne<HTMLSelectElement>('#live-brand-status-filter', view)?.addEventListener('change', (e) => {
+    liveBrandStatusFilter = ((e.target as HTMLSelectElement).value as 'all' | 'active' | 'inactive') || 'all';
+    liveBrandCurrentPage = 1;
+    renderLiveBrandsDirectory();
+  });
+
   // Search input
   const searchInput = queryOne('#brand-search-input', view) as HTMLInputElement;
   searchInput?.addEventListener('input', (e) => {
@@ -2382,7 +2453,7 @@ function bindBrandMatrixEvents(): void {
         itemSelector: '[data-brand-card]',
         nextPage,
         currentPage: liveBrandCurrentPage,
-        totalFiltered: liveBrands.length,
+        totalFiltered: getFilteredLiveBrands().length,
         pageSize: LIVE_BRAND_PAGE_SIZE,
         setPage: (p) => { liveBrandCurrentPage = p; },
         rerender: () => renderLiveBrandsDirectory(),
@@ -2476,6 +2547,25 @@ function bindBrandMatrixEvents(): void {
 
       if (target.closest('#btn-export-matrix')) {
         exportCompatibilityMatrixCsv();
+        return;
+      }
+
+      const toggleBrandBtn = target.closest('[data-act="toggle-brand-active"]') as HTMLButtonElement | null;
+      if (toggleBrandBtn) {
+        const id = Number(toggleBrandBtn.dataset.id);
+        const brandTarget = liveBrands.find((b) => Number(b.id) === id);
+        if (!brandTarget) return;
+        const nextActive = !brandTarget.isActive;
+        toggleBrandBtn.disabled = true;
+        void updateAdminBrand(id, { isActive: nextActive })
+          .then(async () => {
+            showToast(`Brand "${brandTarget.name}" is now ${nextActive ? 'Active' : 'Inactive'}.`, { ico: 'check' });
+            await syncCategoriesFromApi(true);
+          })
+          .catch((err: any) => {
+            showToast(err?.message || 'Failed to update brand status', { ico: 'alert' });
+            toggleBrandBtn.disabled = false;
+          });
         return;
       }
 

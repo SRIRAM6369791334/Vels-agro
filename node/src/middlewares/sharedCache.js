@@ -20,7 +20,7 @@ export function clearSharedCache() {
   inflight.clear();
 }
 
-export function sharedCache(ttlMs = Number(process.env.SHARED_CACHE_TTL_MS || 30_000)) {
+export function sharedCache(ttlMs = Number(process.env.SHARED_CACHE_TTL_MS || 300_000)) {
   return async function sharedCacheMiddleware(req, res, next) {
     if (req.method !== 'GET' || disabled()) return next();
     const key = req.originalUrl;

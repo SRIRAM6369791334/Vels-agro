@@ -42,7 +42,8 @@
    ========================================================================== */
 #cat-pc-wrap[data-view="list"],
 #sub-pc-wrap[data-view="list"] {
-  --cols: 48px minmax(140px, 1.3fr) minmax(180px, 1.45fr) minmax(105px, 0.85fr) minmax(122px, 0.9fr) auto;
+  --cols: 48px minmax(170px, 1.25fr) minmax(250px, 1.75fr) minmax(130px, 0.9fr) minmax(130px, 0.9fr) auto;
+  overflow-x: auto;
 }
 
 #cat-pc-wrap[data-view="list"] .pc-lhead,
@@ -127,33 +128,41 @@
 #cat-pc-wrap[data-view="list"] .pcard__locs,
 #sub-pc-wrap[data-view="list"] .pcard__locs {
   background: transparent;
-  grid-template-columns: repeat(3, minmax(56px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(72px, 1fr));
+  gap: 10px;
   padding: 0;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__loc,
 #sub-pc-wrap[data-view="list"] .pcard__loc {
-  grid-template-columns: auto auto;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas: "l n" "m m";
   justify-content: space-between;
-  gap: 5px 6px;
+  gap: 4px 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__loc > span:first-child,
 #sub-pc-wrap[data-view="list"] .pcard__loc > span:first-child {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #64748b;
+  white-space: nowrap;
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__loc > b,
 #sub-pc-wrap[data-view="list"] .pcard__loc > b {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--text, #0f172a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__avail,
@@ -166,6 +175,16 @@
   padding: 0;
   font-size: 12px;
   line-height: 1.3;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#cat-pc-wrap[data-view="list"] .pcard__avail > span,
+#sub-pc-wrap[data-view="list"] .pcard__avail > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__cover,
@@ -207,8 +226,53 @@
 }
 
 #cat-pc-wrap[data-view="list"] .pcard__dc {
-  min-width: 40px;
-  padding: 0 2px;
+  min-width: auto;
+  padding: 0 4px;
+}
+
+/* Prevent mid-word breaks inside sub-category & category spec cards */
+#cat-pc-wrap .pcard__loc,
+#sub-pc-wrap .pcard__loc {
+  min-width: 0;
+}
+
+#sub-pc-wrap .pcard__loc > b {
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep Priority rank pill cleanly on one horizontal line */
+#cat-pc-wrap .pcard__adj {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+#cat-pc-wrap .pcard__dc {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+  min-width: auto;
+  padding: 0 4px;
+}
+
+#cat-pc-wrap .pcard__dc small {
+  display: inline;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+/* Keep toolbar search inputs wide enough for their placeholders */
+#cat-pc-wrap .pc-search,
+#sub-pc-wrap .pc-search,
+#cat-view-list .pc-search,
+#cat-view-sub .pc-search {
+  min-width: 215px;
 }
 
 @container pcat (width <= 780px) {

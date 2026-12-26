@@ -2,6 +2,14 @@ import { getPrisma } from '../config/prismaClient.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { logAudit } from '../services/auditService.js';
 import { validateCategoryDataUrl } from '../utils/categoryImage.js';
+import { deleteCachedImage, sendImageResponse, serveCachedDbImage } from '../utils/imageCache.js';
+import { clearSharedCache } from '../middlewares/sharedCache.js';
+import { clearHomeCache } from './storefrontHomeController.js';
+
+function invalidateCategoryCaches() {
+  clearSharedCache();
+  clearHomeCache();
+}
 
 export const subcategoryMetadataSelect = {
   id: true,
@@ -341,6 +349,7 @@ export async function createCategory(req, res) {
     });
 
     const serialized = serializeCategory(created);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'CREATE',
@@ -406,6 +415,8 @@ export async function updateCategory(req, res) {
 
     const before = serializeCategory(existing);
     const after = serializeCategory(updated);
+    deleteCachedImage(`category:${after.id}`);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'UPDATE',
@@ -436,6 +447,19 @@ export async function deleteCategory(req, res) {
     });
     if (!existing) return sendError(res, 404, 'Category not found.');
 
+    if (typeof prisma.product?.count === 'function') {
+      const linkedProducts = await prisma.product.count({
+        where: { categoryId: id, deletedAt: null },
+      });
+      if (linkedProducts > 0) {
+        return sendError(
+          res,
+          409,
+          `Cannot delete category while ${linkedProducts} product(s) belong to it. Move or delete linked products first.`
+        );
+      }
+    }
+
     const now = new Date();
     await prisma.$transaction(async (tx) => {
       await tx.subcategory.updateMany({
@@ -449,6 +473,8 @@ export async function deleteCategory(req, res) {
     });
 
     const before = serializeCategory(existing);
+    deleteCachedImage(`category:${before.id}`);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'DELETE',
@@ -575,6 +601,7 @@ export async function createSubcategory(req, res) {
     });
 
     const serialized = serializeSubcategory(created, parent.name);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'CREATE',
@@ -642,6 +669,8 @@ export async function updateSubcategory(req, res) {
 
     const before = serializeSubcategory(existing, existing.category?.name ?? null);
     const after = serializeSubcategory(updated, parentName);
+    deleteCachedImage(`subcategory:${after.id}`);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'UPDATE',
@@ -672,12 +701,27 @@ export async function deleteSubcategory(req, res) {
     });
     if (!existing) return sendError(res, 404, 'Subcategory not found.');
 
+    if (typeof prisma.product?.count === 'function') {
+      const linkedProducts = await prisma.product.count({
+        where: { subcategoryId: id, deletedAt: null },
+      });
+      if (linkedProducts > 0) {
+        return sendError(
+          res,
+          409,
+          `Cannot delete subcategory while ${linkedProducts} product(s) belong to it. Move or delete linked products first.`
+        );
+      }
+    }
+
     await prisma.subcategory.update({
       where: { id },
       data: { deletedAt: new Date(), isActive: false },
     });
 
     const before = serializeSubcategory(existing);
+    deleteCachedImage(`subcategory:${before.id}`);
+    invalidateCategoryCaches();
     await logAudit({
       ...getActorMeta(req),
       action: 'DELETE',
@@ -774,20 +818,13 @@ export async function getPublicCategorySubcategories(req, res) {
   }
 }
 
-export async function streamImageRow(res, row, etagPrefix, notFoundLabel) {
+export async function streamImageRow(res, row, etagPrefix, notFoundLabel, req = null) {
   if (!row || !row.imageData || !row.imageMime) {
     return sendError(res, 404, `${notFoundLabel} image not found.`);
   }
   const buffer = Buffer.isBuffer(row.imageData) ? row.imageData : Buffer.from(row.imageData);
   const etag = `"${etagPrefix}-${row.id}-${row.updatedAt ? new Date(row.updatedAt).getTime() : buffer.length}"`;
-
-  res.setHeader('Content-Type', row.imageMime);
-  res.setHeader('Content-Length', buffer.length);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.setHeader('ETag', etag);
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-
-  return res.status(200).send(buffer);
+  return sendImageResponse(req, res, { buffer, mime: row.imageMime, etag });
 }
 
 export async function serveCategoryImage(req, res) {
@@ -796,11 +833,18 @@ export async function serveCategoryImage(req, res) {
     if (!/^[1-9]\d{0,17}$/.test(String(rawId || ''))) {
       return sendError(res, 404, 'Category image not found.');
     }
-    const row = await getPrisma().category.findFirst({
-      where: { id: BigInt(rawId), deletedAt: null },
-      select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+    const served = await serveCachedDbImage(req, res, {
+      keyPrefix: 'category',
+      id: rawId,
+      label: 'Category',
+      loader: () =>
+        getPrisma().category.findFirst({
+          where: { id: BigInt(rawId), deletedAt: null },
+          select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+        }),
     });
-    return streamImageRow(res, row, 'category', 'Category');
+    if (!served) return sendError(res, 404, 'Category image not found.');
+    return served;
   } catch (err) {
     console.error('serveCategoryImage error:', err);
     return sendError(res, 500, 'Failed to load category image.');
@@ -813,11 +857,18 @@ export async function serveSubcategoryImage(req, res) {
     if (!/^[1-9]\d{0,17}$/.test(String(rawId || ''))) {
       return sendError(res, 404, 'Subcategory image not found.');
     }
-    const row = await getPrisma().subcategory.findFirst({
-      where: { id: BigInt(rawId), deletedAt: null },
-      select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+    const served = await serveCachedDbImage(req, res, {
+      keyPrefix: 'subcategory',
+      id: rawId,
+      label: 'Subcategory',
+      loader: () =>
+        getPrisma().subcategory.findFirst({
+          where: { id: BigInt(rawId), deletedAt: null },
+          select: { id: true, imageData: true, imageMime: true, updatedAt: true },
+        }),
     });
-    return streamImageRow(res, row, 'subcategory', 'Subcategory');
+    if (!served) return sendError(res, 404, 'Subcategory image not found.');
+    return served;
   } catch (err) {
     console.error('serveSubcategoryImage error:', err);
     return sendError(res, 500, 'Failed to load subcategory image.');
