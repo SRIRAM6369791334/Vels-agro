@@ -188,7 +188,7 @@ async function syncOrderFromShipment(tx, shipment, status, at) {
   const inMotion = ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'UNDELIVERED', 'DELIVERED'].includes(status);
   let current = order.status;
 
-  if (inMotion && ['PLACED', 'CONFIRMED'].includes(current)) {
+  if (inMotion && ['PLACED', 'CONFIRMED', 'PACKED'].includes(current)) {
     data.status = 'SHIPPED';
     data.shippedAt = at;
     if (!order.confirmedAt) data.confirmedAt = at;
@@ -360,7 +360,7 @@ export async function createShipment(orderId, { courierId } = {}, prisma = getPr
     include: { items: { include: { product: { select: { weightKg: true, lengthCm: true, widthCm: true, heightCm: true } } } } },
   });
   if (!order) throw new ApiError('NOT_FOUND', null, null, 'Order not found.');
-  if (!['PLACED', 'CONFIRMED'].includes(order.status)) {
+  if (!['PLACED', 'CONFIRMED', 'PACKED'].includes(order.status)) {
     throw new ApiError('INVALID_STATE', null, null, `A shipment cannot be created for an order in status ${order.status}.`);
   }
   const open = await prisma.shipment.findFirst({ where: { orderId: order.id, status: { notIn: ['CANCELLED', 'RTO_DELIVERED'] } } });

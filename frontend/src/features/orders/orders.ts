@@ -88,6 +88,8 @@ function mapApiStatusToUi(status: ApiOrderItem['status']): string {
   switch (status) {
     case 'CONFIRMED':
       return 'picking';
+    case 'PACKED':
+      return 'packed';
     case 'SHIPPED':
       return 'shipped';
     case 'DELIVERED':
@@ -577,8 +579,10 @@ function ct(e, t) {
       const nextApiStatus =
         r.status === 'new'
           ? 'CONFIRMED'
-          : r.status === 'picking' || r.status === 'packed'
-            ? 'SHIPPED'
+          : r.status === 'picking'
+            ? 'PACKED'
+            : r.status === 'packed'
+              ? 'SHIPPED'
             : r.status === 'shipped'
               ? 'DELIVERED'
               : null;
