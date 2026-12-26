@@ -57,7 +57,7 @@ export function computeAppStatus(order) {
         return order.paymentMethod === 'ONLINE' && order.payments?.some(p => p.status === 'PAID')
           ? 'paymentConfirmed' : 'placed';
       }
-      return order.paymentMethod === 'COD' ? 'processing' : 'paymentConfirmed';
+      return 'processing';
     case 'PAYMENT_PENDING':
     default:
       return 'placed';
