@@ -806,7 +806,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       amountPaise: Math.round(quote.grandTotal * 100),
       order: snapshot,
     };
-  });
+  }, { maxWait: 10_000, timeout: 30_000 });
   } catch (err) {
     if (err?.code === 'P2002' && idemKey) {
       throw new ApiError('DUPLICATE_REQUEST');

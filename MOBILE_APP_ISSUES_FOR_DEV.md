@@ -21,6 +21,7 @@
 | 10 | **High** | Banners | Banner tap handler only handles `CATEGORY` links; `COUPON`, `DISCOUNT`, `OFFER`, `PRODUCT`, `DEALER`, `CUSTOM` are ignored |
 | 11 | **Low** | Home UI Polish | Banner title peeks/clips, search placeholder wraps to 2 lines, 4 categories leave an orphan tile in 3-col grid |
 | 12 | **Medium** | Session / UX | Hardcoded 15-minute `SessionGuard` auto-logout logs customers out on idle or background |
+| 13 | **High** | Performance / Checkout | Update `ApiConfig.baseUrl` to Singapore API (`https://vels-agro-sg.onrender.com`) to fix slowness & `503 SERVICE_BUSY` |
 
 ---
 
@@ -218,6 +219,27 @@
   The backend refresh token session is already long-lived and revocable server-side. For a consumer/farmer e-commerce app, forcing an OTP re-login every 15 minutes creates heavy friction.
 - **What to fix:**
   Remove the 15-minute `SessionGuard` auto-logout (rely on manual logout + server refresh token expiry/revocation), or make it opt-in / significantly longer (e.g., 7–30 days) if shared-device locking is still desired.
+
+---
+
+## 13. [HIGH] Switch `ApiConfig.baseUrl` to Singapore backend (`https://vels-agro-sg.onrender.com`)
+
+- **File:** `lib/api/api_client/api_config.dart` (lines `13–16`)
+- **Current value:**
+  ```dart
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://vels-agro.onrender.com',
+  );
+  ```
+- **Why this matters:**
+  `https://vels-agro.onrender.com` runs in **Virginia (US East)** while TiDB Cloud runs in **Singapore (`ap-southeast-1`)**.
+  That cross-ocean hop caused:
+  - `/api/v1/storefront/home`: `7.3s` (Virginia) vs **`143 ms`** (Singapore — **51x faster**)
+  - `/api/v1/products?limit=20`: `2.9s` (Virginia) vs **`84–169 ms`** (Singapore — **17x–34x faster**)
+  - `POST /api/v1/customer/orders` (11-item cart): `20–32s` + **`P2028` → `503 SERVICE_BUSY`** (`"The store is busy right now. Please try again in a moment."`)
+- **What to fix:**
+  Update `defaultValue` to **`'https://vels-agro-sg.onrender.com'`** in the next mobile app release. (Admin Panel `https://vels-agro-1.onrender.com` is already switched over.)
 
 ---
 
