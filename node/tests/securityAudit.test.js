@@ -189,6 +189,7 @@ let adminToken;
 let staffToken;
 let customerAToken;
 let mechanicToken;
+const resetCalls = [];
 
 function installMocks() {
   const emptyListModel = {
@@ -199,6 +200,19 @@ function installMocks() {
   };
 
   setPrismaClient({
+    $transaction: async run => run({
+      partnerProfile: { findUnique: async ({where}) => ({
+        userId: 2, status: where.id === 3n ? 'PENDING' : 'ACTIVE',
+        partnerType: where.id === 1n ? 'DEALER' : 'MECHANIC',
+      }) },
+      user: { updateMany: async ({where,data}) => {
+        assert.match(data.passwordHash, /^\$2/);
+        resetCalls.push(where.role);
+        return {count:1};
+      } },
+      userSession: {updateMany: async ({where}) => resetCalls.push(['sessions',where.userId])},
+      passwordResetRequest: {updateMany: async ({where}) => resetCalls.push(['links',where.userId])},
+    }),
     banner: { ...emptyListModel },
     brand: { ...emptyListModel },
     category: { ...emptyListModel },
@@ -418,6 +432,19 @@ describe('Phase 3 - API Security Audit & Every-Route Verification', () => {
     });
     const badPortal = await rawFetch('GET', '/api/v1/auth/me', { token: forgedPortal });
     assert.equal(badPortal.status, 401);
+  });
+
+  it('restricts partner resets to super admins and revokes sessions and links for both roles', async () => {
+    const reset = (id, partnerType, token = adminToken, password = 'Test-only-secret-123') =>
+      rawFetch('POST', '/api/v1/admin/partners/' + id + '/reset-password',
+        { token, body: { email:'partner@example.com', partnerType, password } });
+    assert.equal((await reset(1,'DEALER',staffToken)).status,403);
+    assert.equal((await reset(1,'DEALER',adminToken,'short')).status,400);
+    assert.equal((await reset(3,'MECHANIC')).status,409);
+    assert.equal((await reset(1,'MECHANIC')).status,409);
+    assert.equal((await reset(1,'DEALER')).status,200);
+    assert.equal((await reset(2,'MECHANIC')).status,200);
+    assert.deepEqual(resetCalls,['dealer',['sessions',2],['links',2],'mechanic',['sessions',2],['links',2]]);
   });
 
   it('enforces authorization (403 RBAC) and cross-customer order IDOR protection (404)', async () => {

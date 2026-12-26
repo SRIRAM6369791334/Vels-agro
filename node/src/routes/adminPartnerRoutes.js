@@ -2,7 +2,10 @@ import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { commissionEntry, decimal } from '../services/partnerCommission.js';
 import { z } from 'zod';
-import { authenticate, requirePermission } from '../middlewares/auth.js';
+import { authTightLimiter } from '../middlewares/securityLimits.js';
+import { getActorMeta } from '../controllers/categoryController.js';
+import { logAudit } from '../services/auditService.js';
+import { authenticate, requireSuperAdmin, requirePermission } from '../middlewares/auth.js';
 import { getPrisma } from '../config/prismaClient.js';
 import { hashPassword } from '../utils/portalPassword.js';
 import { sendSuccess, sendError } from '../utils/response.js';
@@ -29,8 +32,8 @@ const include = { user: { select: selectUser }, _count: { select: {
 const fail = (message, status = 409) => { throw Object.assign(new Error(message), { partnerStatus: status }); };
 const serial = data => JSON.parse(JSON.stringify(data, (_, v) => typeof v === 'bigint' ? String(v) : v));
 
-function endpoint(method, path, permission, handler) {
-  router[method](path, requirePermission(permission), async (req, res) => {
+function endpoint(method, path, permission, handler, ...guards) {
+  router[method](path, requirePermission(permission), ...guards, async (req, res) => {
     try {
       const id = req.params.id;
       if (id && !/^[1-9]\d{0,17}$/.test(id)) fail('Invalid partner ID.', 400);
@@ -50,6 +53,36 @@ function endpoint(method, path, permission, handler) {
     }
   });
 }
+
+const passwordReset = z.strictObject({
+  password: registration.shape.password.refine(value => value.trim().length >= 12, 'Use at least 12 non-padding characters'),
+  email: fields.shape.email,
+  partnerType: type,
+});
+endpoint('post', '/:id/reset-password', 'partners.update', async (db, req, id) => {
+  const { password, email, partnerType } = passwordReset.parse(req.body);
+  const passwordHash = await hashPassword(password);
+  await db.$transaction(async tx => {
+    const partner = await tx.partnerProfile.findUnique({
+      where: { id }, select: { userId: true, partnerType: true, status: true },
+    });
+    if (!partner) fail('Partner not found.', 404);
+    if (partner.status !== 'ACTIVE' || partner.partnerType !== partnerType) {
+      fail('Only the selected active partner can be reset. Refresh and retry.');
+    }
+    const userId = partner.userId;
+    const updated = await tx.user.updateMany({
+      where: { id: userId, role: partnerType.toLowerCase(), email }, data: { passwordHash },
+    });
+    if (updated.count !== 1) fail('Partner details changed. Refresh and retry.');
+    const now = new Date();
+    await tx.userSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+    await tx.passwordResetRequest.updateMany({ where: { userId, usedAt: null }, data: { usedAt: now } });
+  }, { isolationLevel: 'Serializable' });
+  await logAudit({ ...getActorMeta(req), action: 'UPDATE', resource: 'partners',
+    resourceId: String(id), payloadAfter: { passwordReset: true, partnerType } });
+  return { passwordReset: true };
+}, requireSuperAdmin, authTightLimiter);
 
 endpoint('get', '/', 'partners.read', async db => db.partnerProfile.findMany({ include, orderBy: { id: 'desc' } }));
 endpoint('post', '/', 'partners.create', async (db, req) => {

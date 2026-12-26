@@ -90,10 +90,27 @@ function profile(p: Partner) {
   const form = drawer(p.user.fullName, `<div class="d-pills">${pill(p.status)} ${title(p.partnerType)}</div>
     ${p.rejectionReason ? `<p>Rejection reason Â· ${esc(p.rejectionReason)}</p>` : ''}
     <div class="d-facts">${Object.entries(facts).map(([k,v])=>`<div><small>${k}</small><b>${esc(String(v ?? 'â€”'))}</b></div>`).join('')}</div>`,
-    button('Edit','edit') + actions[p.status].map(a=>button(a,a.toLowerCase(),a==='Approve')).join(''));
+    button('Edit','edit') +
+    (p.status === 'ACTIVE' && localStorage.getItem('Vels:user_type') === 'SUPER_ADMIN'
+      ? button('Reset password','reset-password') : '') + actions[p.status].map(a=>button(a,a.toLowerCase(),a==='Approve')).join(''));
   form.onclick = event => {
     const action = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-action]')?.dataset.action;
     if (!action) return;
+    if (action === 'reset-password') {
+      const attrs = 'type="password" autocomplete="new-password" minlength="12" maxlength="72"';
+      return drawer('Reset password for ' + p.user.fullName,
+        `<p>${title(p.partnerType)} · ${esc(p.user.email)} · ${esc(p.referralCode)}</p>
+        <p>This signs the partner out on all devices and invalidates unused reset links.</p>
+        <div class="partner-fields">${field('password','New password (12–72 characters)', '', attrs)}
+        ${field('confirmation','Confirm new password','',attrs)}</div>`,
+        save('Reset password'), async data => {
+          const password = String(data.get('password'));
+          if (password !== data.get('confirmation')) throw new Error('Passwords do not match.');
+          if (password.trim().length < 12 || new TextEncoder().encode(password).length > 72)
+            throw new Error('Use at least 12 characters and no more than 72 bytes.');
+          await api('/'+p.id+'/reset-password', {password, email:p.user.email, partnerType:p.partnerType});
+        });
+    }
     if (action === 'edit') return edit(p.partnerType, p);
     drawer(title(action) + ' ' + p.user.fullName + '?',
       action === 'reject' ? field('reason','Reason for rejection','','minlength="2" maxlength="255"') :
