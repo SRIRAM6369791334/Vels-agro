@@ -20,6 +20,7 @@
 | 9 | **High** | Banners | Uploaded banner `imageUrl`, `badgeText`, and `deepLink` are ignored (`PromoBanner` renders hardcoded gradients) |
 | 10 | **High** | Banners | Banner tap handler only handles `CATEGORY` links; `COUPON`, `DISCOUNT`, `OFFER`, `PRODUCT`, `DEALER`, `CUSTOM` are ignored |
 | 11 | **Low** | Home UI Polish | Banner title peeks/clips, search placeholder wraps to 2 lines, 4 categories leave an orphan tile in 3-col grid |
+| 12 | **Medium** | Session / UX | Hardcoded 15-minute `SessionGuard` auto-logout logs customers out on idle or background |
 
 ---
 
@@ -202,6 +203,21 @@
   - Banner title (`Extra ₹500 Off on Bulk Spares`) clips slightly at the right edge when adjacent carousel card peeks in (`viewportFraction: 0.92`).
   - Rotating search hint (`Search part no. e.g. SHM-VP51310-R`) wraps onto 2 lines inside the 46 px search box (`maxLines: 1, overflow: TextOverflow.ellipsis` recommended).
   - *Shop by Category* 3-column grid shows 4 items, leaving `Push Mechanism` alone on row 2 (2×2 grid or horizontal strip looks cleaner when count is 4).
+
+---
+
+## 12. [MEDIUM] Hardcoded 15-minute `SessionGuard` auto-logout
+
+- **File:** `lib/app/app.dart` (`SessionGuard`, lines `56–114`)
+- **Current behavior:**
+  ```dart
+  static const Duration idleTimeout = Duration(minutes: 15);
+  ```
+  If the customer leaves the app untouched for 15 minutes **or** returns after >15 minutes in the background, `SessionGuard._expire()` calls `signOut(reason: 'You were signed out after 15 minutes of inactivity.')` and resets navigation to `LoginScreen`.
+- **Why this hurts UX:**
+  The backend refresh token session is already long-lived and revocable server-side. For a consumer/farmer e-commerce app, forcing an OTP re-login every 15 minutes creates heavy friction.
+- **What to fix:**
+  Remove the 15-minute `SessionGuard` auto-logout (rely on manual logout + server refresh token expiry/revocation), or make it opt-in / significantly longer (e.g., 7–30 days) if shared-device locking is still desired.
 
 ---
 
