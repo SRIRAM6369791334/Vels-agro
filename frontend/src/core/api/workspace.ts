@@ -1,3 +1,4 @@
+import { inventoryHistory } from './inventoryHistory';
 import { request } from './apiClient';
 import { listAdminProducts } from './productService';
 import { allOrders, installOrders } from './liveOrders';
@@ -58,7 +59,7 @@ export async function loadWorkspace(section:string, tab:string, store:any, curre
   const [orders,products,moves,requests,reviews,shipments] = await Promise.all([
     metrics || returns ? read('orders',allOrders) : null,
     metrics ? read('products',()=>listAdminProducts()) : null,
-    metrics ? read('inventory history',()=>ledger('stock-movements')) : null,
+    metrics ? read('inventory history',()=>inventoryHistory(localStorage.getItem('Vels:token'), request)) : null,
     returns ? read('returns',()=>pages('returns')) : null,
     section==='reviews' && tab!=='feedback' ? read('reviews',()=>pages('reviews')) : null,
     section==='orders' && tab==='shipments' ? read('shipments',()=>ledger('shipments')) : null,

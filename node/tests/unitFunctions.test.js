@@ -492,9 +492,18 @@ describe('globalAuthGate helper unit tests', () => {
         .replace(/\$$/, '')
         .replace(/\\\//g, '/')
         .replace(/\[\^\/\]\+/g, '123');
-      assert.equal(isPublicAllowlisted(rule.method, samplePath), true, `Expected ${rule.method} ${samplePath} allowed`);
-      const wrongMethod = rule.method === 'GET' ? 'DELETE' : 'GET';
-      assert.equal(isPublicAllowlisted(wrongMethod, samplePath), false, `Expected ${wrongMethod} ${samplePath} blocked`);
+      const paths = samplePath.includes('(login|logout)')
+        ? ['login', 'logout'].map(action => samplePath.replace('(login|logout)', action))
+        : [samplePath];
+      for (const path of paths) {
+        assert.equal(isPublicAllowlisted(rule.method, path), true, `Expected ${rule.method} ${path} allowed`);
+        // Image routes explicitly allow both GET and HEAD.
+        for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+          const allowed = method === rule.method ||
+            (method === 'GET' || method === 'HEAD') && (path.endsWith('/image') || path.startsWith('/api/v1/products/images/'));
+          assert.equal(isPublicAllowlisted(method, path), allowed, `${method} ${path}`);
+        }
+      }
     }
   });
 });

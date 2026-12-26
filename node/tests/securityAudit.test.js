@@ -245,13 +245,13 @@ function installMocks() {
     user: {
       findFirst: async ({ where }) => {
         if (where?.id === 2) {
-          return { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1 };
+          return { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } };
         }
         return null;
       },
       findUnique: async ({ where }) => {
         if (where?.id === 2) {
-          return { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1 };
+          return { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } };
         }
         return null;
       },
@@ -264,7 +264,7 @@ function installMocks() {
             userId: 2,
             expiresAt: new Date(Date.now() + 600000),
             revokedAt: null,
-            user: { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1 },
+            user: { id: 2, email: 'mech@vels.local', fullName: 'Mechanic One', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } },
           };
         }
         return null;

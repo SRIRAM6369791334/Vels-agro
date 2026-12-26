@@ -296,9 +296,9 @@ describe('Complete API Route Matrix, RBAC & Middleware Integration Suite', () =>
       },
       user: {
         findFirst: async ({ where }) =>
-          where?.id === 2 ? { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1 } : null,
+          where?.id === 2 ? { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } } : null,
         findUnique: async ({ where }) =>
-          where?.id === 2 ? { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1 } : null,
+          where?.id === 2 ? { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } } : null,
       },
       userSession: {
         findFirst: async ({ where }) =>
@@ -308,7 +308,7 @@ describe('Complete API Route Matrix, RBAC & Middleware Integration Suite', () =>
                 userId: 2,
                 expiresAt: new Date(Date.now() + 600000),
                 revokedAt: null,
-                user: { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1 },
+                user: { id: 2, email: 'mech@vels.local', fullName: 'Mech', role: 'mechanic', dealershipId: 1, partnerProfile: { status: 'ACTIVE', partnerType: 'MECHANIC' } },
               }
             : null,
         update: async () => ({}),
