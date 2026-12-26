@@ -19,6 +19,7 @@ import * as notifications from '../services/notificationService.js';
 import * as appCatalog from '../services/appCatalogService.js';
 import * as returns from '../services/returnService.js';
 import { getAppConfig } from '../services/appConfigService.js';
+import { mobileStatusForApp } from '../services/orderAppView.js';
 
 // Express 5 forwards rejected promises to the error middleware.
 const router = express.Router();
@@ -104,14 +105,17 @@ router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchem
 function mobileOrderView(req, res, order) {
   res.vary('User-Agent');
   if (!/^Dart\//i.test(req.get('User-Agent') || '')) return order;
-  if (order.status === 'CONFIRMED' && order.appStatus === 'processing') {
-    return { ...order, fulfillmentStatus: order.status, status: 'PROCESSING' };
-  }
-  if (order.status !== 'PLACED' || order.paymentMethod !== 'ONLINE' ||
-      order.payment?.status !== 'PAID' || order.appStatus !== 'paymentConfirmed') {
-    return order;
-  }
-  return { ...order, fulfillmentStatus: order.status, status: 'PAYMENT_CONFIRMED' };
+  const status = mobileStatusForApp(order.status, order.appStatus);
+  if (status === order.status) return order;
+  return { ...order, fulfillmentStatus: order.status, status };
+}
+
+function mobileTrackingView(req, res, tracking) {
+  res.vary('User-Agent');
+  if (!/^Dart\//i.test(req.get('User-Agent') || '')) return tracking;
+  const orderStatus = mobileStatusForApp(tracking.orderStatus, tracking.appStatus);
+  if (orderStatus === tracking.orderStatus) return tracking;
+  return { ...tracking, fulfillmentOrderStatus: tracking.orderStatus, orderStatus };
 }
 
 router.post('/orders', signedIn, checkoutOrderLimiter, validate(orderSchema.placeOrderSchema), async (req, res) =>
@@ -181,7 +185,7 @@ router.delete('/products/:productId/stock-alert', signedIn, validate(appSchema.p
 
 // Order tracking with courier events (API-C044)
 router.get('/orders/:id/tracking', signedIn, validate(appSchema.idParamSchema, 'params'), async (req, res) =>
-  ok(res, await courier.getOrderTracking(req.customer.id, id(req))));
+  ok(res, mobileTrackingView(req, res, await courier.getOrderTracking(req.customer.id, id(req)))));
 
 // Reviews (API-C024 to C027)
 router.get('/reviews/mine', signedIn, validate(appSchema.pageQuerySchema, 'query'), async (req, res) =>

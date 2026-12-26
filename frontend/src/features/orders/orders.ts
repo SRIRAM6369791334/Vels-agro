@@ -77,7 +77,7 @@ import { openGstInvoiceModal } from "./invoice-modal";
 import { openCancelOrderModal, openEditLogisticsModal, openReturnReplacementModal, openUpdateStatusModal } from "./order-actions-modal";
 import { renderPaymentsSubtab } from "./subtabs/payments-subtab";
 import { renderShipmentsSubtab } from "./subtabs/shipments-subtab";
-import { getAdminOrderById, listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
+import { createAdminShipment, getAdminOrderById, listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
 import "./invoice.css";
 import "./payments-shipments.css";
 
@@ -143,6 +143,7 @@ function mapApiOrderToStore(o: ApiOrderItem) {
     carrier: o.tracking.courierName || undefined,
     lrNumber: o.tracking.trackingNumber || undefined,
     tracking: o.tracking.trackingNumber || undefined,
+    trackingUrl: o.tracking.trackingUrl || undefined,
     lines: o.items.map((it) => ({
       productId: String(it.productId),
       name: it.productName,
@@ -373,9 +374,17 @@ function it(e: any) {
   let t = Je[e.status];
   let n = KANBAN_STAGES.indexOf(e.status) < 3 && e.status !== `cancelled`;
   let canReturn = e.status === 'delivered';
+  let canCreateShiprocket = Boolean(
+    e._liveOrderId &&
+    ['PLACED', 'CONFIRMED', 'PACKED'].includes(e._apiStatus) &&
+    !e.tracking
+  );
   return (
     [
       `<button type="button" class="btn btn--primary" data-do="gst-invoice" style="background:#166534; border-color:#14532d; color:#fff;">${renderIcon(`doc`)} GST Tax Invoice</button>`,
+      canCreateShiprocket
+        ? `<button type="button" class="btn btn--primary" data-do="shiprocket-create" style="background:#5b21b6; border-color:#4c1d95; color:#fff;">${renderIcon(`truck`)} Create Shiprocket Shipment</button>`
+        : ``,
       t
         ? `<button type="button" class="btn btn--secondary" data-do="advance">${renderIcon(t[1])}${t[0]}</button>`
         : ``,
@@ -620,6 +629,35 @@ function ct(e, t) {
       if (B?.el) B.el.innerHTML = at(r);
       q(true);
     });
+  } else if (i === `shiprocket-create`) {
+    if (!(r as any)._liveOrderId) return;
+    if (n.disabled) return;
+    const origHtml = n.innerHTML;
+    n.disabled = true;
+    n.textContent = `Creating shipment…`;
+    void createAdminShipment((r as any)._liveOrderId)
+      .then(async (shipment) => {
+        const msg = shipment.awb
+          ? `Shiprocket shipment created (AWB: ${shipment.awb}${shipment.courier ? ` · ${shipment.courier}` : ``})`
+          : `Shiprocket order created (ID #${shipment.shipmentId}). Assign AWB in Shiprocket.`;
+        showToast(msg, { ico: 'check' });
+        await syncOrdersFromApi();
+        const refreshed = findOrderById(t);
+        if (refreshed && B?.el) {
+          B.el.innerHTML = at(refreshed);
+          if (refreshed._liveOrderId) {
+            const assignEl = B.el.querySelector("[data-assignment]") as HTMLElement | null;
+            if (assignEl) void dealerAssignment(assignEl, refreshed._liveOrderId);
+          }
+        }
+      })
+      .catch((err: any) => {
+        const msg = err?.message || 'Failed to create Shiprocket shipment.';
+        showToast(msg, { ico: 'alert' });
+        lt(msg);
+        n.disabled = false;
+        n.innerHTML = origHtml;
+      });
   } else if (i === `edit-logistics`) {
     openEditLogisticsModal(r, () => {
       if (B?.el) B.el.innerHTML = at(r);

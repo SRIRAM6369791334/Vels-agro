@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getPrisma } from '../config/prismaClient.js';
 import { ApiError } from '../utils/customerResponse.js';
 import { createNotification, pushStored } from './notificationService.js';
+import { computeAppStatus } from './orderAppView.js';
 import { issueOrderInvoice } from './orderService.js';
 import * as shiprocket from './shiprocketService.js';
 
@@ -294,7 +295,19 @@ const shipmentInclude = { events: { orderBy: { occurredAt: 'desc' }, take: 50 } 
 export async function getOrderTracking(customerId, orderId, prisma = getPrisma()) {
   const order = await prisma.order.findFirst({
     where: { id: BigInt(orderId), customerId: BigInt(customerId) },
-    select: { id: true, orderNumber: true, status: true, courierName: true, trackingNumber: true, trackingUrl: true, shippedAt: true, deliveredAt: true },
+    select: {
+      id: true,
+      orderNumber: true,
+      status: true,
+      paymentMethod: true,
+      courierName: true,
+      trackingNumber: true,
+      trackingUrl: true,
+      shippedAt: true,
+      deliveredAt: true,
+      payments: { select: { status: true } },
+      returnRequests: { orderBy: { id: 'desc' }, take: 1, select: { id: true, status: true } },
+    },
   });
   if (!order) throw new ApiError('NOT_FOUND');
 
@@ -322,12 +335,15 @@ export async function getOrderTracking(customerId, orderId, prisma = getPrisma()
     shipments = await prisma.shipment.findMany({ where: { orderId: order.id }, include: shipmentInclude, orderBy: { id: 'asc' } });
   }
 
+  const appStatus = computeAppStatus({ ...order, shipments });
+
   // Orders shipped by hand from the admin panel (courier + AWB typed in) still show tracking.
   if (!shipments.length && order.trackingNumber) {
     return {
       orderId: Number(order.id),
       orderNumber: order.orderNumber,
       orderStatus: order.status,
+      appStatus,
       shipments: [{
         shipmentId: null,
         status: order.status === 'DELIVERED' ? 'DELIVERED' : 'IN_TRANSIT',
@@ -346,6 +362,7 @@ export async function getOrderTracking(customerId, orderId, prisma = getPrisma()
     orderId: Number(order.id),
     orderNumber: order.orderNumber,
     orderStatus: order.status,
+    appStatus,
     shipments: shipments.map(serializeShipment),
   };
 }

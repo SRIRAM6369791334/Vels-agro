@@ -1,0 +1,168 @@
+# Vels Agro Mobile App (Flutter) — Issues & Action Items for Mobile Developer
+
+> Prepared from codebase audit of `moblie app related files/current/lib/` and live Render logs (`https://vels-agro.onrender.com`).  
+> Backend-side compatibility fixes for order status mapping are already handled separately; the items below require **Flutter app changes** and a new app build.
+
+---
+
+## Summary
+
+| # | Priority | Area | Issue |
+|---|----------|------|-------|
+| 1 | **High** | Push → Order Tracking | Foreground FCM push only reloads notifications bell, not orders/tracking |
+| 2 | **High** | Push → Navigation | Tapping an order push notification does not refresh `ordersProvider` / `orderTrackingProvider` |
+| 3 | **High** | Tracking State | `orderTrackingProvider` uses `Order` object identity (no `==`/`hashCode`), causing unnecessary API refetches every 15s |
+| 4 | **High** | Status Mapping | App reads raw `status` / `orderStatus` instead of backend `appStatus` |
+| 5 | **Medium** | Device Token Registration | Concurrent `PUT /customer/devices` calls on login lack an in-flight guard (causes `customer_devices_push_token_key` duplicate-key races in logs) |
+| 6 | **Medium** | Tracking Timeline | `ApiMappers.withTracking()` appends duplicate scan events on every merge without deduplication |
+| 7 | **Low** | Return Window | `Order.canReturn` hardcodes `< 7` days instead of reading server `canReturn` / `returnWindowEndsAt` |
+| 8 | **Low** | Config / Release Check | Verify `ApiConfig.baseUrl` and `FCM_SERVICE_ACCOUNT_JSON` alignment with backend |
+
+---
+
+## 1. [HIGH] Foreground push notification does not refresh orders / tracking
+
+- **File:** `lib/core/push/push_notifications.dart` (lines `258–273`)
+- **Current behavior:**
+  ```dart
+  Future<void> _onForeground(RemoteMessage m) async {
+    if (!_signedIn) return;
+    unawaited(ref.read(notificationProvider.notifier).reload());
+    ...
+  ```
+  When an order/payment/shipment FCM push arrives while the app is open, only the bell notification list reloads. The Order Details screen and green ticks wait up to **15 seconds** for `liveOrdersProvider` to poll.
+- **What to fix:**
+  When `m.data['type']` is `ORDER`, `PAYMENT`, or `SHIPMENT` (or `orderId` / `orderNumber` / `referenceType == 'ORDER'` is present), immediately refresh orders and invalidate tracking:
+  ```dart
+  final String type = '${m.data['type'] ?? ''}'.toUpperCase();
+  if (type == 'ORDER' || type == 'PAYMENT' || type == 'SHIPMENT' || PushTarget.fromData(m.data).orderId != null) {
+    unawaited(ref.read(ordersProvider.notifier).silentRefresh());
+    // Also invalidate orderTrackingProvider for that order if open.
+  }
+  ```
+  *(Note: add a `silentRefresh()` method on `OrdersController` that updates `state = AsyncData(rows)` without flashing `AsyncLoading()` spinner.)*
+
+---
+
+## 2. [HIGH] Tapping a push notification does not force-refresh the target order
+
+- **Files:** `lib/core/push/push_notifications.dart` (lines `292–301`), `lib/app/nav.dart` (lines `58–63`)
+- **Current behavior:**
+  `_open(PushTarget target)` calls `notificationProvider.notifier.reload()` and pushes `OrderDetailsScreen(orderId: target.orderId!)`. If the order list was cached before the status change (or the app was resumed from background), the screen briefly shows stale ticks until the 15s poll fires.
+- **What to fix:**
+  Trigger a silent order refresh inside `_open()` (and on `AppLifecycleState.resumed` when on `OrdersScreen` / `OrderDetailsScreen`) so the green tick updates immediately when the user taps the notification or returns to the app.
+
+---
+
+## 3. [HIGH] `orderTrackingProvider` family keyed by full `Order` object (no `==`/`hashCode`)
+
+- **Files:**
+  - `lib/api/future_provider/account_future_providers.dart` (line `39`)
+  - `lib/features/orders/order_details_screen.dart` (line `66`)
+  - `lib/data/models/models.dart` (`class Order`, lines `537–642`)
+  - `lib/state/shop_providers.dart` (`liveOrdersProvider`, lines `161–179`)
+- **Current behavior:**
+  ```dart
+  final orderTrackingProvider = FutureProvider.autoDispose.family<Order, Order>((ref, order) {
+    return ref.watch(orderRepositoryProvider).track(order);
+  });
+  ```
+  Because `Order` does **not** override `==` / `hashCode`, every 15-second poll in `liveOrdersProvider` creates new `Order` instances, spawning a brand-new `orderTrackingProvider` key and re-calling `GET /customer/orders/{id}/tracking` even when nothing changed.
+- **What to fix:**
+  Key the tracking provider by `String orderApiId` (e.g., `FutureProvider.autoDispose.family<OrderTrackingModel, String>`), merge it inside the widget/selector with the latest `Order`, and only re-fetch tracking when:
+  - the screen opens,
+  - pull-to-refresh runs,
+  - an order/shipment push arrives, or
+  - the order's `status` / `shipment.awb` actually changes.
+
+---
+
+## 4. [HIGH] App reads raw `status` / `orderStatus` instead of `appStatus`
+
+- **Files:**
+  - `lib/api/models/order_models.dart` (lines `257–262`, `400–415`)
+  - `lib/api/domain_service/api_mappers.dart` (`orderStatus`, `withTracking`, lines `238–257`, `499–518`)
+- **Current behavior:**
+  The backend stores fulfilment states (`PAYMENT_PENDING`, `PLACED`, `CONFIRMED`, `PACKED`, `SHIPPED`, `DELIVERED`, `CANCELLED`) and computes the exact mobile 11-state enum in `appStatus` (`placed`, `paymentConfirmed`, `processing`, `packed`, `shipped`, `outForDelivery`, `delivered`, `cancelled`, `returnRequested`, `returned`, `deliveryFailed`).
+  Currently:
+  - `OrderModel.fromJson` reads `status` and ignores `appStatus`.
+  - `OrderTrackingModel.fromJson` reads `orderStatus` and ignores `appStatus`.
+  - `ApiMappers.withTracking()` overwrites `order.status` using `t.orderStatus`.
+- **Temporary backend workaround already in place:**
+  For `User-Agent: Dart/*`, the backend remaps `status` (on `/orders`, `/orders/:id`, `/verify-payment`) and `orderStatus` (on `/orders/:id/tracking`) to match `ApiMappers.orderStatus()`.
+- **Permanent Flutter fix:**
+  Prefer `appStatus` when present in both `OrderModel.fromJson` and `OrderTrackingModel.fromJson`, and fall back to `status`/`orderStatus` only if `appStatus` is missing.
+
+---
+
+## 5. [MEDIUM] Concurrent `PUT /customer/devices` calls without an in-flight lock
+
+- **File:** `lib/core/push/push_notifications.dart` (lines `207–218`, `232–250`)
+- **Root cause:**
+  In `initState()`, `onTokenRefresh`, and `ref.listen<AuthState>(authProvider)`, `_register()` can be invoked multiple times simultaneously. `_registeredToken` is only assigned **after** `await registerDevice(t)` resolves (line `247`), so 2–3 duplicate `PUT /customer/devices` requests hit the backend concurrently with the same `pushToken`.
+  In Render production logs, this produced repeated Prisma errors:
+  `Unique constraint failed on the constraint: customer_devices_push_token_key`.
+- **What to fix:**
+  Add a `_registering` guard (or track `_pendingToken`) before calling `registerDevice(t)`:
+  ```dart
+  bool _registering = false;
+
+  Future<void> _register({String? token}) async {
+    if (!_signedIn || _registering) return;
+    _registering = true;
+    try {
+      ...
+    } finally {
+      _registering = false;
+    }
+  }
+  ```
+
+---
+
+## 6. [MEDIUM] Duplicate tracking events when merging courier scans
+
+- **File:** `lib/api/domain_service/api_mappers.dart` (lines `485–505`)
+- **Current behavior:**
+  ```dart
+  final List<TrackingEvent> events = [...o.events, ...scans]..sort((a, b) => a.time.compareTo(b.time));
+  ```
+  There is no deduplication between `o.events` (order status history / timeline) and `scans` (shipment events). Repeated refreshes or overlapping timestamps can produce duplicate entries in `order.events`.
+- **What to fix:**
+  Deduplicate by `(status, time.millisecondsSinceEpoch, note, location)` before sorting.
+
+---
+
+## 7. [LOW] Return window is hardcoded to 7 days
+
+- **File:** `lib/data/models/models.dart` (`Order.canReturn`, lines `607–612`)
+- **Current behavior:**
+  ```dart
+  return DateTime.now().difference(d).inDays < 7;
+  ```
+  The backend already sends `canReturn` (boolean) and `returnWindowEndsAt` (ISO timestamp) on order responses (`orderAppView.js`), which can vary per product.
+- **What to fix:**
+  Map and respect the server's `canReturn` and `returnWindowEndsAt` fields (falling back to 7 days only in mock mode).
+
+---
+
+## 8. [LOW] API & Push Environment Checklist
+
+- `lib/api/api_client/api_config.dart`: Default `baseUrl` is `https://vels-agro.onrender.com` (confirmed live).
+- Verify that the app registers with `User-Agent: Dart/...` (default for Dart `http`/`dio` clients) so backend mobile compatibility mapping applies cleanly until fix #4 ships.
+- Verify on a real device after backend FCM config (`FCM_SERVICE_ACCOUNT_JSON`) is finalized that:
+  - Foreground notification displays via `LocalAlerts` (`vels_alerts` channel),
+  - Background/killed notification opens the exact order screen on tap.
+
+---
+
+## Backend API Notes (Already Available for Mobile Dev)
+
+- `GET /api/v1/customer/orders` & `GET /api/v1/customer/orders/:id` now include:
+  - `appStatus` (`placed` | `paymentConfirmed` | `processing` | `packed` | `shipped` | `outForDelivery` | `delivered` | `cancelled` | `returnRequested` | `returned` | `deliveryFailed`)
+  - `appStatusLabel`
+  - `timeline[]` (7-step flow with `done`, `current`, `at`)
+  - `canCancel`, `canReturn`, `returnWindowEndsAt`
+  - For `Dart/*` clients, `status` is also mapped to `PAYMENT_CONFIRMED`, `PROCESSING`, `PACKED`, `SHIPPED`, `OUT_FOR_DELIVERY`, `DELIVERED`, `DELIVERY_FAILED`, `RETURN_REQUESTED`, `RETURNED`, `CANCELLED` (original DB status is in `fulfillmentStatus`).
+- `GET /api/v1/customer/orders/:id/tracking` now also includes `appStatus`, and for `Dart/*` clients `orderStatus` is mapped identically (original DB status is in `fulfillmentOrderStatus`).
+- **Note on Shiprocket:** Courier live tracking / serviceability is currently waiting on valid unblocked Shiprocket API credentials + `SHIPROCKET_WEBHOOK_TOKEN` on local & Render.

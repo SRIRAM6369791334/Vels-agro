@@ -175,6 +175,34 @@ export async function listAdminInvoices(params?: { page?: number; limit?: number
   return res.data || { items: [], meta: { page: 1, limit: 20, total: 0, totalPages: 1 } };
 }
 
+export interface ApiShipmentItem {
+  shipmentId: number;
+  status: string;
+  courier: string | null;
+  awb: string | null;
+  trackingUrl: string | null;
+  estimatedDeliveryDate: string | null;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  events: Array<{
+    status: string;
+    label: string | null;
+    location: string | null;
+    at: string;
+  }>;
+}
+
+export async function createAdminShipment(
+  orderId: number,
+  payload?: { courierId?: string }
+): Promise<ApiShipmentItem> {
+  const res = await request<ApiShipmentItem>(`/admin/orders/${orderId}/shipments`, {
+    method: 'POST',
+    body: JSON.stringify(payload ?? {}),
+  });
+  return res.data;
+}
+
 export async function fetchAdminInvoiceHtml(invoiceId: number): Promise<string> {
   const baseUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
   const token = localStorage.getItem('Vels:token');

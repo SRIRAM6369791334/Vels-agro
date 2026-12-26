@@ -93,6 +93,30 @@ export function buildTimeline(order, appStatus) {
   return steps;
 }
 
+const MOBILE_STATUS_BY_APP_STATUS = {
+  paymentConfirmed: 'PAYMENT_CONFIRMED',
+  processing: 'PROCESSING',
+  packed: 'PACKED',
+  shipped: 'SHIPPED',
+  outForDelivery: 'OUT_FOR_DELIVERY',
+  delivered: 'DELIVERED',
+  cancelled: 'CANCELLED',
+  returnRequested: 'RETURN_REQUESTED',
+  returned: 'RETURNED',
+  deliveryFailed: 'DELIVERY_FAILED',
+};
+
+/**
+ * Status string expected by installed Flutter/Dart clients (ApiMappers.orderStatus).
+ * Keeps non-Dart/admin fulfilment status untouched.
+ */
+export function mobileStatusForApp(orderStatus, appStatus) {
+  if (!appStatus) return orderStatus;
+  if (appStatus === 'paymentConfirmed' && orderStatus !== 'PLACED') return orderStatus;
+  if (appStatus === 'processing' && orderStatus !== 'CONFIRMED') return orderStatus;
+  return MOBILE_STATUS_BY_APP_STATUS[appStatus] ?? orderStatus;
+}
+
 /** Fields added to the order response for the app. */
 export function appOrderFields(order) {
   const appStatus = computeAppStatus(order);

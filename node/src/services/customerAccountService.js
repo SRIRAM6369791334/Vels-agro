@@ -69,26 +69,43 @@ export async function updateProfile(customerId, changes) {
   return getProfile(customerId);
 }
 
+const inFlightDeviceRegistrations = new Map();
+
 export async function registerDevice(customerId, { pushToken, appVersion }, sessionId) {
-  const data = { customerId, sessionId, appVersion: appVersion ?? null, isActive: true };
-  const db = getPrisma();
+  const inflightKey = `${pushToken}:${String(customerId)}:${sessionId ?? ''}`;
+  const existingCall = inFlightDeviceRegistrations.get(inflightKey);
+  if (existingCall) return existingCall;
+
+  const task = (async () => {
+    const data = { customerId, sessionId, appVersion: appVersion ?? null, isActive: true };
+    const db = getPrisma();
+    try {
+      await db.customerDevice.upsert({
+        where: { pushToken },
+        create: { pushToken, ...data },
+        update: data,
+      });
+    } catch (error) {
+      // Concurrent first registrations can both try INSERT on MySQL.
+      // Only accept a winning insert for this same active login.
+      if (error.code !== 'P2002' || !sessionId) throw error;
+      const existing = await db.customerDevice.findFirst({
+        where: { pushToken, customerId, sessionId, isActive: true }, select: { id: true },
+      });
+      if (!existing) throw error;
+    }
+    void deliverWelcome(db, customerId, sessionId, pushToken);
+    return null;
+  })();
+
+  inFlightDeviceRegistrations.set(inflightKey, task);
   try {
-    await db.customerDevice.upsert({
-      where: { pushToken },
-      create: { pushToken, ...data },
-      update: data,
-    });
-  } catch (error) {
-    // Concurrent first registrations can both try INSERT on MySQL.
-    // Only accept a winning insert for this same active login.
-    if (error.code !== 'P2002' || !sessionId) throw error;
-    const existing = await db.customerDevice.findFirst({
-      where: { pushToken, customerId, sessionId, isActive: true }, select: { id: true },
-    });
-    if (!existing) throw error;
+    return await task;
+  } finally {
+    if (inFlightDeviceRegistrations.get(inflightKey) === task) {
+      inFlightDeviceRegistrations.delete(inflightKey);
+    }
   }
-  void deliverWelcome(db, customerId, sessionId, pushToken);
-  return null;
 }
 
 /**
