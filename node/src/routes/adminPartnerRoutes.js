@@ -78,7 +78,7 @@ endpoint('post', '/:id/reset-password', 'partners.update', async (db, req, id) =
     const now = new Date();
     await tx.userSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
     await tx.passwordResetRequest.updateMany({ where: { userId, usedAt: null }, data: { usedAt: now } });
-  }, { isolationLevel: 'Serializable' });
+  });
   await logAudit({ ...getActorMeta(req), action: 'UPDATE', resource: 'partners',
     resourceId: String(id), payloadAfter: { passwordReset: true, partnerType } });
   return { passwordReset: true };
