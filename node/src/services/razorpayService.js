@@ -103,6 +103,20 @@ export async function createGatewayOrder({ amountPaise, currency = 'INR', receip
   };
 }
 
+export async function findGatewayOrder(receipt, gatewayOrderId) {
+  if (gatewayOverride) return gatewayOverride.findOrder?.(receipt, gatewayOrderId) ?? null;
+  if (!getRazorpayConfig().isConfigured && !env.isProduction) return null;
+  if (gatewayOrderId) {
+    const order = await razorpayFetch(`/orders/${encodeURIComponent(gatewayOrderId)}`);
+    if (order.id !== gatewayOrderId) throw new Error('Unexpected Razorpay order');
+    return order;
+  }
+  const result = await razorpayFetch(`/orders?receipt=${encodeURIComponent(receipt)}`);
+  const matches = result.items.filter(item => item.receipt === receipt);
+  if (matches.length > 1) throw new Error('Ambiguous Razorpay receipt');
+  return matches[0] ?? null;
+}
+
 export async function fetchGatewayPayment(gatewayPaymentId) {
   if (gatewayOverride?.fetchPayment) {
     return gatewayOverride.fetchPayment(gatewayPaymentId);

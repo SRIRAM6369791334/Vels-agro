@@ -9,6 +9,7 @@ import { cancelProviderOrder } from './shiprocketService.js';
 import { notifyCustomer, notifyEvent } from './notificationService.js';
 import {
   createGatewayOrder,
+  findGatewayOrder,
   getRazorpayConfig,
   verifyCheckoutSignature,
   verifyWebhookSignature,
@@ -524,20 +525,6 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
           }
           return { replayed: true, payload: earlier.responseBody };
         }
-        const pendingRecord = {
-          requestHash,
-          responseStatus: 0,
-          responseBody: { status: 'PENDING' },
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        };
-        if (earlier && typeof tx.idempotencyKey.update === 'function') {
-          await tx.idempotencyKey.update({
-            where: { scope_ownerId_idemKey: key },
-            data: pendingRecord,
-          });
-        } else if (typeof tx.idempotencyKey.create === 'function') {
-          await tx.idempotencyKey.create({ data: { ...key, ...pendingRecord } });
-        }
       }
 
       const { address, appliedCoupon, quote } = await computeQuoteInternal(tx, customerId, input);
@@ -770,6 +757,25 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       include: fullOrderInclude,
     });
 
+    const snapshot = serializeOrder(hydrated, { includeHistory: true });
+    // Commit a replayable order with the stock reservation. A restart during
+    // notification or gateway initialization must not strand a pending key.
+    if (idemKey && tx.idempotencyKey?.upsert) {
+      const key = { scope: 'PLACE_ORDER', ownerId: BigInt(customerId), idemKey };
+      const record = {
+        requestHash,
+        responseStatus: 201,
+        responseBody: {
+          order: snapshot,
+          ...(!isCod && { razorpay: null, retryEndpoint: `/api/v1/customer/orders/${createdOrder.id}/payment` }),
+        },
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      };
+      await tx.idempotencyKey.upsert({
+        where: { scope_ownerId_idemKey: key }, create: { ...key, ...record }, update: record,
+      });
+    }
+
     return {
       replayed: false,
       isCod,
@@ -777,7 +783,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
       orderNumber: createdOrder.orderNumber,
       paymentId: paymentRow.id,
       amountPaise: Math.round(quote.grandTotal * 100),
-      order: serializeOrder(hydrated, { includeHistory: true }),
+      order: snapshot,
     };
   });
   } catch (err) {
@@ -963,40 +969,51 @@ export async function retryOrderPayment(customerId, orderId, prisma = getPrisma(
   }
 
   const amountPaise = Math.round(round2(order.grandTotal) * 100);
-  const gwOrder = await createGatewayOrder({
+  const payment = order.payments.find(p => p.gatewayOrderId && p.status === 'CREATED')
+    ?? order.payments.find(p => p.status === 'CREATED');
+  if (order.payments.some(p => p.status === 'PAID')) throw new ApiError('PAYMENT_INVALID_STATE');
+
+  // A gateway order can outlive a process that died before saving its ID.
+  // Recover only the exact receipt, never a customer's most recent cart.
+  const existing = await findGatewayOrder(order.orderNumber, payment?.gatewayOrderId);
+  if (existing && (!existing.id || existing.receipt !== order.orderNumber || existing.amount !== amountPaise ||
+      existing.currency !== 'INR' || !['created', 'attempted'].includes(existing.status) ||
+      (existing.amount_paid ?? 0) !== 0 || existing.amount_due !== amountPaise ||
+      String(existing.notes?.orderId) !== String(order.id))) {
+    throw new ApiError('PAYMENT_INVALID_STATE');
+  }
+  const gwOrder = existing ? {
+    gatewayOrderId: existing.id,
+    amountPaise,
+    currency: existing.currency,
+    sandboxMode: getRazorpayConfig().keyId.startsWith('rzp_test_'),
+  } : await createGatewayOrder({
     amountPaise,
     currency: 'INR',
     receipt: order.orderNumber,
-    notes: {
-      orderId: String(order.id),
-      orderNumber: order.orderNumber,
-      retry: 'true',
-    },
+    notes: { orderId: String(order.id), orderNumber: order.orderNumber, retry: 'true' },
   });
 
-  const matchingPayment = order.payments.find(
-    (p) => p.gatewayOrderId === gwOrder.gatewayOrderId && p.status !== 'PAID'
-  );
-  if (matchingPayment) {
-    await prisma.payment.update({
-      where: { id: matchingPayment.id },
-      data: {
-        status: 'CREATED',
-        failureReason: null,
-      },
+  const matching = order.payments.find(p => p.gatewayOrderId === gwOrder.gatewayOrderId);
+  if (!matching && payment) {
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: 'CREATED', gatewayOrderId: null },
+      data: { gatewayOrderId: gwOrder.gatewayOrderId, failureReason: null },
     });
-  } else {
+  } else if (!matching) {
     await prisma.payment.create({
-      data: {
-        orderId: order.id,
-        method: 'ONLINE',
-        status: 'CREATED',
-        amount: order.grandTotal,
-        gateway: 'RAZORPAY',
-        gatewayOrderId: gwOrder.gatewayOrderId,
-      },
+      data: { orderId: order.id, method: 'ONLINE', status: 'CREATED', amount: order.grandTotal,
+        gateway: 'RAZORPAY', gatewayOrderId: gwOrder.gatewayOrderId },
     });
   }
+  const current = await prisma.order.findFirst({
+    where: { id: order.id, customerId: BigInt(customerId) }, include: { payments: true },
+  });
+  if (current?.status !== 'PAYMENT_PENDING' ||
+      !current.payments.some(p => p.gatewayOrderId === gwOrder.gatewayOrderId && p.status !== 'PAID')) {
+    throw new ApiError('PAYMENT_INVALID_STATE');
+  }
+  if (current.paymentDueAt && new Date() > new Date(current.paymentDueAt)) throw new ApiError('PAYMENT_LATE');
 
   return {
     orderId: Number(order.id),

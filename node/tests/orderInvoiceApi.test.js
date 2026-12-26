@@ -730,6 +730,53 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.ok(couponRedemptionsTable.every((r) => r.releasedAt !== null));
   });
 
+  it('persists the checkout before contacting Razorpay and recovers an interrupted receipt', async () => {
+    const token = await loginCustomer();
+    await api('/api/v1/customer/cart/items', { method: 'POST', token, body: { productId: 1, quantity: 1 } });
+    let snapshot;
+    let gateway;
+    let calls = 0;
+    setRazorpayGateway({
+      createOrder: async ({ amountPaise, currency, receipt, notes }) => {
+        calls++;
+        snapshot = structuredClone(idempotencyTable[0]);
+        gateway = { id: 'order_existing', receipt, notes, amount: amountPaise, amount_due: amountPaise,
+          amount_paid: null, currency, status: 'created' };
+        throw new Error('gateway response lost');
+      },
+      findOrder: async () => gateway,
+    });
+    const request = { method: 'POST', token, headers: { 'Idempotency-Key': 'restart-1' },
+      body: { addressId: 11, paymentMethod: 'ONLINE' } };
+    const first = await api('/api/v1/customer/orders', request);
+    assert.equal(first.status, 201);
+    const id = first.body.data.order.id;
+    assert.equal(snapshot.responseBody.order.id, id);
+    idempotencyTable[0] = snapshot;
+    const replay = await api('/api/v1/customer/orders', request);
+    assert.equal(replay.status, 201);
+    assert.equal(replay.body.data.order.id, id);
+    assert.equal(ordersTable.length, 1);
+    assert.equal(productsTable[0].stockQty, 9);
+    const changed = await api('/api/v1/customer/orders', { ...request, body: { ...request.body, addressId: 12 } });
+    assert.equal(changed.status, 409);
+    paymentsTable[0].gatewayOrderId = null;
+    const retry = () => api(`/api/v1/customer/orders/${id}/payment`, { method: 'POST', token });
+    const recovered = await retry();
+    assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+    assert.equal(recovered.body.data.razorpay.gatewayOrderId, gateway.id);
+    assert.equal((await retry()).status, 200);
+    assert.equal(paymentsTable.length, 1);
+    assert.equal(calls, 1);
+    gateway.status = 'paid';
+    assert.equal((await retry()).body.code, 'PAYMENT_INVALID_STATE');
+    gateway.status = 'created';
+    gateway.notes.orderId = 'wrong';
+    assert.equal((await retry()).body.code, 'PAYMENT_INVALID_STATE');
+    ordersTable[0].paymentDueAt = new Date(0);
+    assert.equal((await retry()).body.code, 'PAYMENT_LATE');
+  });
+
   it('supports payment retry and signed Razorpay payment.captured webhook', async () => {
     const token = await loginCustomer();
     await api('/api/v1/customer/cart/items', { method: 'POST', token, body: { productId: 1, quantity: 1 } });
