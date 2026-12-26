@@ -1,3 +1,4 @@
+import { partnerAccessSelect, portalAccessAllowed } from '../utils/portalAccess.js';
 import { randomBytes } from 'node:crypto';
 import { getPrisma } from '../config/prismaClient.js';
 import portalEnv from '../config/portalEnv.js';
@@ -18,7 +19,7 @@ const ROLE_LABELS = {
 };
 
 const userSelect = {
-  partnerProfile: { select: { status: true } },
+  partnerProfile: partnerAccessSelect,
   id: true,
   email: true,
   phone: true,
@@ -31,7 +32,7 @@ const userSelect = {
   dealershipId: true,
 };
 
-function serializeUser(user) {
+export function serializeUser(user) {
   return {
     id: user.id,
     email: user.email,
@@ -40,6 +41,7 @@ function serializeUser(user) {
     jobTitle: user.jobTitle,
     initials: user.initials,
     role: user.role,
+    referralCode: user.partnerProfile?.referralCode ?? null,
     roleLabel: ROLE_LABELS[user.role] ?? user.role,
     accountTier: user.accountTier,
     securityProtocol: user.securityProtocol,
@@ -113,7 +115,7 @@ export async function login(payload, req) {
   const prisma = getPrisma();
   const user = await findUserByIdentifier(payload, prisma);
 
-  if (!user || (user.partnerProfile && user.partnerProfile.status !== "ACTIVE") || !(await comparePassword(payload.password, user.passwordHash))) {
+  if (!portalAccessAllowed(user) || (payload.role && user.role !== payload.role) || !(await comparePassword(payload.password, user.passwordHash))) {
     throw new PortalError(401, 'Invalid email or phone, or password', 'INVALID_CREDENTIALS');
   }
 
@@ -137,7 +139,7 @@ export async function refresh(payload, req) {
     },
   });
 
-  if (!session?.user || (session.user.partnerProfile && session.user.partnerProfile.status !== "ACTIVE")) {
+  if (!portalAccessAllowed(session?.user)) {
     throw new PortalError(401, 'Refresh token is invalid or expired', 'INVALID_REFRESH_TOKEN');
   }
 
@@ -175,7 +177,7 @@ export async function me(userId) {
     select: userSelect,
   });
 
-  if (!user) {
+  if (!portalAccessAllowed(user)) {
     throw new PortalError(401, 'Authenticated user was not found', 'USER_NOT_FOUND');
   }
 

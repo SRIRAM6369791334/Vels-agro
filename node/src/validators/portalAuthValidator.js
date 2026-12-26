@@ -5,6 +5,7 @@ export const loginSchema = z
     email: z.string().email('Email must be valid').max(191).optional(),
     phone: z.string().min(1, 'Phone is required when email is absent').max(30).optional(),
     password: z.string().min(1, 'Password is required').max(128),
+    role: z.enum(['dealer', 'mechanic', 'super_admin']).optional(),
     rememberMe: z.boolean().optional().default(false),
   })
   .refine((value) => Boolean(value.email || value.phone), {

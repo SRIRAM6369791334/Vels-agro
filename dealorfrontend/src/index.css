@@ -2571,3 +2571,4 @@ textarea.st-in {
     grid-template-columns: 1fr;
   }
 }
+ @media(max-width:900px){.app .top .me__txt,.app .top .finder-btn,.app .top .brand small,.app .top .me__chevron{display:none}}

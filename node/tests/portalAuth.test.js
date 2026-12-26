@@ -58,6 +58,7 @@ async function resetMock() {
     jobTitle: 'Regional Dealer',
     initials: 'VP',
     role: 'dealer',
+    partnerProfile: { partnerType: 'DEALER', status: 'ACTIVE' },
     accountTier: 'Tier 1 Dealer Hub',
     securityProtocol: 'JWT Bearer + SHA-256 Auth Shield',
     dealershipId: 1,
@@ -250,8 +251,38 @@ async function login(overrides = {}) {
 }
 
 describe('portal auth module', () => {
+  it('rejects an incorrect role, missing profile and non-active partner accounts', async () => {
+    assert.equal((await login({ role: 'mechanic' })).status, 401);
+    for (const status of ['PENDING', 'REJECTED', 'DEACTIVATED']) {
+      user.partnerProfile.status = status;
+      assert.equal((await login()).status, 401);
+    }
+    user.partnerProfile = null;
+    assert.equal((await login()).status, 401);
+  });
+
+  it('restricts partner cookies to active accounts and invalidates signed-out sessions', async () => {
+    const url = baseUrl + '/api/v1/auth/partner';
+    const headers = { 'X-Requested-With': 'PartnerPortal', 'Content-Type': 'application/json' };
+    const response = await fetch(url + '/login', { method:'POST', headers,
+      body: JSON.stringify({ email:user.email, role:'dealer', password:'Password@123' }) });
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    assert.equal((await response.json()).data.refreshToken, undefined);
+    headers.Cookie = cookie.split(';')[0];
+    const check = async () => (await fetch(url + '/session', { headers })).status;
+    assert.equal(await check(), 200);
+    user.partnerProfile.status = 'DEACTIVATED';
+    assert.equal(await check(), 401);
+    user.partnerProfile.status = 'ACTIVE';
+    assert.equal((await fetch(url + '/logout', { method:'POST', headers })).status, 200);
+    assert.equal(await check(), 401);
+  });
+
   it('logs in using the DB role and returns standard response keys', async () => {
-    const response = await login({ role: 'mechanic' });
+    const response = await login({ role: 'dealer' });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);

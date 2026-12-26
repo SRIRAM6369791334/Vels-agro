@@ -1,0 +1,34 @@
+.live,.live-panel{display:grid;gap:16px;min-width:0;overflow-wrap:anywhere}
+.live .db-top{margin:0}
+.live-panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:22px;box-shadow:var(--shadow);align-content:start}
+.live-pair,.live-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.live-stats{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+.live-stats strong{font-size:22px}
+.live small,.live-empty,.live-panel small{color:var(--muted);display:block}
+.live-panel h2,.live h2{font-size:19px}
+.live-line,.live-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.live-line+.live-line{border-top:1px solid var(--line);padding-top:12px}
+.live-tools{justify-content:flex-start}
+.live-tools :is(input,select){max-width:100%;padding:11px 16px;background:var(--surface-2);border-radius:24px;border:1px solid var(--line);color:inherit;font:inherit}
+.live-table{overflow:auto}
+.live-table table{width:100%;border-collapse:collapse;text-align:left}
+.live-table :is(td,th){padding:14px 8px;border-bottom:1px solid var(--line)}
+.live-table th{font-size:13px;color:var(--muted)}
+.live-table a,.live-line a,.live-line[href]:hover{color:var(--primary);font-weight:700}
+.live-empty{text-align:center;padding:35px 10px}
+.live-bars{display:flex;gap:14px;text-align:center}
+.live-bars>div{flex:1}
+.live-track{height:115px;display:flex;align-items:end;background:var(--surface-2);border-radius:10px;margin-bottom:6px}
+.live-track i{width:100%;background:var(--primary);border-radius:10px}
+@media(max-width:760px){.live-pair{grid-template-columns:1fr}.live-panel{padding:15px}.live-table :is(table,tbody,tr){display:block}.live-table thead{display:none}.live-table td{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:8px 0;border:0}.live-table td:before{content:attr(data-label);color:var(--muted);margin-right:auto}.live-table tr{padding:10px 0;border-bottom:1px solid var(--line)}.live-table small{width:100%;text-align:right}}
+@media(max-width:900px){
+.app:has(.main){grid-template-columns:minmax(0,1fr)}
+.app .top{min-width:0;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"menu brand tools" "tabs tabs tabs"}
+.top .mobile-menu-btn{grid-area:menu}
+.top .tabs{min-width:0;overflow:auto}
+.top .me__txt,.top .finder-btn,.top .brand small,.top .me__chevron{display:none}
+.live,.live .db-top,.live .head{grid-template-columns:minmax(0,1fr)}
+.live .head__actions{flex-wrap:wrap}
+.live .db-top,.live-pair,.live-tools,.live-table,.live .head{min-width:0}
+.settings-page .bento-grid>*{min-width:0;overflow-wrap:anywhere}
+}

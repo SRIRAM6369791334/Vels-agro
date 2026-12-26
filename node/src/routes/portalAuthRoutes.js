@@ -1,3 +1,4 @@
+import partnerSessions from './partnerSessionRoutes.js';
 import express from 'express';
 import { portalAuthenticate } from '../middlewares/portalAuth.js';
 import { portalValidate } from '../middlewares/portalValidate.js';
@@ -13,6 +14,7 @@ import {
 } from '../validators/portalAuthValidator.js';
 
 const router = express.Router();
+router.use('/partner', partnerSessions);
 
 router.post('/login', authTightLimiter, portalValidate(loginSchema), portalAuthController.login);
 router.post('/refresh', portalValidate(refreshSchema), portalAuthController.refresh);

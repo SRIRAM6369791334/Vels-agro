@@ -1,3 +1,4 @@
+import { request as assignmentRequest } from '../../core/api/apiClient';
 import {
   formatTime,
   escapeHtml,
@@ -390,6 +391,55 @@ function it(e: any) {
     `<p class="od-closed">${renderIcon(e.status === `cancelled` ? `close` : `check`)}${e.status === `cancelled` ? `This order was cancelled — its stock went back on sale.` : `Delivered. Nothing left to do on this one.`}</p>`
   );
 }
+async function dealerAssignment(panel: HTMLElement, id: number) {
+  type Dealer = { id:string; name:string; area:string };
+  const path = '/admin/orders/'+id+'/assignment';
+  const display = (p:Dealer)=>p.name+' · '+p.area+' (#'+p.id+')';
+  try {
+    const {data} = await assignmentRequest<{current: Dealer|null; dealers:Dealer[]; editable:boolean}>(path);
+    const {current,dealers,editable} = data;
+    panel.innerHTML = '<h3>Assigned dealer</h3>';
+    const info = document.createElement('p');
+    info.textContent = current ? display(current) : 'Unassigned';
+    panel.append(info);
+    if (!editable) return;
+    const row = document.createElement('div');
+    row.style.cssText='display:flex;flex-wrap:wrap;gap:10px;margin-top:10px';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label','Assign dealer');
+    select.style.cssText='flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text)';
+    select.add(new Option(dealers.length?'Select active dealer':'No active dealers',''));
+    for (const p of dealers) select.add(new Option(display(p),p.id));
+    if (current) {
+      select.options[0].disabled=true;
+      select.add(new Option('Remove assignment','remove'));
+      select.value=dealers.some(p=>p.id===current.id)?current.id:'';
+    }
+    const save = document.createElement('button');
+    save.className='btn btn--primary btn--sm';
+    save.type='button';
+    save.disabled=true;
+    save.textContent=current?'Reassign':'Assign dealer';
+    select.onchange=()=>{
+      save.disabled=!select.value || select.value===current?.id;
+      save.textContent=select.value==='remove'?'Unassign':current?'Reassign':'Assign dealer';
+    };
+    save.onclick=async ()=>{
+      save.disabled=select.disabled=true;
+      try {
+        await assignmentRequest(path,{method:'PATCH',body:JSON.stringify({dealerId:select.value==='remove'?null:select.value,previous:current?.id ?? null})});
+        showToast('Dealer assignment saved',{ico:'check'});
+      } catch(error) { showToast((error as Error).message,{ico:'alert'}); }
+      await dealerAssignment(panel,id);
+    };
+    row.append(select,save);
+    panel.append(row);
+  } catch {
+    panel.innerHTML='<button class="btn btn--outline btn--sm">Retry dealer assignment</button>';
+    panel.querySelector('button')!.onclick=()=>dealerAssignment(panel,id);
+  }
+}
+
 function at(e: any) {
   let n = resolveCustomerOrDealer(e.customerId);
   let isDealer = e.orderType === 'dealer_wholesale' || e.channel === 'wholesale' || e.customerId?.startsWith('dlr-');
@@ -441,6 +491,7 @@ function at(e: any) {
     </div>
   </header>
   <div class="d-pills" data-ds="pills">${et(e)}</div>
+  ${e._liveOrderId ? `<section class="d-sec" data-assignment>Loading dealer…</section>` : ` `}
   <div data-ds="steps">${$e(e)}</div>
   <div data-ds="err" hidden></div>
   ${cancellationBanner}
@@ -542,6 +593,7 @@ function st(e) {
         status: t.status,
       };
       el.addEventListener(`click`, (t) => ct(t, e));
+      if (t._liveOrderId) void dealerAssignment(el.querySelector("[data-assignment]"),t._liveOrderId);
       ot(el, -1, Qe(t), 0.2);
     });
   }

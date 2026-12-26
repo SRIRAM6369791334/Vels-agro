@@ -15,6 +15,8 @@ export const PUBLIC_ALLOWLIST = [
   { method: 'POST', pattern: /^\/api\/v1\/customer\/auth\/refresh$/ },
   { method: 'GET', pattern: /^\/api\/v1\/customer\/auth\/referral\/[^/]+$/ },
 
+  // Partner browser sessions are authenticated by the scoped HttpOnly cookie router.
+  { method: 'POST', pattern: /^\/api\/v1\/auth\/partner\/(login|logout)$/ },
   // Portal Auth Entrypoints
   { method: 'POST', pattern: /^\/api\/v1\/auth\/login$/ },
   { method: 'POST', pattern: /^\/api\/v1\/auth\/refresh$/ },
@@ -72,6 +74,11 @@ export function globalAuthGate(req, res, next) {
   }
 
   const fullPath = normalizeApiPath(req);
+  const cookieRoute = (req.method === 'GET' && /^\/api\/v1\/auth\/partner\/(sessions?|dashboard)$/.test(fullPath))
+    || (req.method === 'PUT' && /^\/api\/v1\/auth\/partner\/(password|targets\/\d{4}-\d{2})$/.test(fullPath))
+    || (req.method === 'DELETE' && /^\/api\/v1\/auth\/partner\/sessions\/[^/]+$/.test(fullPath));
+  if (cookieRoute && req.get('X-Requested-With') === 'PartnerPortal'
+      && /(?:^|;\s*)vels_partner=[a-f0-9]{96}(?:;|$)/.test(req.headers.cookie || '')) return next();
   if (isPublicAllowlisted(req.method, fullPath)) {
     return next();
   }

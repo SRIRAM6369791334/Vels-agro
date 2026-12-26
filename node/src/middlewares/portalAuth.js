@@ -1,10 +1,11 @@
+import { partnerAccessSelect, portalAccessAllowed } from '../utils/portalAccess.js';
 import { getPrisma } from '../config/prismaClient.js';
 import { portalForbidden, portalUnauthorized } from '../utils/portalErrors.js';
 import { portalAsyncHandler } from '../utils/portalAsyncHandler.js';
 import { verifyAccessToken } from '../utils/portalJwt.js';
 
 const sessionUserSelect = {
-  partnerProfile: { select: { status: true } },
+  partnerProfile: partnerAccessSelect,
   id: true,
   email: true,
   phone: true,
@@ -51,7 +52,7 @@ export const portalAuthenticate = portalAsyncHandler(async (req, res, next) => {
     select: sessionUserSelect,
   });
 
-  if (!user || (user.partnerProfile && user.partnerProfile.status !== "ACTIVE")) {
+  if (!portalAccessAllowed(user)) {
     throw portalUnauthorized('Authenticated user was not found');
   }
 

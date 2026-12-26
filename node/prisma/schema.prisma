@@ -137,6 +137,7 @@ model SalesTarget {
 // ---- Customer accounts (docs/ecommerce-planning/11-database-data-dictionary.md) ----
 
 model PartnerProfile {
+  assignments DealerAssignment[]
   payouts PartnerPayout[]
   id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   userId          Int       @unique @map("user_id")
@@ -645,6 +646,7 @@ model CouponRedemption {
 // ---- Checkout, Orders, Payments & GST Invoices (Direct Products Only) ----
 
 model Order {
+  assignment DealerAssignment?
   id                  BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
   orderNumber         String          @unique @map("order_number") @db.VarChar(32)
   customerId          BigInt          @map("customer_id") @db.UnsignedBigInt
@@ -1062,4 +1064,15 @@ model PartnerPayout {
   recordedBy String @map("recorded_by") @db.VarChar(64)
   paidAt DateTime @default(now()) @map("paid_at")
   @@map("partner_payouts")
+}
+
+model DealerAssignment {
+  orderId BigInt @id @map("order_id") @db.UnsignedBigInt
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dealerId BigInt @map("dealer_id") @db.UnsignedBigInt
+  dealer PartnerProfile @relation(fields: [dealerId], references: [id], onDelete: Restrict)
+  assignedAt DateTime @default(now()) @map("assigned_at")
+  assignedBy String @map("assigned_by") @db.VarChar(64)
+  @@index([dealerId, assignedAt])
+  @@map("dealer_assignments")
 }

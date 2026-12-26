@@ -1,3 +1,5 @@
+import Workspace from '../Workspace'
+import { usePartner } from '../partner'
 import { useState, useEffect, useRef } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -7,7 +9,7 @@ import {
   BarChart3,
   Gift,
   Search,
-  Bell,
+
   Sun,
   Moon,
   LogOut,
@@ -18,7 +20,6 @@ import {
   Menu,
   X,
   Check,
-  Plus
 } from 'lucide-react'
 import {
   transitionTheme,
@@ -27,10 +28,10 @@ import {
   gsap
 } from '../motion'
 
-const navItems = [
+const allNavItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', routeKey: 'dashboard' },
-  { to: '/customers', icon: Users, label: 'Customers', count: 7, routeKey: 'customers' },
-  { to: '/orders', icon: ShoppingCart, label: 'Orders', count: 4, routeKey: 'orders' },
+  { to: '/customers', icon: Users, label: 'Customers', routeKey: 'customers' },
+  { to: '/orders', icon: ShoppingCart, label: 'Orders', routeKey: 'orders' },
   { to: '/reports', icon: BarChart3, label: 'Reports', routeKey: 'reports' },
   { to: '/referrals', icon: Gift, label: 'Referrals', routeKey: 'referrals' },
 ]
@@ -38,6 +39,10 @@ const navItems = [
 const ACCENT_OPTIONS = ['pine', 'ochre', 'cobalt', 'ocean', 'graphite']
 
 export default function DashboardLayout() {
+  const { user, signOut } = usePartner()
+  const initials = user.fullName.trim().split(/\s+/).slice(0,2).map(part => part[0]).join('').toUpperCase()
+  const navItems = allNavItems.filter(item => user.permissions.includes(item.routeKey + ':read'))
+  const [term,setTerm] = useState('')
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -270,16 +275,6 @@ export default function DashboardLayout() {
 
         {/* Top Tools */}
         <div className="top__tools">
-          {/* Quick CTA New Order */}
-          <NavLink
-            to="/orders"
-            className="btn btn--primary top__new magnetic"
-            title="Create New Order"
-          >
-            <Plus size={16} />
-            <span>New</span>
-          </NavLink>
-
           {/* Search Trigger */}
           <button
             type="button"
@@ -302,17 +297,6 @@ export default function DashboardLayout() {
             <Settings size={18} />
           </NavLink>
 
-          {/* Notifications */}
-          <button
-            type="button"
-            className="ibtn"
-            onClick={() => alert('All shipments & mechanic payouts are up to date.')}
-            aria-label="Notifications"
-          >
-            <Bell size={18} />
-            <span className="dot-badge" />
-          </button>
-
           {/* User Profile Pill & Dropdown (.me-wrapper) */}
           <div className="me-wrapper" ref={meMenuRef}>
             <button
@@ -323,10 +307,10 @@ export default function DashboardLayout() {
               aria-expanded={userMenuOpen}
               title="Account & Settings"
             >
-              <div className="me__avatar">VP</div>
+              <div className="me__avatar">{initials}</div>
               <div className="me__txt">
-                <b>Vels Partner</b>
-                <small>Dealer & Mech. Hub</small>
+                <b>{user.fullName}</b>
+                <small>{user.roleLabel} Hub</small>
               </div>
               <ChevronDown size={14} color="var(--muted)" className={`me__chevron ${userMenuOpen ? 'rotated' : ''}`} />
             </button>
@@ -334,10 +318,10 @@ export default function DashboardLayout() {
             {userMenuOpen && (
               <div className="me-dropdown" role="menu">
                 <div className="me-dropdown__header">
-                  <div className="me__avatar" style={{ width: 40, height: 40, fontSize: 14 }}>VP</div>
+                  <div className="me__avatar" style={{ width: 40, height: 40, fontSize: 14 }}>{initials}</div>
                   <div>
-                    <b>Vels Agro Partner</b>
-                    <small>dealer.hub@velsagro.com</small>
+                    <b>{user.fullName}</b>
+                    <small>{user.email}</small>
                   </div>
                 </div>
 
@@ -394,7 +378,7 @@ export default function DashboardLayout() {
                   className="me-dropdown__item me-dropdown__item--danger"
                   onClick={() => {
                     setUserMenuOpen(false)
-                    navigate('/login')
+                    signOut()
                   }}
                 >
                   <LogOut size={16} />
@@ -482,7 +466,7 @@ export default function DashboardLayout() {
           <button
             type="button"
             className="nav__item"
-            onClick={() => navigate('/login')}
+            onClick={() => signOut()}
             title="Sign out / Switch account"
             style={{ color: 'var(--rose)' }}
           >
@@ -496,7 +480,7 @@ export default function DashboardLayout() {
           MAIN VIEW CONTAINER
          ======================================================== */}
       <main className="main" id="main">
-        <Outlet />
+        <Workspace><Outlet /></Workspace>
       </main>
 
       {/* ========================================================
@@ -518,7 +502,7 @@ export default function DashboardLayout() {
                 </span>
                 <div className="brand__text">
                   <b>Vels</b>
-                  <small>Dealer & Mech. Hub</small>
+                  <small>{user.roleLabel} Hub</small>
                 </div>
               </div>
               <button
@@ -612,7 +596,7 @@ export default function DashboardLayout() {
                 className="mobile-nav-item mobile-nav-item--logout"
                 onClick={() => {
                   setMobileDrawerOpen(false)
-                  navigate('/login')
+                  signOut()
                 }}
               >
                 <LogOut size={19} />
@@ -633,7 +617,7 @@ export default function DashboardLayout() {
               <Search size={20} color="var(--primary)" />
               <input
                 autoFocus
-                placeholder="Jump to customers, orders, reports or referrals..."
+                value={term} onChange={event=>setTerm(event.target.value)} placeholder="Find a page…"
                 style={{
                   width: '100%',
                   border: 0,
@@ -650,34 +634,10 @@ export default function DashboardLayout() {
             </div>
 
             <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div
-                onClick={() => { navigate('/customers'); setSearchOpen(false) }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer', background: 'var(--well)' }}
-              >
-                <Users size={16} color="var(--primary)" />
-                <span style={{ fontWeight: 600, fontSize: 14 }}>Search Onboarded Customers & Fleets</span>
-              </div>
-              <div
-                onClick={() => { navigate('/orders'); setSearchOpen(false) }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer' }}
-              >
-                <ShoppingCart size={16} color="var(--primary)" />
-                <span style={{ fontWeight: 600, fontSize: 14 }}>Track Orders & Spare Parts Dispatches</span>
-              </div>
-              <div
-                onClick={() => { navigate('/referrals'); setSearchOpen(false) }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer' }}
-              >
-                <Gift size={16} color="var(--primary)" />
-                <span style={{ fontWeight: 600, fontSize: 14 }}>Mechanic Referral Codes & Payouts</span>
-              </div>
-              <div
-                onClick={() => { navigate('/settings'); setSearchOpen(false) }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, cursor: 'pointer' }}
-              >
-                <Settings size={16} color="var(--primary)" />
-                <span style={{ fontWeight: 600, fontSize: 14 }}>Dealership & Workshop Settings</span>
-              </div>
+              {[...navItems,{to:'/settings',icon:Settings,label:'Settings'}].filter(item=>item.label.toLowerCase().includes(term.trim().toLowerCase())).map(({to,icon:Icon,label})=>
+                <button type="button" key={to} className="me-dropdown__item" onClick={()=>{navigate(to);setSearchOpen(false);setTerm('')}}>
+                  <Icon size={16}/>{label}
+                </button>)}
             </div>
           </div>
         </div>

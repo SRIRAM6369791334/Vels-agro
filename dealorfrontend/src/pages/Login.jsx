@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { usePartner } from '../partner'
 import { Store, Wrench, Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck } from 'lucide-react'
 
 export default function Login() {
@@ -7,11 +7,22 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const navigate = useNavigate()
+  const { signIn } = usePartner()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [rememberMe, setRemember] = useState(false)
 
-  const handleLogin = (e) => {
-    e.preventDefault()
-    navigate('/')
+  const handleLogin = async (event) => {
+    event.preventDefault()
+    if (busy) return
+    setError('')
+    setBusy(true)
+    try {
+      await signIn({ email: email.trim(), password, role, rememberMe })
+    } catch (err) {
+      setError(err.status === 401 ? 'Check your email, password and selected role. Only approved, active accounts can sign in.' :
+        err.status === 429 ? 'Too many sign-in attempts. Please try again later.' : 'Unable to sign in. Please check your connection and retry.')
+    } finally { setBusy(false) }
   }
 
   return (
@@ -60,7 +71,7 @@ export default function Login() {
         }}>
           <button
             type="button"
-            onClick={() => setRole('dealer')}
+            disabled={busy} onClick={() => setRole('dealer')}
             style={{
               flex: 1,
               display: 'flex',
@@ -85,7 +96,7 @@ export default function Login() {
 
           <button
             type="button"
-            onClick={() => setRole('mechanic')}
+            disabled={busy} onClick={() => setRole('mechanic')}
             style={{
               flex: 1,
               display: 'flex',
@@ -111,11 +122,12 @@ export default function Login() {
 
         {/* Form */}
         <form onSubmit={handleLogin}>
+          {error && <p role="alert" style={{color:"var(--bad)",marginBottom:14}}>{error}</p>}
           <div className="field">
             <label>Partner Registered Email</label>
             <div style={{ position: 'relative' }}>
               <input
-                type="email"
+                type="email" autoComplete="username" aria-label="Email"
                 required
                 placeholder={role === 'dealer' ? 'dealer.operations@velsagro.com' : 'mechanic.partner@velsagro.com'}
                 value={email}
@@ -130,7 +142,7 @@ export default function Login() {
             <label>Security Password</label>
             <div style={{ position: 'relative' }}>
               <input
-                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password" aria-label="Password" type={showPassword ? 'text' : 'password'}
                 required
                 placeholder="Enter your security password"
                 value={password}
@@ -150,16 +162,14 @@ export default function Login() {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, fontSize: 13 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--muted)', fontWeight: 600 }}>
-              <input type="checkbox" defaultChecked style={{ accentColor: 'var(--primary)' }} />
+              <input type="checkbox" checked={rememberMe} onChange={e => setRemember(e.target.checked)} style={{ accentColor: 'var(--primary)' }} />
               Remember on this terminal
             </label>
-            <a href="#" style={{ color: 'var(--primary)', fontWeight: 700 }} onClick={(e) => { e.preventDefault(); alert('Please reach out to Vels Agro Central Helpdesk: +91 422 2490000') }}>
-              Forgot Code?
-            </a>
+            <button type="button" onClick={() => setError("Contact your administrator for password help.")}>Forgot password?</button>
           </div>
 
           <button
-            type="submit"
+            type="submit" disabled={busy}
             className="btn btn--primary"
             style={{ width: '100%', height: 48, fontSize: 15, borderRadius: 14 }}
           >

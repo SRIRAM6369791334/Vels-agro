@@ -45,6 +45,7 @@ function resetState() {
     jobTitle: 'Regional Dealer & Service Hub Principal',
     initials: 'VP',
     role: 'dealer',
+    partnerProfile: { partnerType: 'DEALER', status: 'ACTIVE' },
     accountTier: 'Tier 1 Dealer Hub (Full Spares, Orders & Commission Access)',
     securityProtocol: 'JWT Bearer + SHA-256 Auth Shield',
     dealershipId: 3,
@@ -179,6 +180,7 @@ beforeEach(() => {
 
 function tokenFor(role = 'dealer') {
   user.role = role;
+  user.partnerProfile.partnerType = role.toUpperCase();
   return signAccessToken(user, session.id);
 }
 
