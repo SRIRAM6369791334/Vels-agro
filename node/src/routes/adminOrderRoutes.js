@@ -27,6 +27,36 @@ const router = express.Router();
 
 router.use(authenticate);
 
+// Cursor pagination keeps a consistent traversal when new records arrive.
+function ledger(model, select, filter = () => ({})) {
+  return async (req, res, next) => {
+    try {
+      const cursor = req.query.before;
+      if (cursor !== undefined && !/^[1-9]\d{0,19}$/.test(String(cursor))) {
+        return sendError(res, 400, 'Invalid page cursor.');
+      }
+      const rows = await getPrisma()[model].findMany({
+        select, where: { ...filter(), ...(cursor && { id: { lt: BigInt(cursor) } }) },
+        orderBy: { id: 'desc' }, take: 501,
+      });
+      const items = rows.slice(0, 500).map(row => ({ ...row, id: String(row.id),
+        ...(row.productId != null && { productId: String(row.productId) }) }));
+      return sendSuccess(res, 200, 'Records fetched.', {
+        items, next: rows.length > 500 ? items[499].id : null,
+      });
+    } catch (err) { next(err); }
+  };
+}
+router.get('/stock-movements', requirePermission('products.read'), ledger('stockMovement', {
+  id: true, productId: true, quantityChange: true, movementType: true, createdAt: true,
+}, () => ({ createdAt: { gte: new Date(Date.now() - 366 * 86400000) } })));
+
+router.get('/shipments', requirePermission('orders.read'), ledger('shipment', {
+  id: true, courierName: true, awb: true, status: true, createdAt: true, updatedAt: true,
+  estimatedDeliveryDate: true, deliveredAt: true, order: { select: { orderNumber: true } },
+}));
+
+
 // Admin Invoices
 router.get('/invoices', requirePermission('invoices.read'), listAdminInvoices);
 router.get(

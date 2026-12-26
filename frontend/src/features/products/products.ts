@@ -1091,7 +1091,7 @@ function Dt(p: ApiProductItem) {
       <span class="thumb thumb--xl">
         ${renderProductMediaOrIcon(imgSrc, p.name)}
       </span>
-      <span class="pcard-gst-badge">${p.gstRate}% GST</span>
+      <span class="pcard-gst-badge">${p.gstRate ?? '—'}% GST</span>
       <span class="pcard__flag" data-f="flag">${p.isActive ? renderPill(stockLabel, stockTone) : renderPill('Inactive', 'faint')}</span>
     </a>
     <div class="pcard__name">
@@ -1152,7 +1152,7 @@ function Dt(p: ApiProductItem) {
 
     <div class="pcard__avail">
       <span><b class="num">${formatInt(p.stockQty)}</b> units ready</span>
-      <span>${p.weightKg} kg</span>
+      <span>${p.weightKg ?? '—'} kg</span>
     </div>
 
     <div class="pcard__acts">
@@ -2072,7 +2072,7 @@ function renderLiveProductItemPage(p: ApiProductItem) {
           <span class="tag" style="--c:var(--pine)">${escapeHtml(p.brandName || 'Vels')}</span>
           <span class="tag">${escapeHtml(p.categoryName || 'Category')}</span>
           ${p.subcategoryName ? `<span class="tag">${escapeHtml(p.subcategoryName)}</span>` : ''}
-          <span class="tag" style="--c:var(--teal)">${p.gstRate}% GST</span>
+          <span class="tag" style="--c:var(--teal)">${p.gstRate ?? '—'}% GST</span>
           ${p.isActive ? renderPill(`Active`, `sage`) : renderPill(`Inactive`, `faint`)}
         </div>
         ${p.description ? `<p class="pi-blurb">${escapeHtml(p.description)}</p>` : ''}
@@ -2081,11 +2081,11 @@ function renderLiveProductItemPage(p: ApiProductItem) {
           <div><dt>Part Number</dt><dd class="mono">${escapeHtml(p.partNumber || '-')}</dd></div>
           <div><dt>Model Code</dt><dd>${escapeHtml(p.modelCode || '-')}</dd></div>
           <div><dt>HSN Code</dt><dd class="mono">${escapeHtml(p.hsnCode || '-')}</dd></div>
-          <div><dt>Weight / Dims</dt><dd>${p.weightKg} kg · ${p.lengthCm}×${p.widthCm}×${p.heightCm} cm</dd></div>
+          <div><dt>Weight / Dims</dt><dd>${p.weightKg ?? '—'} kg · ${p.lengthCm ?? '—'}×${p.widthCm ?? '—'}×${p.heightCm ?? '—'} cm</dd></div>
         </dl>
         <div class="d-facts pi-money">
           <div><small>MRP</small><b>${formatMoney(p.mrp)}</b><span>${p.discountPct}% discount</span></div>
-          <div><small>Selling Price</small><b>${formatMoney(p.sellingPrice)}</b><span>GST ${p.gstRate}%</span></div>
+          <div><small>Selling Price</small><b>${formatMoney(p.sellingPrice)}</b><span>GST ${p.gstRate ?? '—'}%</span></div>
           <div><small>Dealer Price</small><b>${p.wholesalePrice != null ? formatMoney(p.wholesalePrice) : '-'}</b><span>Wholesale tier</span></div>
           <div><small>Stock On Hand</small><b>${formatInt(p.stockQty)} units</b><span>Alert at ${p.lowStockThreshold}</span></div>
         </div>

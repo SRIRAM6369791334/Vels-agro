@@ -1,4 +1,4 @@
-export const STORAGE_KEY = 'Vels:data:v3';
+export const STORAGE_KEY = 'Vels:workspace:v4';
 
 let storeState: any = null;
 const subscribers = new Map<string, Set<() => void>>();
@@ -49,7 +49,7 @@ export function notifyStoreSubscribers(...slices: string[]): void {
     debounceTimer = window.setTimeout(() => {
       try {
         if (storeState) {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(storeState));
+          persistWorkspace(storeState);
         }
       } catch (err) {
         console.warn('Failed to persist storeState to localStorage', err);
@@ -133,6 +133,7 @@ export function getActiveAllocatedStock(productId: string, locId?: string): numb
 
 export function getAvailableStock(product: any, locId?: string): number {
   if (!product) return 0;
+  if (product._api) return getProductStock(product, locId);
   return getProductStock(product, locId) - getActiveAllocatedStock(product.id, locId);
 }
 
@@ -199,4 +200,12 @@ export function addActivityLog(kind: string, title: string, text: string, href: 
   });
   storeState.activity.length = Math.min(storeState.activity.length, 120);
   notifyStoreSubscribers('activity');
+}
+
+export function persistWorkspace(state: any) {
+  const {materials,suppliers,pos,batches,counts,transfers,tickets,settings} = state;
+  const {company,prefs,notify,goal} = settings;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    materials,suppliers,pos,batches,counts,transfers,tickets,settings:{company,prefs,notify,goal}
+  }));
 }

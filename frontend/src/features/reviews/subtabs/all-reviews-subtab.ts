@@ -4,7 +4,7 @@
 import {
   ReviewItem,
   getStoredReviews,
-  saveStoredReviews,
+  moderateReview,
 } from '../reviews-data';
 import { showToast, escapeHtml } from '../../../main';
 import { gsap, motionDuration, animateCounter } from '../../../core/motion';
@@ -40,8 +40,8 @@ function calculateKPIs() {
   const pending = reviews.filter((r) => r.status === 'pending').length;
   const approved = reviews.filter((r) => r.status === 'approved').length;
   const sumRating = reviews.reduce((sum, r) => sum + r.rating, 0);
-  const avgRating = total > 0 ? (sumRating / total).toFixed(1) : '5.0';
-  const farmerReviews = reviews.filter((r) => r.verifiedFarmer).length;
+  const avgRating = total > 0 ? (sumRating / total).toFixed(1) : '0.0';
+  const farmerReviews = reviews.filter((r) => r.verifiedBuyer).length;
 
   return {
     total,
@@ -65,7 +65,7 @@ export function renderAllReviewsSubtab(container: HTMLElement): void {
             <span>⭐ Customer Reviews & Moderation</span>
             <span class="tag" style="background:#fef3c7; color:#b45309; border:1px solid #fde68a; font-size:12px; font-weight:700;">Section 22</span>
           </h2>
-          <p>Moderate customer & farmer reviews, inspect field tractor performance testimonials, verify landholding credentials, and publish official responses.</p>
+          <p>Moderate customer & farmer reviews, inspect field tractor performance testimonials, verify landholding credentials, and publish customer ratings.</p>
         </div>
         <div class="reviews-header__actions">
           <button type="button" class="btn btn--ghost" id="reviews-export-csv-btn">
@@ -155,14 +155,14 @@ function renderKPIsHtml(): string {
 
     <div class="reviews-kpi-card">
       <div class="reviews-kpi-card__label">
-        <span>Verified Farmer Base</span>
+        <span>Verified buyers</span>
         <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       </div>
       <div class="reviews-kpi-card__value" style="color: #2563eb;">
         <span class="kpi-num-farmer">${kpi.farmerReviews}</span> Reviews
       </div>
       <div class="reviews-kpi-card__meta">
-        <span>Backed by landholding & Tahsildar Patta</span>
+        <span>Linked to a purchase</span>
       </div>
     </div>
   `;
@@ -431,7 +431,7 @@ function animateCards(container: HTMLElement): void {
 function bindEvents(container: HTMLElement): void {
   // Filters
   container.querySelectorAll<HTMLButtonElement>('#reviews-filter-pills .reviews-filter-pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       activeFilter = btn.dataset.filter as any;
       const feed = container.querySelector('#reviews-feed-container');
       if (feed) {
@@ -476,12 +476,11 @@ function bindEvents(container: HTMLElement): void {
 function bindActionButtons(container: HTMLElement): void {
   // Approve
   container.querySelectorAll<HTMLButtonElement>('.btn-approve-review').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const id = btn.dataset.id;
       const rev = reviews.find((r) => r.id === id);
       if (rev) {
-        rev.status = 'approved';
-        saveStoredReviews(reviews);
+        try { await moderateReview(rev, 'approved'); } catch { showToast('Approval failed. Please retry.'); return; }
         showToast(`Review by ${rev.customerName} approved and published to store!`);
         updateView();
       }
@@ -490,7 +489,7 @@ function bindActionButtons(container: HTMLElement): void {
 
   // Reject
   container.querySelectorAll<HTMLButtonElement>('.btn-reject-review').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const id = btn.dataset.id;
       const rev = reviews.find((r) => r.id === id);
       if (rev) {
@@ -500,138 +499,12 @@ function bindActionButtons(container: HTMLElement): void {
   });
 
   // Flag
-  container.querySelectorAll<HTMLButtonElement>('.btn-flag-review').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const rev = reviews.find((r) => r.id === id);
-      if (rev) {
-        rev.status = 'flagged';
-        saveStoredReviews(reviews);
-        showToast(`Review #${id} flagged for service department inspection.`);
-        updateView();
-      }
-    });
-  });
-
-  // Reply
-  container.querySelectorAll<HTMLButtonElement>('.btn-reply-review').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const rev = reviews.find((r) => r.id === id);
-      if (rev) {
-        openReplyModal(rev);
-      }
-    });
-  });
-
-  // Delete
-  container.querySelectorAll<HTMLButtonElement>('.btn-delete-review').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const rev = reviews.find((r) => r.id === id);
-      if (rev && confirm(`Are you sure you want to permanently delete review by ${rev.customerName}?`)) {
-        reviews = reviews.filter((r) => r.id !== id);
-        saveStoredReviews(reviews);
-        showToast('Review permanently deleted.');
-        updateView();
-      }
-    });
-  });
-
-  // Lightbox for photos
-  container.querySelectorAll<HTMLImageElement>('.review-photo-thumb').forEach((img) => {
-    img.addEventListener('click', () => {
-      const fullSrc = img.dataset.fullSrc;
-      if (fullSrc) {
-        openImageLightbox(fullSrc);
-      }
-    });
-  });
+  container.querySelectorAll('.btn-flag-review,.btn-delete-review,.btn-reply-review').forEach(el=>el.remove());
 }
 
 function updateView(): void {
   if (!activeContainer) return;
   renderAllReviewsSubtab(activeContainer);
-}
-
-function openReplyModal(rev: ReviewItem): void {
-  const modal = document.createElement('dialog');
-  modal.className = 'promo-modal';
-  modal.innerHTML = `
-    <div class="promo-modal__header">
-      <h3>
-        <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        Post Official Response to ${escapeHtml(rev.customerName)}
-      </h3>
-      <button type="button" class="promo-modal__close" data-close>&times;</button>
-    </div>
-    <div class="promo-modal__body">
-      <!-- Original Review Summary -->
-      <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; font-size: 13px;">
-        <div style="font-weight: 700; color: var(--text); margin-bottom: 4px;">"${escapeHtml(rev.title)}" (${rev.rating}★)</div>
-        <div style="color: var(--muted); font-size: 12px; line-height: 1.4;">${escapeHtml(rev.comment)}</div>
-      </div>
-
-      <form id="reviews-reply-form">
-        <div class="promo-form-grid">
-          <div class="promo-field">
-            <label>Responder Name *</label>
-            <input type="text" id="rep-author" value="${escapeHtml(rev.adminReply?.author || 'Vels Agro Support Division')}" required />
-          </div>
-          <div class="promo-field">
-            <label>Designation / Role *</label>
-            <input type="text" id="rep-role" value="${escapeHtml(rev.adminReply?.role || 'Customer Experience & Agronomy Team')}" required />
-          </div>
-          <div class="promo-field full">
-            <label>Official Signed Response *</label>
-            <textarea id="rep-text" rows="4" placeholder="Dear farmer, thank you for choosing Vels Agro Machinery..." required>${escapeHtml(rev.adminReply?.replyText || '')}</textarea>
-          </div>
-        </div>
-      </form>
-    </div>
-    <div class="promo-modal__footer">
-      <button type="button" class="btn btn--ghost" data-close>Cancel</button>
-      <button type="submit" form="reviews-reply-form" class="btn btn--primary">
-        Publish Official Reply
-      </button>
-    </div>
-  `;
-
-  document.body.appendChild(modal);
-  modal.showModal();
-
-  modal.querySelectorAll('[data-close]').forEach((el) => {
-    el.addEventListener('click', () => {
-      modal.close();
-      modal.remove();
-    });
-  });
-
-  const form = modal.querySelector<HTMLFormElement>('#reviews-reply-form');
-  if (form) {
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const author = (modal.querySelector('#rep-author') as HTMLInputElement).value.trim();
-      const role = (modal.querySelector('#rep-role') as HTMLInputElement).value.trim();
-      const replyText = (modal.querySelector('#rep-text') as HTMLTextAreaElement).value.trim();
-
-      rev.adminReply = {
-        author,
-        role,
-        replyText,
-        date: Date.now(),
-      };
-      if (rev.status === 'pending') {
-        rev.status = 'approved';
-      }
-
-      saveStoredReviews(reviews);
-      modal.close();
-      modal.remove();
-      showToast(`Official reply published for ${rev.customerName}!`);
-      updateView();
-    });
-  }
 }
 
 function openRejectModal(rev: ReviewItem): void {
@@ -680,11 +553,9 @@ function openRejectModal(rev: ReviewItem): void {
 
   const confirmBtn = modal.querySelector('#btn-confirm-reject');
   if (confirmBtn) {
-    confirmBtn.addEventListener('click', () => {
+    confirmBtn.addEventListener('click', async () => {
       const reason = (modal.querySelector('#rej-reason') as HTMLSelectElement).value;
-      rev.status = 'rejected';
-      rev.rejectionReason = reason;
-      saveStoredReviews(reviews);
+      try { await moderateReview(rev, 'rejected'); } catch { showToast('Rejection failed. Please retry.'); return; }
       modal.close();
       modal.remove();
       showToast(`Review by ${rev.customerName} declined.`);

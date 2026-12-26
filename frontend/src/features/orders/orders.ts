@@ -1,3 +1,4 @@
+import {allOrders, installOrders, mapApiOrderToStore} from "../../core/api/liveOrders";
 import { request as assignmentRequest } from '../../core/api/apiClient';
 import {
   formatTime,
@@ -71,108 +72,22 @@ import {
   renderOrderStatusBadge,
   initSegmentedControl,
 } from "../../main.ts";
-import { INITIAL_AGRO_ORDERS, AGRO_FARMER_CUSTOMERS, INITIAL_AGRO_RETURNS } from "./agro-orders-data";
-import { INITIAL_DEALERS as DEALERS } from "../dealers/dealer-data";
-import { openGstInvoiceModal } from "./invoice-modal";
+
 import { openCancelOrderModal, openEditLogisticsModal, openReturnReplacementModal, openUpdateStatusModal } from "./order-actions-modal";
 import { renderPaymentsSubtab } from "./subtabs/payments-subtab";
-import { renderShipmentsSubtab } from "./subtabs/shipments-subtab";
-import { createAdminShipment, getAdminOrderById, listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
+import {renderRecords} from './records';
+import { createAdminShipment, getAdminOrderById, fetchAdminInvoiceHtml, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
 import "./invoice.css";
 import "./payments-shipments.css";
 
-const liveCustomerRegistry = new Map<string, any>();
 let activeOrdersSyncPromise: Promise<void> | null = null;
 let pendingDeepLinkOrderId: string | null = null;
-
-function mapApiStatusToUi(status: ApiOrderItem['status']): string {
-  switch (status) {
-    case 'CONFIRMED':
-      return 'picking';
-    case 'PACKED':
-      return 'packed';
-    case 'SHIPPED':
-      return 'shipped';
-    case 'DELIVERED':
-      return 'delivered';
-    case 'CANCELLED':
-      return 'cancelled';
-    case 'PAYMENT_PENDING':
-    case 'PLACED':
-    default:
-      return 'new';
-  }
-}
-
-function mapApiOrderToStore(o: ApiOrderItem) {
-  const custKey = `cust-${o.customerId}`;
-  liveCustomerRegistry.set(custKey, {
-    id: custKey,
-    name: o.customer?.fullName || o.shippingAddress.fullName || `Customer #${o.customerId}`,
-    kind: 'shopper' as const,
-    contact: o.shippingAddress.fullName,
-    email: o.customer?.email || '',
-    phone: o.customer?.mobile || o.shippingAddress.phone || '',
-    city: o.shippingAddress.cityDistrict || '',
-    region: `${o.shippingAddress.state || ''} ${o.shippingAddress.pincode || ''}`.trim(),
-    tags: ['Customer App'],
-  });
-  const createdTs = new Date(o.placedAt || o.createdAt || Date.now()).getTime();
-  const uiStatus = mapApiStatusToUi(o.status);
-  const paid = Boolean(o.payment && (o.payment.status === 'PAID' || o.payment.status === 'COD_COLLECTED'));
-
-  return {
-    id: `api-${o.id}`,
-    _liveOrderId: o.id,
-    _apiStatus: o.status,
-    _invoiceId: o.invoice?.id ?? null,
-    _liveCustomer: liveCustomerRegistry.get(custKey),
-    _shipAddress: o.shippingAddress,
-    _liveGrandTotal: o.totals.grandTotal,
-    _shippingCharge: o.totals.shippingCharge,
-    number: o.orderNumber,
-    customerId: custKey,
-    channel: 'online',
-    orderType: 'retail_farmer',
-    status: uiStatus,
-    paid,
-    paymentMethod: o.paymentMethod,
-    paymentMode: o.paymentMethod === 'COD' ? 'Cash on Delivery' : (o.payment?.gatewayMethod || 'Razorpay / Online'),
-    invoiceNumber: o.invoice?.invoiceNumber || undefined,
-    transporterName: o.tracking.courierName || undefined,
-    carrier: o.tracking.courierName || undefined,
-    lrNumber: o.tracking.trackingNumber || undefined,
-    tracking: o.tracking.trackingNumber || undefined,
-    trackingUrl: o.tracking.trackingUrl || undefined,
-    lines: o.items.map((it) => ({
-      productId: String(it.productId),
-      name: it.productName,
-      sku: it.sku,
-      hsn: it.hsnCode || '84329090',
-      gstRate: it.gstRate,
-      qty: it.quantity,
-      price: it.unitPrice,
-    })),
-    createdAt: createdTs,
-    shipBy: createdTs + 2 * ONE_DAY_MS,
-    history: o.statusHistory?.length
-      ? o.statusHistory.map((h) => ({
-          at: new Date(h.createdAt).getTime(),
-          to: mapApiStatusToUi(h.toStatus as ApiOrderItem['status']),
-          by: h.changedByType || 'System',
-        }))
-      : [{ at: createdTs, to: uiStatus, by: 'Customer Checkout' }],
-  };
-}
 
 async function syncOrdersFromApi(): Promise<void> {
   if (activeOrdersSyncPromise) return activeOrdersSyncPromise;
   activeOrdersSyncPromise = (async () => {
     try {
-      const res = await listAdminOrders({ limit: 50 });
-      const liveMapped = (res.items || []).map(mapApiOrderToStore);
-      const localOrders = (store.orders || []).filter((o: any) => !String(o.id).startsWith('api-'));
-      store.orders = [...liveMapped, ...localOrders];
+      await refreshOrders();
       if (N && !N.hidden) {
         if (I('all')) {
           gt();
@@ -183,7 +98,7 @@ async function syncOrdersFromApi(): Promise<void> {
       }
 
     } catch {
-      // Retain local reference orders cleanly if offline
+      showToast('Orders could not be refreshed.', {ico: 'alert'});
     } finally {
       activeOrdersSyncPromise = null;
     }
@@ -191,38 +106,13 @@ async function syncOrdersFromApi(): Promise<void> {
   return activeOrdersSyncPromise;
 }
 
-export function ensureAgroOrders() {
-  if (!store.orders || !store.orders.some((o: any) => o.id?.startsWith('so-agro-'))) {
-    store.orders = [...INITIAL_AGRO_ORDERS, ...(store.orders || [])];
-  }
-  if (!store.returns || !store.returns.some((r: any) => r.id?.startsWith('ret-agro-'))) {
-    store.returns = [...INITIAL_AGRO_RETURNS, ...(store.returns || [])];
-  }
+async function refreshOrders() {
+  const items = await allOrders();
+  installOrders(store, items);
 }
 
 export function resolveCustomerOrDealer(id: string) {
-  if (liveCustomerRegistry.has(id)) return liveCustomerRegistry.get(id);
-  let cust = findCustomerById(id);
-  if (cust) return cust;
-  let farmer = AGRO_FARMER_CUSTOMERS.find(f => f.id === id);
-  if (farmer) return farmer;
-  let dealer = DEALERS.find(d => d.id === id);
-  if (dealer) {
-    return {
-      id: dealer.id,
-      name: dealer.name,
-      kind: 'stockist' as const,
-      contact: dealer.contactPerson,
-      email: dealer.email,
-      phone: dealer.phone,
-      city: dealer.city,
-      region: `${dealer.state} • GST: ${dealer.gstin}`,
-      tags: ['🏢 Authorized Dealer', dealer.pricingTier.toUpperCase(), dealer.code],
-      note: `Authorized Vels Agro Dealership in ${dealer.city}. Hub: ${dealer.hubId}`,
-      discountPct: dealer.discountPct,
-    };
-  }
-  return null;
+  return findCustomerById(id) ?? null;
 }
 
 const Le = [`all`, `board`, `returns`, `payments`, `shipments`];
@@ -623,7 +513,24 @@ function ct(e, t) {
   openNewTransferModal(n);
   let i = n.dataset.do;
   if (i === `gst-invoice` || i === `receipt`) {
-    openGstInvoiceModal(r);
+    if (!r._invoiceId) return showToast('No invoice issued for this order.', {ico:'alert'});
+    void fetchAdminInvoiceHtml(r._invoiceId).then(html=>{
+      const modal=document.createElement('dialog');
+      modal.style.cssText='width:min(94vw,900px);height:90vh;padding:16px';
+      const close=document.createElement('button');
+      close.className='btn btn--ghost';
+      close.textContent='Close invoice';
+      close.onclick=()=>modal.close();
+      modal.onclose=()=>modal.remove();
+      const frame=document.createElement('iframe');
+      frame.title='GST invoice';
+      frame.sandbox.add('allow-modals');
+      frame.style.cssText='width:100%;height:90%;border:0;background:white';
+      frame.srcdoc=html;
+      modal.append(close,frame);
+      document.body.append(modal);
+      modal.showModal();
+    }).catch(()=>showToast('Invoice could not be loaded.',{ico:'alert'}));
   } else if (i === `change-status`) {
     openUpdateStatusModal(r, () => {
       if (B?.el) B.el.innerHTML = at(r);
@@ -919,7 +826,6 @@ function gt() {
   ht().forEach((t) => Ye(e, t.key, t.value, t.badge, t.tone));
 }
 function _t() {
-  ensureAgroOrders();
   let e = U ? Date.now() - U * ONE_DAY_MS : 0;
   let t = dt.trim().toLowerCase();
   return store.orders.filter(
@@ -930,7 +836,6 @@ function _t() {
   );
 }
 function vt() {
-  ensureAgroOrders();
   let e = P(`all`);
   e.innerHTML = `${renderPageHeader({
     eyebrow: `Agricultural machinery sales — Authorized dealers & direct farmer bookings`,
@@ -2139,6 +2044,7 @@ function sn(e) {
   domQueryAll(`[data-sub]`, N).forEach((t) => {
     t.hidden = t.dataset.sub !== e;
   });
+  if(e==='returns'||e==='shipments') {renderRecords(P(e),e);return;}
   if (!ze.has(e)) {
     ze.add(e);
     if (e === `all`) {
@@ -2150,7 +2056,7 @@ function sn(e) {
     } else if (e === `payments`) {
       renderPaymentsSubtab(P(`payments`));
     } else if (e === `shipments`) {
-      renderShipmentsSubtab(P(`shipments`));
+      renderRecords(P('shipments'),'shipments');
     }
   }
   if (e === `all`) {
@@ -2168,7 +2074,7 @@ function sn(e) {
   } else if (e === `payments`) {
     renderPaymentsSubtab(P(`payments`));
   } else if (e === `shipments`) {
-    renderShipmentsSubtab(P(`shipments`));
+    renderRecords(P('shipments'),'shipments');
   }
 }
 async function openLinkedOrder(target: string) {
@@ -2197,7 +2103,7 @@ async function openLinkedOrder(target: string) {
 function cn(e, t) {
   if (t) {
     if (e === `returns`) {
-      an(t);
+      renderRecords(P('returns'),'returns');
     } else {
       st(t);
     }
@@ -2235,7 +2141,6 @@ export const page = {
       shipments: `Courier & Logistics Management`,
     })[e[0] ?? ``] ?? (e[1] ? `Order ${findOrderById(e[1])?.number ?? ``}` : `All orders`),
   mount(e) {
-    ensureAgroOrders();
     N = e;
     N.innerHTML = Le.map((e) => `<div data-sub="${e}" hidden></div>`).join(``);
     findLocationById(`orders`, () => {
@@ -2280,6 +2185,7 @@ export const page = {
     void syncOrdersFromApi();
   },
   leave() {
+    clearInterval(orderPoll);
     pendingDeepLinkOrderId = null;
     It();
     Wt();

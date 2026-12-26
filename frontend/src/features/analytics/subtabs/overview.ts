@@ -390,7 +390,7 @@ export function updateMainChart(container: HTMLElement, animate = false): void {
         goalFill,
         { scaleX: 0 },
         {
-          scaleX: Math.max(0.02, Math.min(1, mtdRev / goal)),
+          scaleX: Math.max(0.02, Math.min(1, mtdRev / (goal || Infinity))),
           duration: motionDuration(1),
           delay: motionDuration(animate ? 0.6 : 0),
           ease: 'power3.inOut',

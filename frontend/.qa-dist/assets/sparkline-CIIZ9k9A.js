@@ -1,0 +1,1 @@
+import{b as h}from"./math-oUHj7Rlf.js";function $(a,r="pine",t=84,n=26){const m=Math.max(1,...a),o=Math.min(...a),s=Math.max(1,m-o),c=Math.max(1,a.length-1),i=a.map((p,l)=>[l/c*t,n-3-(p-o)/s*(n-6)]),e=h(i);return`<svg class="spark" viewBox="0 0 ${t} ${n}" width="${t}" height="${n}" aria-hidden="true"><path class="chart__line chart__line--${r}" d="${e}"/></svg>`}export{$ as r};

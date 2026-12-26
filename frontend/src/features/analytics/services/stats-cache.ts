@@ -49,11 +49,11 @@ export const PRODUCT_CATEGORIES = [...CATEGORY_NAMES];
 
 export function createEmptyDayStats(): ChannelDayStats {
   const channelObj: any = {};
-  const catObj: any = {};
+  const catObj: any = Object.create(null);
 
   CHANNELS.forEach((ch) => {
     channelObj[ch] = 0;
-    catObj[ch] = {};
+    catObj[ch] = Object.create(null);
     PRODUCT_CATEGORIES.forEach((cat) => {
       catObj[ch][cat] = { rev: 0, units: 0, cogs: 0 };
     });
@@ -87,6 +87,8 @@ let baselineDayStats = createEmptyDayStats();
 let velocityRatio = 1;
 
 export function buildDailyStatsCache(): void {
+  const categories = Array.from(new Set<string>(store.products.map(p => p.category)));
+  PRODUCT_CATEGORIES.splice(0, PRODUCT_CATEGORIES.length, ...categories);
   statsCache = new Map<number, ChannelDayStats>();
   let earliest = Infinity;
 
@@ -119,29 +121,6 @@ export function buildDailyStatsCache(): void {
 
   earliestOrderTimestamp = isFinite(earliest) ? earliest : startOfToday();
 
-  const months = store.months;
-  const historyMonths = months.filter(
-    (m, idx) => m.start >= earliestOrderTimestamp && idx < months.length - 1
-  );
-
-  baselineDayStats = createEmptyDayStats();
-  let totalWeightedDays = 0;
-  const rangeStart = historyMonths[0]?.start ?? earliestOrderTimestamp;
-  const rangeEnd = historyMonths.length
-    ? months[months.indexOf(historyMonths[historyMonths.length - 1]) + 1]?.start ?? startOfToday()
-    : startOfToday() + ONE_DAY_MS;
-
-  for (let t = rangeStart; t < rangeEnd; t = addDays(t, 1)) {
-    const cached = statsCache.get(t);
-    if (cached) accumulateDayStats(baselineDayStats, cached);
-    totalWeightedDays += DAY_WEIGHTS[new Date(t).getDay()];
-  }
-
-  const avgStockOut = historyMonths.length
-    ? historyMonths.reduce((sum, m) => sum + m.stockOut, 0) / historyMonths.length
-    : 1;
-
-  velocityRatio = 1 / Math.max(1, totalWeightedDays * avgStockOut);
 }
 
 export function clearStatsCache(): void {
@@ -155,20 +134,7 @@ export function getStatsForDay(dayTimestamp: number): ChannelDayStats | null {
     return statsCache!.get(dayTimestamp) ?? createEmptyDayStats();
   }
 
-  const date = new Date(dayTimestamp);
-  const currentYear = new Date(Date.now()).getFullYear();
-  if (date.getFullYear() !== currentYear) return null;
-
-  const monthData = store.months[date.getMonth()];
-  if (!monthData) return null;
-
-  const estStats = createEmptyDayStats();
-  accumulateDayStats(
-    estStats,
-    baselineDayStats,
-    DAY_WEIGHTS[date.getDay()] * monthData.stockOut * velocityRatio
-  );
-  return estStats;
+  return null;
 }
 
 export function getRangeDayStats(

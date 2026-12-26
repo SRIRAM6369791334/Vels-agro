@@ -1,14 +1,16 @@
+import {store} from '../../../core/store';
 // Vels Agro Enterprise — Payment Management Subtab (Section 15)
 // View Transactions, Payment Status, Gateway IDs, Refunds & Bank Reconciliation
 
 import { formatMoney, showToast, escapeHtml } from '../../../main';
-import { listAdminOrders, ApiOrderItem } from '../../../core/api/orderService';
-import { INITIAL_TRANSACTIONS, INITIAL_REFUNDS, PaymentTransaction, RefundRecord } from '../payments-data';
+import {allOrders} from '../../../core/api/liveOrders';
+import { ApiOrderItem } from '../../../core/api/orderService';
+import { PaymentTransaction, RefundRecord } from '../payments-data';
 import '../payments-shipments.css';
 
 let liveTransactions: PaymentTransaction[] = [];
-let transactions: PaymentTransaction[] = [...INITIAL_TRANSACTIONS];
-let refunds: RefundRecord[] = [...INITIAL_REFUNDS];
+let transactions: PaymentTransaction[] = [];
+let refunds: RefundRecord[] = [];
 let activeFilter: 'all' | 'successful' | 'pending' | 'failed' | 'refunds' = 'all';
 let searchQuery = '';
 let activeContainer: HTMLElement | null = null;
@@ -35,7 +37,7 @@ function mapApiOrderToPaymentTxn(o: ApiOrderItem): PaymentTransaction {
     bankRef: o.payment?.gatewayPaymentId || o.payment?.gatewayOrderId || o.orderNumber,
     status: uiStatus,
     createdAt: new Date(o.payment?.paidAt || o.placedAt || o.createdAt || Date.now()).getTime(),
-    isReconciled: uiStatus === 'successful',
+    isReconciled: false,
   };
 }
 
@@ -43,13 +45,20 @@ async function syncPaymentsFromApi(): Promise<void> {
   if (syncingPaymentsPromise) return syncingPaymentsPromise;
   syncingPaymentsPromise = (async () => {
     try {
-      const res = await listAdminOrders({ limit: 50 });
-      liveTransactions = (res.items || []).map(mapApiOrderToPaymentTxn);
-      const existingLocal = transactions.filter((t) => !t.id.startsWith('api-pay-'));
-      transactions = [...liveTransactions, ...existingLocal];
+      transactions = liveTransactions = (await allOrders()).filter(o => o.payment).map(mapApiOrderToPaymentTxn);
+      refunds = (store.returnRequests ?? []).filter(r=>r.action !== 'REPLACE' && r.refundStatus).map(r=>({
+        id:String(r.id),refundNumber:r.returnNumber,orderNumber:r.orderNumber,
+        customerId:'',customerName:transactions.find(t=>t.orderNumber===r.orderNumber)?.customerName ?? '—',
+        amount:r.refundAmount ?? r.items.reduce((n,i)=>n+i.amount,0),reason:r.reason,
+        status:r.status==='REFUNDED'?'processed':r.status==='REJECTED'?'rejected':'pending_approval',
+        mode:'Original payment method',utrNumber:r.refundReference,createdAt:Date.parse(r.createdAt),
+        processedAt:r.completedAt ? Date.parse(r.completedAt):undefined
+      }));
       if (activeContainer) paintPaymentsUi(activeContainer);
     } catch {
-      // Keep fallback ledger if offline or unauthorized
+      transactions = liveTransactions = [];
+      if (activeContainer) paintPaymentsUi(activeContainer);
+      showToast('Could not load payments.', {ico:'alert'});
     } finally {
       syncingPaymentsPromise = null;
     }
@@ -77,13 +86,13 @@ function calculateKPIs() {
     .filter((t) => t.status === 'pending')
     .reduce((sum, t) => sum + t.amount, 0);
 
-  const totalRefunded = refunds
+  const totalRefunded = refunds.filter(r=>r.status==="processed")
     .reduce((sum, r) => sum + r.amount, 0);
 
   const successCount = transactions.filter((t) => t.status === 'successful').length;
   const settlementRate = transactions.length > 0
     ? Math.round((successCount / transactions.length) * 100)
-    : 100;
+    : 0;
 
   return {
     totalCollected,
@@ -331,7 +340,7 @@ function renderTableHtml(): string {
               ${
                 t.isReconciled
                   ? `<span class="ps-recon-pill ps-recon--yes">✓ Reconciled</span>`
-                  : `<span class="ps-recon-pill ps-recon--no">⏳ Unreconciled</span>`
+                  : `<span class="ps-recon-pill ps-recon--no">No bank data</span>`
               }
             </td>
             <td style="text-align: right; white-space: nowrap;">
@@ -339,7 +348,7 @@ function renderTableHtml(): string {
                 Details
               </button>
               ${
-                !t.isReconciled && t.status === 'successful'
+                false
                   ? `<button type="button" class="btn btn--ghost btn--sm ps-btn-recon-single" data-id="${t.id}" title="Match Bank Statement" style="color:#059669;">Reconcile</button>`
                   : ''
               }
@@ -416,7 +425,7 @@ function renderRefundsSectionHtml(): string {
                   <td style="text-align: right;">
                     ${
                       r.status === 'pending_approval'
-                        ? `<button type="button" class="btn btn--primary btn--sm ps-btn-approve-refund" data-id="${r.id}">Approve Refund</button>`
+                        ? `<a href="/orders/returns">View returns</a>`
                         : `<span style="font-size: 12px; color: #059669; font-weight: 600;">Disbursed</span>`
                     }
                   </td>
@@ -433,6 +442,7 @@ function renderRefundsSectionHtml(): string {
 }
 
 function bindEvents(container: HTMLElement): void {
+  container.querySelectorAll('#ps-new-payment-btn,#ps-reconcile-all-btn').forEach(el=>el.remove());
   // Filter pills
   container.querySelectorAll<HTMLButtonElement>('.ps-filter-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -454,22 +464,6 @@ function bindEvents(container: HTMLElement): void {
     });
   }
 
-  // Reconcile All Accounts
-  const reconAllBtn = container.querySelector('#ps-reconcile-all-btn');
-  if (reconAllBtn) {
-    reconAllBtn.addEventListener('click', () => {
-      let count = 0;
-      transactions.forEach((t) => {
-        if (!t.isReconciled && t.status === 'successful') {
-          t.isReconciled = true;
-          count++;
-        }
-      });
-      showToast(`Bank Reconciliation Complete: ${count} transactions matched with SBI/HDFC settlement records.`);
-      updateView();
-    });
-  }
-
   // Export CSV
   const exportBtn = container.querySelector('#ps-export-csv-btn');
   if (exportBtn) {
@@ -477,29 +471,6 @@ function bindEvents(container: HTMLElement): void {
       exportTransactionsCsv();
     });
   }
-
-  // Record Manual Payment
-  const newPayBtn = container.querySelector('#ps-new-payment-btn');
-  if (newPayBtn) {
-    newPayBtn.addEventListener('click', () => {
-      openRecordPaymentModal();
-    });
-  }
-
-  // Approve Refund
-  container.querySelectorAll<HTMLButtonElement>('.ps-btn-approve-refund').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const ref = refunds.find((r) => r.id === id);
-      if (ref) {
-        ref.status = 'processed';
-        ref.utrNumber = `UTR-SBIN-${Date.now().toString().slice(-8)}`;
-        ref.processedAt = Date.now();
-        showToast(`Refund ${ref.refundNumber} approved! Transferred ₹${ref.amount.toLocaleString('en-IN')} via ${ref.utrNumber}`);
-        updateView();
-      }
-    });
-  });
 
   bindTableActions(container);
 }
@@ -517,17 +488,6 @@ function bindTableActions(container: HTMLElement): void {
   });
 
   // Reconcile single
-  container.querySelectorAll<HTMLButtonElement>('.ps-btn-recon-single').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      const txn = transactions.find((t) => t.id === id);
-      if (txn) {
-        txn.isReconciled = true;
-        showToast(`Transaction ${txn.txnNumber} reconciled against bank statement.`);
-        updateView();
-      }
-    });
-  });
 }
 
 function updateView(): void {
@@ -547,7 +507,7 @@ function exportTransactionsCsv(): void {
     t.gateway,
     t.bankRef,
     t.status,
-    t.isReconciled ? 'YES' : 'NO',
+    t.isReconciled ? 'YES' : '',
     new Date(t.createdAt).toISOString(),
   ]);
 
@@ -582,7 +542,7 @@ function openTxnDetailsModal(txn: PaymentTransaction): void {
         </div>
         <div style="text-align: right;">
           <div>${renderStatusBadge(txn.status)}</div>
-          <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">${txn.isReconciled ? '✓ Bank Reconciled' : '⏳ Awaiting Statement Verification'}</div>
+          <div style="font-size: 11px; color: var(--muted); margin-top: 4px;">${txn.isReconciled ? '✓ Bank Reconciled' : 'Bank data unavailable'}</div>
         </div>
       </div>
 
@@ -657,129 +617,6 @@ function openTxnDetailsModal(txn: PaymentTransaction): void {
   if (printBtn) {
     printBtn.addEventListener('click', () => {
       window.print();
-    });
-  }
-}
-
-function openRecordPaymentModal(): void {
-  const modal = document.createElement('dialog');
-  modal.className = 'ps-modal';
-  modal.innerHTML = `
-    <div class="ps-modal__header">
-      <h3>
-        <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Record Manual Commercial Receipt
-      </h3>
-      <button type="button" class="ps-modal__close" data-close>&times;</button>
-    </div>
-    <div class="ps-modal__body">
-      <form id="ps-record-payment-form">
-        <div class="ps-form-grid">
-          <div class="ps-form-group">
-            <label>Order Number *</label>
-            <input type="text" id="mf-order" placeholder="#AG-1085" required />
-          </div>
-          <div class="ps-form-group">
-            <label>Remittance Amount (₹) *</label>
-            <input type="number" id="mf-amount" placeholder="50000" required />
-          </div>
-          <div class="ps-form-group">
-            <label>Payer Name *</label>
-            <input type="text" id="mf-payer" placeholder="Suresh Gowda (Farmer)" required />
-          </div>
-          <div class="ps-form-group">
-            <label>Payer Type</label>
-            <select id="mf-type">
-              <option value="farmer">Farmer Direct</option>
-              <option value="dealer">Authorized Dealer</option>
-            </select>
-          </div>
-          <div class="ps-form-group">
-            <label>Payment Mode *</label>
-            <select id="mf-mode">
-              <option value="NEFT/RTGS">NEFT / RTGS</option>
-              <option value="UPI">UPI (QR / ID)</option>
-              <option value="Demand Draft">Demand Draft / Cheque</option>
-              <option value="Dealer 30-Day Credit">Dealer 30-Day Credit Line</option>
-              <option value="Cash">Cash Receipt at Plant</option>
-            </select>
-          </div>
-          <div class="ps-form-group">
-            <label>Gateway / Bank Account *</label>
-            <select id="mf-gateway">
-              <option value="SBI Corporate Banking">SBI Corporate Banking (A/C: 4099182901)</option>
-              <option value="HDFC Escrow">HDFC Escrow Commercial</option>
-              <option value="ICICI Agri">ICICI Agri Business Account</option>
-              <option value="Razorpay Agri">Razorpay Agri Payment Link</option>
-              <option value="Direct Cash / Cheque">Plant Cash Counter</option>
-            </select>
-          </div>
-          <div class="ps-form-group full">
-            <label>Bank UTR / Cheque / DD Reference No *</label>
-            <input type="text" id="mf-ref" placeholder="UTR-SBIN2611099210" required />
-          </div>
-          <div class="ps-form-group full">
-            <label>Commercial Remarks / Purpose</label>
-            <textarea id="mf-notes" rows="2" placeholder="Advance clearance against combine harvester / tractor chassis allocation"></textarea>
-          </div>
-        </div>
-      </form>
-    </div>
-    <div class="ps-modal__footer">
-      <button type="button" class="btn btn--ghost" data-close>Cancel</button>
-      <button type="submit" form="ps-record-payment-form" class="btn btn--primary">
-        Save & Issue Voucher
-      </button>
-    </div>
-  `;
-
-  document.body.appendChild(modal);
-  modal.showModal();
-
-  modal.querySelectorAll('[data-close]').forEach((el) => {
-    el.addEventListener('click', () => {
-      modal.close();
-      modal.remove();
-    });
-  });
-
-  const form = modal.querySelector<HTMLFormElement>('#ps-record-payment-form');
-  if (form) {
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const order = (modal.querySelector('#mf-order') as HTMLInputElement).value;
-      const amount = parseFloat((modal.querySelector('#mf-amount') as HTMLInputElement).value);
-      const payer = (modal.querySelector('#mf-payer') as HTMLInputElement).value;
-      const type = (modal.querySelector('#mf-type') as HTMLSelectElement).value as any;
-      const mode = (modal.querySelector('#mf-mode') as HTMLSelectElement).value as any;
-      const gateway = (modal.querySelector('#mf-gateway') as HTMLSelectElement).value as any;
-      const ref = (modal.querySelector('#mf-ref') as HTMLInputElement).value;
-      const notes = (modal.querySelector('#mf-notes') as HTMLTextAreaElement).value;
-
-      const newTxn: PaymentTransaction = {
-        id: `txn-${Date.now()}`,
-        txnNumber: `TXN-VELS-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        orderId: `so-agro-${order.replace(/[^0-9]/g, '')}`,
-        orderNumber: order.startsWith('#') ? order : `#${order}`,
-        customerId: type === 'dealer' ? 'dlr-manual' : 'farmer-manual',
-        customerName: payer,
-        customerType: type,
-        amount,
-        paymentMode: mode,
-        status: 'successful',
-        gateway,
-        bankRef: ref,
-        createdAt: Date.now(),
-        settledAt: Date.now(),
-        isReconciled: true,
-        notes,
-      };
-
-      transactions.unshift(newTxn);
-      modal.close();
-      modal.remove();
-      showToast(`Payment receipt ${newTxn.txnNumber} recorded for ₹${amount.toLocaleString('en-IN')}`);
-      updateView();
     });
   }
 }

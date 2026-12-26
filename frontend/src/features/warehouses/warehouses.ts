@@ -191,6 +191,7 @@ function Le(e) {
   store.products.forEach((t, i) => {
     let o = t.stock[e.id] ?? 0;
     if (e.kind === `dc`) {
+      if (!t.bin) return;
       let [e, r] = t.bin.split(`-`);
       if (o > 0 || t.active) {
         n(e, Number(r), a(t, o, t.reorderAt + t.reorderQty), o <= 0);
@@ -272,7 +273,7 @@ function ze(e) {
   );
   return {
     units: t,
-    cap: t / e.capacity,
+    cap: e.capacity ? t / e.capacity : 0,
     used,
     total,
     res,
@@ -347,13 +348,13 @@ function Ve() {
   L(`locs`).innerHTML = store.locations
     .map((e) => {
       let n = getLocationStockUnits(e.id);
-      let r = Math.min(1, n / e.capacity);
+      let r = e.capacity ? Math.min(1, n / e.capacity) : 0;
       let [, i] = ke(e);
       let a = findMemberById(e.managerId);
       return `<button type="button" class="wh-loc" data-loc="${e.id}" aria-pressed="${e.id === from}" style="--c:var(--${i})" data-lift>
       <span class="wh-loc__top">${Ae(e)}<span class="wh-loc__name"><b>${escapeHtml(e.name)}</b><small>${escapeHtml(e.city)}</small></span>${renderIcon(`check`, `wh-loc__check`)}</span>
       <span class="wh-loc__meta"><span>${renderIcon(`clock`)}${escapeHtml(e.hours)}</span><span class="wh-loc__mgr">${renderAvatar(e.managerId, `xs`)}${escapeHtml(a?.name ?? ``)}</span></span>
-      <span class="wh-loc__fig"><b class="num">${formatInt(n)}</b><small>of ${formatInt(e.capacity)} units</small><em class="num">${formatPercent(r)}</em></span>
+      <span class="wh-loc__fig"><b class="num">${formatInt(n)}</b><small>${e.capacity ? 'of '+formatInt(e.capacity)+' units' : 'units'}</small></span>
       <span class="meter"><span class="meter__fill" style="--c:var(--${i});transform:scaleX(${Math.max(0.02, r).toFixed(4)})"></span></span>
     </button>`;
     })

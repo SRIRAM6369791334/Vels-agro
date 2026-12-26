@@ -336,7 +336,7 @@ export function getStoredCoupons(): CouponCode[] {
     const raw = localStorage.getItem('Vels:coupons');
     if (raw) return JSON.parse(raw);
   } catch {}
-  return [...INITIAL_COUPONS];
+  return [];
 }
 
 export function saveStoredCoupons(data: CouponCode[]): void {
@@ -350,7 +350,7 @@ export function getStoredDiscounts(): ProductCategoryDiscount[] {
     const raw = localStorage.getItem('Vels:discounts');
     if (raw) return JSON.parse(raw);
   } catch {}
-  return [...INITIAL_DISCOUNTS];
+  return [];
 }
 
 export function saveStoredDiscounts(data: ProductCategoryDiscount[]): void {
@@ -364,7 +364,7 @@ export function getStoredDealerSchemes(): DealerSpecialScheme[] {
     const raw = localStorage.getItem('Vels:dealer_schemes');
     if (raw) return JSON.parse(raw);
   } catch {}
-  return [...INITIAL_DEALER_SCHEMES];
+  return [];
 }
 
 export function saveStoredDealerSchemes(data: DealerSpecialScheme[]): void {
@@ -378,7 +378,7 @@ export function getStoredBanners(): PromotionalBanner[] {
     const raw = localStorage.getItem('Vels:banners');
     if (raw) return JSON.parse(raw);
   } catch {}
-  return [...INITIAL_BANNERS];
+  return [];
 }
 
 export function saveStoredBanners(data: PromotionalBanner[]): void {

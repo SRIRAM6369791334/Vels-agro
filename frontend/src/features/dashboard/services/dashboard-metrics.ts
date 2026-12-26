@@ -81,7 +81,7 @@ export function getInventoryStatsGroups(range: 'weekly' | 'monthly' | 'quarterly
 
 export function getOrderRevenue(order: any): number {
   if (!order || !order.lines) return 0;
-  return order.lines.reduce((acc: number, l: any) => acc + l.qty * l.price, 0);
+  return order._liveGrandTotal ?? order.lines.reduce((acc: number, l: any) => acc + l.qty * l.price, 0);
 }
 
 export function getCurrentMonthSalesStats(mode: 'month' | 'last'): { rev: number; n: number; label: string } {

@@ -18,7 +18,7 @@ interface ProductScorecard {
 }
 
 export function renderProductRatingsSubtab(container: HTMLElement): void {
-  const reviews: ReviewItem[] = getStoredReviews();
+  const reviews = getStoredReviews().filter(r=>r.status==='approved');
   const scorecards = generateProductScorecards(reviews);
 
   container.innerHTML = `
@@ -30,7 +30,7 @@ export function renderProductRatingsSubtab(container: HTMLElement): void {
             <span>🚜 Machinery Ratings & Performance Scorecard</span>
             <span class="tag" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; font-size:12px; font-weight:700;">Section 22</span>
           </h2>
-          <p>Analyze star distributions, farmer recommendation percentages, and customer sentiment per agricultural implement model.</p>
+          <p>Analyze star distributions, four- and five-star shares, and customer sentiment per agricultural implement model.</p>
         </div>
         <div class="reviews-header__actions">
           <button type="button" class="btn btn--ghost" id="btn-export-ratings-summary">
@@ -40,60 +40,16 @@ export function renderProductRatingsSubtab(container: HTMLElement): void {
         </div>
       </div>
 
-      <!-- Top Scorecard KPIs -->
+
       <div class="reviews-kpi-grid">
-        <div class="reviews-kpi-card">
-          <div class="reviews-kpi-card__label">
-            <span>Overall Farmer CSAT</span>
-            <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-          </div>
-          <div class="reviews-kpi-card__value" style="color: #059669;">
-            <span class="kpi-num-csat">94.6</span>%
-          </div>
-          <div class="reviews-kpi-card__meta">
-            <span>Positive field satisfaction index</span>
-          </div>
-        </div>
-
-        <div class="reviews-kpi-card">
-          <div class="reviews-kpi-card__label">
-            <span>Highest Rated Model</span>
-            <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>
-          </div>
-          <div class="reviews-kpi-card__value" style="font-size: 19px; color: #7c3aed;">Vels Bull 45HP</div>
-          <div class="reviews-kpi-card__meta">
-            <span>5.0 ★ average across 42 farmer reviews</span>
-          </div>
-        </div>
-
-        <div class="reviews-kpi-card">
-          <div class="reviews-kpi-card__label">
-            <span>5-Star Share</span>
-            <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          </div>
-          <div class="reviews-kpi-card__value" style="color: #f59e0b;">
-            <span class="kpi-num-5star">78.2</span>%
-          </div>
-          <div class="reviews-kpi-card__meta">
-            <span>Loved by farmers & estate contractors</span>
-          </div>
-        </div>
-
-        <div class="reviews-kpi-card">
-          <div class="reviews-kpi-card__label">
-            <span>Implements Cataloged</span>
-            <svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-          </div>
-          <div class="reviews-kpi-card__value" style="color: #2563eb;">
-            <span class="kpi-num-catalog">${scorecards.length}</span> Machines
-          </div>
-          <div class="reviews-kpi-card__meta">
-            <span>Tractors, Rotavators & Sprayers</span>
-          </div>
-        </div>
+        ${[
+          ['Published reviews', reviews.length],
+          ['Highest rated product', scorecards[0]?.name ?? '—'],
+          ['Five-star reviews',reviews.filter(r=>r.rating===5).length],
+          ['Rated products',scorecards.length],
+        ].map(([label,value])=>`<div class="reviews-kpi-card"><div class="reviews-kpi-card__label">${label}</div><div class="reviews-kpi-card__value">${escapeHtml(String(value))}</div></div>`).join('')}
       </div>
-
-      <!-- Scorecard Grid -->
+      ${scorecards.length?'':'<p>No published ratings yet.</p>'}
       <div class="prod-score-grid">
         ${scorecards.map((sc) => renderScorecardHtml(sc)).join('')}
       </div>
@@ -106,15 +62,6 @@ export function renderProductRatingsSubtab(container: HTMLElement): void {
     requestAnimationFrame(() => mainWrapper.classList.add('is-ready'));
   }
 
-  // Animate KPI counters
-  const csatEl = container.querySelector<HTMLElement>('.kpi-num-csat');
-  if (csatEl) animateCounter(csatEl, 94.6, (v) => v.toFixed(1), { duration: 0.9, from: 50 });
-  const starEl = container.querySelector<HTMLElement>('.kpi-num-5star');
-  if (starEl) animateCounter(starEl, 78.2, (v) => v.toFixed(1), { duration: 0.9, from: 30 });
-  const catalogEl = container.querySelector<HTMLElement>('.kpi-num-catalog');
-  if (catalogEl) animateCounter(catalogEl, scorecards.length, (v) => String(Math.round(v)), { duration: 0.8 });
-
-  // Animate cards
   const cards = container.querySelectorAll('.prod-score-card');
   if (cards.length > 0) {
     gsap.fromTo(
@@ -170,12 +117,12 @@ function renderScorecardHtml(sc: ProductScorecard): string {
         <div>
           <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; margin-bottom: 2px;">Overall Rating</div>
           <div class="prod-score-card__overall-rating">
-            <span>${sc.averageRating}</span>
+            <span>${sc.averageRating.toFixed(1)}</span>
             <span style="color: #f59e0b; font-size: 20px;">★</span>
           </div>
         </div>
         <div style="text-align: right;">
-          <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; margin-bottom: 2px;">Farmer Recommendation</div>
+          <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; margin-bottom: 2px;">4 or 5 stars</div>
           <div style="font-size: 16px; font-weight: 800; color: #059669;">${sc.recommendationRate}%</div>
         </div>
       </div>
@@ -207,7 +154,7 @@ function renderScorecardHtml(sc: ProductScorecard): string {
 
       <!-- Footer Action -->
       <div style="border-top: 1px solid var(--border); padding-top: 10px; display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 11px; color: var(--muted);">Certified Vels QC</span>
+        <span style="font-size: 11px; color: var(--muted);">Published buyer reviews</span>
         <a href="#/reviews/all" style="color: var(--primary); font-weight: 700; font-size: 12px; text-decoration: none;">
           View Feedbacks &rarr;
         </a>
@@ -217,78 +164,24 @@ function renderScorecardHtml(sc: ProductScorecard): string {
 }
 
 function generateProductScorecards(reviews: ReviewItem[]): ProductScorecard[] {
-  return [
-    {
-      id: 'ag-tr-454wd',
-      name: 'Vels Bull 45HP 4WD Agro Tractor',
-      category: 'Tractor 4WD',
-      image: '',
-      reviewsCount: 42,
-      averageRating: 5.0,
-      recommendationRate: 98,
-      distribution: { 5: 90, 4: 8, 3: 2, 2: 0, 1: 0 },
-      highlights: ['Wet soil grip', '3.2L/hr fuel burn', 'PACB subsidy approved'],
-    },
-    {
-      id: 'ag-rot-7ft',
-      name: 'Vels 7ft Heavy Duty Rotavator',
-      category: 'Rotavator',
-      image: '',
-      reviewsCount: 36,
-      averageRating: 4.9,
-      recommendationRate: 96,
-      distribution: { 5: 84, 4: 12, 3: 4, 2: 0, 1: 0 },
-      highlights: ['Italian Boron steel L-blades', 'Multi-speed gearbox', 'Zero vibration'],
-    },
-    {
-      id: 'ag-spr-600l',
-      name: 'Vels 600L Tractor Mounted Boom Sprayer',
-      category: 'Sprayers',
-      image: '',
-      reviewsCount: 28,
-      averageRating: 4.6,
-      recommendationRate: 92,
-      distribution: { 5: 68, 4: 24, 3: 8, 2: 0, 1: 0 },
-      highlights: ['15-acre coverage/shift', 'Brass anti-drip nozzle', 'Delta paddy friendly'],
-    },
-    {
-      id: 'ag-lvl-pro',
-      name: 'Vels Laser Land Leveler Pro-X',
-      category: 'Land Leveler',
-      image: '',
-      reviewsCount: 19,
-      averageRating: 4.8,
-      recommendationRate: 95,
-      distribution: { 5: 82, 4: 14, 3: 4, 2: 0, 1: 0 },
-      highlights: ['800m range laser mast', '25% water saving', 'Fog resistant sensor'],
-    },
-    {
-      id: 'ag-spr-orch400',
-      name: 'Vels High-Pressure Orchard Sprayer 400L',
-      category: 'Sprayers',
-      image: '',
-      reviewsCount: 15,
-      averageRating: 4.7,
-      recommendationRate: 94,
-      distribution: { 5: 75, 4: 20, 3: 5, 2: 0, 1: 0 },
-      highlights: ['35-bar ceramic nozzle', 'Coffee & Arecanut canopy', 'Zero pressure drop'],
-    },
-    {
-      id: 'ag-sd-2row',
-      name: 'Vels 2-Row Seed Drill (Manual/Tractor)',
-      category: 'Planters & Drills',
-      image: '',
-      reviewsCount: 12,
-      averageRating: 3.9,
-      recommendationRate: 80,
-      distribution: { 5: 45, 4: 30, 3: 15, 2: 8, 1: 2 },
-      highlights: ['Cotton & millet sowing', 'Adjustable furrow openers', 'Service support ready'],
-    },
-  ];
+  const groups = new Map<string,ReviewItem[]>();
+  for (const r of reviews) {
+    if (!groups.has(r.productId)) groups.set(r.productId,[]);
+    groups.get(r.productId)!.push(r);
+  }
+  return [...groups.values()].map(items=>{
+    const first=items[0];
+    const percent=(n:number)=>Math.round(n*100/items.length);
+    const distribution=Object.fromEntries([1,2,3,4,5].map(stars=>[stars,percent(items.filter(r=>r.rating===stars).length)]));
+    return {id:first.productId,name:first.productName,category:first.productCategory,image:first.productImage,
+      reviewsCount:items.length,averageRating:items.reduce((sum,r)=>sum+r.rating,0)/items.length,
+      recommendationRate:percent(items.filter(r=>r.rating>=4).length),distribution,
+      highlights:items.map(r=>r.title).filter(Boolean).slice(0,3)};
+  }).sort((a,b)=>b.averageRating-a.averageRating || b.reviewsCount-a.reviewsCount);
 }
 
 function exportScorecardsCsv(items: ProductScorecard[]): void {
-  const headers = ['Product ID', 'Machinery Name', 'Category', 'Reviews Count', 'Average Rating', 'Recommendation Rate (%)', '5-Star %', '4-Star %', '3-Star %', '2-Star %', '1-Star %'];
+  const headers = ['Product ID', 'Machinery Name', 'Category', 'Reviews Count', 'Average Rating', '4 or 5 star share (%)', '5-Star %', '4-Star %', '3-Star %', '2-Star %', '1-Star %'];
   const rows = items.map((sc) => [
     sc.id,
     `"${sc.name}"`,

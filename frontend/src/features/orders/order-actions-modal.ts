@@ -4,7 +4,7 @@
 import { escapeHtml, showToast, store, cancelOrder } from '../../main';
 import { transitionAdminOrder } from '../../core/api/orderService';
 import { gsap } from 'gsap';
-import { INITIAL_AGRO_PRODUCTS } from '../products/agro-products-data';
+import {findProductById} from '../../core/store';
 import type { ReturnOrder } from '../../types/order';
 
 // 1. CANCELLATION MODAL
@@ -215,7 +215,7 @@ export function openEditLogisticsModal(order: any, onDone: () => void) {
     const courierName = (overlay.querySelector('#log-transporter') as HTMLSelectElement).value;
     const trackingNumber = (overlay.querySelector('#log-lr') as HTMLInputElement).value.trim();
 
-    if (order._liveOrderId && (order._apiStatus === 'PLACED' || order._apiStatus === 'CONFIRMED')) {
+    if (order._liveOrderId && order._apiStatus === 'PACKED') {
       try {
         if (submitBtn) submitBtn.disabled = true;
         await transitionAdminOrder(order._liveOrderId, {
@@ -257,8 +257,8 @@ export function openReturnReplacementModal(order: any, onDone: () => void) {
   overlay.className = 'gst-inv-overlay';
 
   let linesOptions = (order.lines || []).map((l: any, i: number) => {
-    let p = INITIAL_AGRO_PRODUCTS.find(item => item.id === l.productId);
-    let name = p?.name || `Product Line #${i + 1}`;
+    let p = findProductById(l.productId);
+    let name = l.name || p?.name || `Product Line #${i + 1}`;
     return `<option value="${l.productId}" data-price="${l.price}" data-max="${l.qty}">${escapeHtml(name)} (Qty: ${l.qty} &bull; ₹${l.price.toLocaleString('en-IN')})</option>`;
   }).join('');
 
@@ -447,9 +447,9 @@ export function openUpdateStatusModal(order: any, onDone: () => void) {
     let by = (overlay.querySelector('#status-by') as HTMLInputElement).value.trim() || 'Admin';
 
     if (order._liveOrderId) {
-      const apiStatusMap: Record<string, 'CONFIRMED' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | undefined> = {
+      const apiStatusMap: Record<string, 'CONFIRMED' | 'PACKED' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | undefined> = {
         picking: 'CONFIRMED',
-        packed: 'CONFIRMED',
+        packed: 'PACKED',
         shipped: 'SHIPPED',
         delivered: 'DELIVERED',
         cancelled: 'CANCELLED',

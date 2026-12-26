@@ -317,8 +317,8 @@ export function updateInventoryStatsFoot(container: HTMLElement): void {
 
 export function updateSalesOverview(container: HTMLElement, isMount: boolean): void {
   const stats = getCurrentMonthSalesStats(currentSalesMode as any);
-  const goal = store.settings?.goal ?? 50000;
-  const ratio = stats.rev / goal;
+  const goal = store.settings?.goal ?? 0;
+  const ratio = goal > 0 ? stats.rev / goal : 0;
   const fanEl = queryOne<HTMLElement>('[data-k="fan"]', container);
 
   if (fanEl) {
@@ -332,18 +332,14 @@ export function updateSalesOverview(container: HTMLElement, isMount: boolean): v
   const nSalesEl = queryOne<HTMLElement>('[data-k="n-sales"]', container);
   const tSalesEl = queryOne<HTMLElement>('[data-k="t-sales"]', container);
 
-  if (nSalesEl) {
-    animateCounter(nSalesEl, stats.n, formatInt, { from: isMount ? 0 : undefined, duration: isMount ? 1.3 : 0.8, delay: isMount ? 0.4 : 0 });
-  }
-  if (tSalesEl) {
-    animateCounter(tSalesEl, stats.rev, formatMoneyRound, { from: isMount ? 0 : undefined, duration: isMount ? 1.3 : 0.8, delay: isMount ? 0.4 : 0 });
-  }
+  if(nSalesEl) nSalesEl.textContent=formatInt(stats.n);
+  if(tSalesEl) tSalesEl.textContent=formatMoneyRound(stats.rev);
 
   const goalEl = queryOne('[data-k="goal-line"]', container);
   if (goalEl) {
     const daysLeft =
       new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate() - new Date().getDate();
-    goalEl.innerHTML =
+    goalEl.innerHTML = !goal ? 'Set a sales goal to track progress.' :
       currentSalesMode === 'month'
         ? stats.rev >= goal
           ? `${renderIcon('sparkle')}Goal of <b>${formatMoneyRound(goal)}</b> reached — ${formatMoneyRound(stats.rev - goal)} over.`
@@ -464,8 +460,8 @@ export function updateLocations(container: HTMLElement, isMount: boolean): void 
       return `<a class="db-loc" href="/warehouses/locations/${l.id}" data-lift>
         ${renderTag(icon, tone)}
         <span class="db-loc__txt"><b>${escapeHtml(l.name)}</b><small>${escapeHtml(l.city)}</small></span>
-        <span class="db-loc__fig"><b class="num" data-lu="${l.id}">${formatInt(units)}</b><small>of ${formatInt(l.capacity)}</small></span>
-        <span class="meter db-loc__meter"><span class="meter__fill" data-lf="${l.id}" style="--c:var(--${tone});transform:scaleX(${isMount ? 0 : ratio})"></span></span>
+        <span class="db-loc__fig"><b class="num" data-lu="${l.id}">${formatInt(units)}</b><small>${l.capacity ? 'of '+formatInt(l.capacity) : 'units'}</small></span>
+        <span class="meter db-loc__meter" ${l.capacity ? "" : "hidden"}><span class="meter__fill" data-lf="${l.id}" style="--c:var(--${tone});transform:scaleX(${isMount ? 0 : ratio})"></span></span>
       </a>`;
     })
     .join('');
@@ -591,7 +587,7 @@ export function initDashboardOverview(container: HTMLElement): void {
                 name: 'goal',
                 label: 'Goal (INR)',
                 type: 'number',
-                value: store.settings?.goal ?? 50000,
+                value: store.settings?.goal ?? 0,
                 min: 1000,
                 step: 500,
                 wide: true,
