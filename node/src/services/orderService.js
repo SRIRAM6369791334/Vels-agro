@@ -96,6 +96,7 @@ function trackingEvent(order, h) {
     note: h.note ?? null,
     createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
   };
+  if (h.toStatus === 'CONFIRMED') event.status = 'processing';
   if (order.paymentMethod !== 'ONLINE') return event;
   if (h.toStatus === 'PAYMENT_PENDING' && order.status !== 'PAYMENT_PENDING' &&
       h.note === 'Awaiting online payment confirmation') {

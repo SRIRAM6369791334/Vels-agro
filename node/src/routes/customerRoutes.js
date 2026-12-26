@@ -103,8 +103,11 @@ router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchem
 // current tracking step. Keep the fulfilment state intact for all other clients.
 function mobileOrderView(req, res, order) {
   res.vary('User-Agent');
-  if (!/^Dart\//i.test(req.get('User-Agent') || '') ||
-      order.status !== 'PLACED' || order.paymentMethod !== 'ONLINE' ||
+  if (!/^Dart\//i.test(req.get('User-Agent') || '')) return order;
+  if (order.status === 'CONFIRMED' && order.appStatus === 'processing') {
+    return { ...order, fulfillmentStatus: order.status, status: 'PROCESSING' };
+  }
+  if (order.status !== 'PLACED' || order.paymentMethod !== 'ONLINE' ||
       order.payment?.status !== 'PAID' || order.appStatus !== 'paymentConfirmed') {
     return order;
   }

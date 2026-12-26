@@ -687,6 +687,20 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.equal(trackRes.status, 200);
     assert.equal(trackRes.body.data.status, 'PLACED');
     assert.equal(trackRes.body.data.statusHistory[0].note, 'Order received');
+
+    const confirmed = await api(`/api/v1/admin/orders/${created.id}/transition`, {
+      method: 'PATCH', token: adminToken, body: { status: 'CONFIRMED' },
+    });
+    assert.equal(confirmed.status, 200);
+    const url = `/api/v1/customer/orders/${created.id}`;
+    assert.equal((await api(url, { token })).body.data.status, 'CONFIRMED');
+    const current = (await api(url, flutter)).body.data;
+    for (const view of [current, (await api('/api/v1/customer/orders', flutter)).body.data.items[0]]) {
+      assert.equal(view.status, 'PROCESSING');
+      assert.equal(view.fulfillmentStatus, 'CONFIRMED');
+      assert.equal(view.appStatus, 'processing');
+    }
+    assert.equal(current.statusHistory.at(-1).status, 'processing');
   });
 
   it('places COD order (inter-state IGST), allows admin shipping & delivery, and restores stock/coupon on customer cancel', async () => {

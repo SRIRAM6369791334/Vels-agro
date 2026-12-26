@@ -1877,7 +1877,7 @@ var Ms = (e, t) => As(e, t) - js(e.id, t),
   Hs = () => X.materials.reduce((e, t) => e + t.onHand * t.cost, 0),
   Us = () => Vs() + Hs(),
   Ws = () => X.products.reduce((e, t) => e + As(t) * t.price, 0),
-  Gs = (e) => e.lines.reduce((e, t) => e + t.qty * t.price, 0),
+  Gs = (e) => e._liveGrandTotal ?? e.lines.reduce((e, t) => e + t.qty * t.price, 0),
   Ks = (e) => e.lines.reduce((e, t) => e + t.qty, 0),
   qs = (e) => e.lines.reduce((e, t) => e + t.qty * t.cost, 0),
   Js = (e) => e.status !== `cancelled`;

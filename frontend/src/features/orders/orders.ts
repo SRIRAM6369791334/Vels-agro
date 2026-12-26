@@ -126,6 +126,7 @@ function mapApiOrderToStore(o: ApiOrderItem) {
     _liveCustomer: liveCustomerRegistry.get(custKey),
     _shipAddress: o.shippingAddress,
     _liveGrandTotal: o.totals.grandTotal,
+    _shippingCharge: o.totals.shippingCharge,
     number: o.orderNumber,
     customerId: custKey,
     channel: 'online',
@@ -460,6 +461,7 @@ function at(e: any) {
   <section class="d-sec">
     <h3>Agricultural Items <span class="od-count">${pluralize(findBatchByLotNumber(e), `unit`)}</span></h3>
     <div class="rows">${r}</div>
+    ${e._shippingCharge != null ? `<div class="od-total"><span>Delivery charge</span><b>${formatMoney(e._shippingCharge)}</b></div>` : ''}
     <div class="od-total"><span>Order Total (Inc. GST)</span><b>${formatMoney(getOrderTotal(e))}</b></div>
   </section>
   <div class="od-pay" data-ds="pay">${nt(e)}</div>
