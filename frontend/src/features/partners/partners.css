@@ -1,0 +1,26 @@
+.partner-list small,.partner-line small {display:block;color:var(--muted);margin-top:4px}
+.partner-list td,.partner-form b,.partner-line {overflow-wrap:anywhere;white-space:normal}
+.partner-message {display:grid;justify-items:center;text-align:center;padding:42px 16px;gap:12px;color:var(--muted)}
+.partner-message h3 {color:var(--text);margin:0}
+.partner-form,.partner-fields,.partner-form label {display:grid;gap:16px;min-width:0}
+.partner-form label {gap:7px;font-weight:600}
+.partner-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+.partner-form input {width:100%;min-width:0;color:var(--text);background:var(--surface-2);padding:12px 14px;border:1px solid var(--line);border-radius:14px;font:inherit}
+.partner-form [role=alert] {color:var(--bad);margin:0}
+.partner-form [role=alert]:empty,.partner-form footer:empty {display:none}
+.partner-line {display:flex;justify-content:space-between;align-items:center;gap:10px;border-radius:16px;background:var(--surface-2);padding:14px}
+@media(max-width:760px){
+.partner-fields {grid-template-columns:1fr}
+.partner-list .toolbar,.partner-list .search {width:100%}
+.partner-list .chips {max-width:100%}
+.partner-list :is(table,tbody,tr) {display:block}
+.partner-list thead {display:none}
+.partner-list tr {padding:12px 0;border-bottom:1px solid var(--line)}
+.partner-list .table td {display:flex;justify-content:space-between;flex-wrap:wrap;gap:5px;border:0;padding:6px;text-align:right}
+.partner-list td[data-label]::before {content:attr(data-label);color:var(--muted);margin-right:auto}
+.partner-list td small {width:100%}
+}
+
+@media (min-width: 761px) and (max-width: 1480px) {
+  #tabs:has([href="/partners/dealers"]) .tab {padding-inline:7px;font-size:13px}
+}

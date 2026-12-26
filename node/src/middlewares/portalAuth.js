@@ -4,6 +4,7 @@ import { portalAsyncHandler } from '../utils/portalAsyncHandler.js';
 import { verifyAccessToken } from '../utils/portalJwt.js';
 
 const sessionUserSelect = {
+  partnerProfile: { select: { status: true } },
   id: true,
   email: true,
   phone: true,
@@ -50,7 +51,7 @@ export const portalAuthenticate = portalAsyncHandler(async (req, res, next) => {
     select: sessionUserSelect,
   });
 
-  if (!user) {
+  if (!user || (user.partnerProfile && user.partnerProfile.status !== "ACTIVE")) {
     throw portalUnauthorized('Authenticated user was not found');
   }
 

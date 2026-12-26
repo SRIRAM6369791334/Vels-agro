@@ -27,7 +27,7 @@ export function querySearchIndex(query: string): SearchResult[] {
     { label: 'Orders', meta: 'Sales orders & Kanban board', href: '/orders/board' },
     { label: 'Purchasing', meta: 'Purchase orders, suppliers & raw materials', href: '/purchasing/orders' },
     { label: 'Warehouses', meta: 'Locations, transfers & cycle counts', href: '/warehouses/locations' },
-    { label: 'Dealers', meta: 'Dealer network, registrations, pricing & inventory', href: '/dealers/locations' },
+    { label: 'Partners', meta: 'Dealers, mechanics, approvals, referrals & commissions', href: '/partners/dealers' },
     { label: 'Analytics', meta: 'Reports, revenue & stock velocity', href: '/analytics/overview' },
     { label: 'Customers', meta: 'Mobile app customers', href: '/customers' },
     { label: 'Settings', meta: 'Account, team roles, billing & alerts', href: '/settings/account' },

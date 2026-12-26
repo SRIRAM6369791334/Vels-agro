@@ -1,0 +1,16 @@
+CREATE TABLE partner_rates (
+  partner_type VARCHAR(10) NOT NULL PRIMARY KEY,
+  rate DECIMAL(5,2) NOT NULL,
+  CONSTRAINT chk_partner_rate CHECK (rate BETWEEN 0 AND 100)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+INSERT INTO partner_rates VALUES ('DEALER',3),('MECHANIC',3);
+CREATE TABLE partner_payouts (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  partner_id BIGINT UNSIGNED NOT NULL,
+  amount DECIMAL(14,2) NOT NULL,
+  reference VARCHAR(80) NOT NULL UNIQUE,
+  recorded_by VARCHAR(64) NOT NULL,
+  paid_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  CONSTRAINT fk_partner_payout FOREIGN KEY(partner_id) REFERENCES partner_profiles(id) ON DELETE RESTRICT,
+  CONSTRAINT chk_positive_payout CHECK (amount > 0)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

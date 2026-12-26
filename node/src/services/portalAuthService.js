@@ -18,6 +18,7 @@ const ROLE_LABELS = {
 };
 
 const userSelect = {
+  partnerProfile: { select: { status: true } },
   id: true,
   email: true,
   phone: true,
@@ -112,7 +113,7 @@ export async function login(payload, req) {
   const prisma = getPrisma();
   const user = await findUserByIdentifier(payload, prisma);
 
-  if (!user || !(await comparePassword(payload.password, user.passwordHash))) {
+  if (!user || (user.partnerProfile && user.partnerProfile.status !== "ACTIVE") || !(await comparePassword(payload.password, user.passwordHash))) {
     throw new PortalError(401, 'Invalid email or phone, or password', 'INVALID_CREDENTIALS');
   }
 
@@ -136,7 +137,7 @@ export async function refresh(payload, req) {
     },
   });
 
-  if (!session?.user) {
+  if (!session?.user || (session.user.partnerProfile && session.user.partnerProfile.status !== "ACTIVE")) {
     throw new PortalError(401, 'Refresh token is invalid or expired', 'INVALID_REFRESH_TOKEN');
   }
 

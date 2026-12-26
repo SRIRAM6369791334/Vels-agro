@@ -1,3 +1,4 @@
+import adminPartnerRoutes from './routes/adminPartnerRoutes.js';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
@@ -340,6 +341,7 @@ app.use('/api/v1/admin/products', adminProductRoutes);
 app.use('/api/v1/admin/coupons', adminCouponRoutes);
 app.use('/api/v1/admin/reviews', adminReviewRoutes);
 app.use('/api/v1/admin/returns', adminReturnRoutes);
+app.use('/api/v1/admin/partners', adminPartnerRoutes);
 app.use('/api/v1/admin/customers', adminCustomerRoutes);
 app.use('/api/v1/admin/compatibility', adminCompatibilityRoutes);
 app.use('/api/v1/admin/machine-models', adminMachineModelRoutes);

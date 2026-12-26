@@ -66,13 +66,15 @@ export const ROUTES_CONFIG: Record<string, RouteMeta> = {
       ['counts', 'Counts'],
     ],
   },
-  dealers: {
-    label: 'Dealers',
+  partners: {
+    label: 'Partners',
     icon: 'store',
     subs: [
-      ['locations', 'Dealer Locations'],
-      ['transfers', 'Dealer Transfers'],
-      ['counts', 'Dealer Counts'],
+      ['dealers', 'Dealers'],
+      ['mechanics', 'Mechanics'],
+      ['approvals', 'Approvals'],
+      ['referrals', 'Referrals'],
+      ['commissions', 'Commissions'],
     ],
   },
   promotions: {
@@ -180,6 +182,7 @@ export function parseRoute(input: string): { name: string; params: string[]; sea
     return { name: section, params: rest, search };
   }
 
+  if (section === 'dealers') return { name: 'partners', params: ['dealers'], search };
   if (section === 'farmers') {
     return { name: 'customers', params: ['farmers', ...rest], search };
   }

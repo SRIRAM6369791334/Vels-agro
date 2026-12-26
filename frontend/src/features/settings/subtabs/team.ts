@@ -75,6 +75,21 @@ const CRUD_SCHEMA: CrudGroup[] = [
     ],
   },
   {
+    module: 'partners', label: 'Partners', perms: [
+      { action: 'R', actionLabel: 'read', code: 'partners.read', name: 'read partners' },
+      { action: 'C', actionLabel: 'create', code: 'partners.create', name: 'create partners' },
+      { action: 'U', actionLabel: 'update', code: 'partners.update', name: 'update partners' },
+      { action: 'U', actionLabel: 'approve', code: 'partners.approve', name: 'approve partners' },
+    ],
+  },
+  {
+    module: 'commission', label: 'Commissions', perms: [
+      { action: 'R', actionLabel: 'read', code: 'commission.read', name: 'read commission' },
+      { action: 'U', actionLabel: 'update', code: 'commission.update', name: 'update commission' },
+      { action: 'U', actionLabel: 'approve', code: 'commission.approve', name: 'approve commission' },
+    ],
+  },
+  {
     module: 'customers',
     label: 'Customers & Stockists',
     perms: [

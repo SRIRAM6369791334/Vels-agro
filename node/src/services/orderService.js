@@ -598,7 +598,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
 
       const customer = await tx.customer.findUnique({
         where: { id: BigInt(customerId) },
-        select: { id: true, referrerPartnerId: true },
+        select: { id: true, referrerPartnerId: true, referrer: { select: { partnerType: true } } },
       });
 
       let billingSnapshot = null;
@@ -686,7 +686,7 @@ export async function placeOrder(customerId, input, idempotencyKey = null, prism
         orderNumber,
         customerId: BigInt(customerId),
         referrerPartnerId: customer?.referrerPartnerId ?? null,
-        commissionRate: customer?.referrerPartnerId ? 3.0 : null,
+        commissionRate: customer?.referrerPartnerId ? (await tx.partnerRate.findUniqueOrThrow({ where: { partnerType: customer.referrer.partnerType } })).rate : null,
         paymentMethod: quote.paymentMethod,
         status: initialStatus,
         itemsMrpTotal: quote.itemsMrpTotal,

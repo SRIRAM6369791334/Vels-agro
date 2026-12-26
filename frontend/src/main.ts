@@ -4157,13 +4157,15 @@ var Lu = `modulepreload`,
         [`counts`, `Counts`],
       ],
     },
-    dealers: {
-      label: `Dealers`,
+    partners: {
+      label: `Partners`,
       icon: `store`,
       subs: [
-        [`locations`, `Dealer Locations`],
-        [`transfers`, `Dealer Transfers`],
-        [`counts`, `Dealer Counts`],
+        [`dealers`, `Dealers`],
+        [`mechanics`, `Mechanics`],
+        [`approvals`, `Approvals`],
+        [`referrals`, `Referrals`],
+        [`commissions`, `Commissions`],
       ],
     },
     promotions: {
@@ -4235,7 +4237,7 @@ var Lu = `modulepreload`,
     },
   },
   Hu = Object.keys(Vu),
-  Uu = [`warehouses`, `dealers`, `promotions`, `banners`, `reviews`, `purchasing`, `analytics`, `customers`, `settings`, `help`],
+  Uu = [`warehouses`, `partners`, `promotions`, `banners`, `reviews`, `purchasing`, `analytics`, `customers`, `settings`, `help`],
   Wu = {
     dashboard: () => import(`./features/dashboard/dashboard.ts`),
     categories: () => import(`./features/categories/categories.ts`),
@@ -4243,7 +4245,7 @@ var Lu = `modulepreload`,
     orders: () => import(`./features/orders/orders.ts`),
     purchasing: () => import(`./features/purchasing/purchasing.ts`),
     warehouses: () => import(`./features/warehouses/warehouses.ts`),
-    dealers: () => import(`./features/dealers/dealers.ts`),
+    partners: () => import(`./features/partners/partners.ts`),
     promotions: () => import(`./features/promotions/promotions.ts`),
     banners: () => import(`./features/banners/banners.ts`),
     reviews: () => import(`./features/reviews/reviews.ts`),
@@ -4262,6 +4264,7 @@ function Gu(e) {
   if (t === `shipments`) return { name: `orders`, params: [`shipments`, ...n], search };
   if (t === `offers`) return { name: `promotions`, params: [`coupons`, ...n], search };
   if (t === `customers` && n[1] && [`stockists`, `shoppers`].includes(n[0])) return { name: t, params: n, search };
+  if (t === `dealers`) return { name: `partners`, params: [`dealers`], search };
   if (t === `farmers`) return { name: `customers`, params: [`farmers`, ...n], search };
   if (t === `ratings`) return { name: `reviews`, params: [`products`, ...n], search };
   if (!Hu.includes(t)) return { name: `dashboard`, params: [`overview`], search };

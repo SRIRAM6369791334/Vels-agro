@@ -151,6 +151,9 @@ export function renderFarmersSubtab(container: HTMLElement): void {
       </section>
     </div>`;
   const search = container.querySelector<HTMLInputElement>('#farmer-search-input')!;
+  const customerId = new URLSearchParams(location.search).get('customer');
+  let showLinkedProfile = !!customerId && /^\d+$/.test(customerId);
+  if (showLinkedProfile) search.value = customerId!;
   const table = container.querySelector<HTMLElement>('#farmer-table-container')!;
   const pills = container.querySelector<HTMLElement>('#farmer-filter-pills')!;
   const pages = container.querySelector<HTMLElement>('#farmer-pages')!;
@@ -179,6 +182,11 @@ export function renderFarmersSubtab(container: HTMLElement): void {
       const last = Math.max(1, Math.ceil(total / pageSize));
       if (page > last) { page = last; void load(); return; }
       updateCounts(counts);
+      if (showLinkedProfile) {
+        showLinkedProfile = false;
+        const linked = items.find(item => item.id === customerId);
+        if (linked) profile(linked);
+      }
       download.disabled = !total;
       table.innerHTML = items.length ? `
         <table class="table table--stack directory-table" style="--areas:'t r' 's p'">
