@@ -76,7 +76,7 @@ import { openGstInvoiceModal } from "./invoice-modal";
 import { openCancelOrderModal, openEditLogisticsModal, openReturnReplacementModal, openUpdateStatusModal } from "./order-actions-modal";
 import { renderPaymentsSubtab } from "./subtabs/payments-subtab";
 import { renderShipmentsSubtab } from "./subtabs/shipments-subtab";
-import { listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
+import { getAdminOrderById, listAdminOrders, transitionAdminOrder, updateAdminOrderPayment, ApiOrderItem } from "../../core/api/orderService";
 import "./invoice.css";
 import "./payments-shipments.css";
 
@@ -176,11 +176,7 @@ async function syncOrdersFromApi(): Promise<void> {
           Mt(false);
         }
       }
-      if (pendingDeepLinkOrderId && (I('all') || I('board'))) {
-        const targetId = pendingDeepLinkOrderId;
-        pendingDeepLinkOrderId = null;
-        st(targetId);
-      }
+
     } catch {
       // Retain local reference orders cleanly if offline
     } finally {
@@ -265,7 +261,7 @@ const We = (e) => {
     if (e.id && e.id.startsWith('dlr-')) return `#/dealers`;
     return `#/customers/${e.kind === `stockist` ? `stockists` : `shoppers`}/${e.id}`;
   }
-  return `/customers/stockists`;
+  return `/customers`;
 };
 const R = (e) => ACTIVE_ORDER_STAGES.includes(e.status) && e.shipBy < Date.now();
 const Ge = (t) => `${formatDate(t)}, ${formatTime(t)}`;
@@ -2075,6 +2071,29 @@ function sn(e) {
     renderShipmentsSubtab(P(`shipments`));
   }
 }
+async function openLinkedOrder(target: string) {
+  pendingDeepLinkOrderId = target;
+  await syncOrdersFromApi();
+  if (pendingDeepLinkOrderId !== target) return;
+  if (/^api-[1-9]\d*$/.test(target)) {
+    try {
+      const order = await getAdminOrderById(Number(target.slice(4)));
+      if (pendingDeepLinkOrderId !== target) return;
+      const mapped = mapApiOrderToStore(order);
+      if (mapped.id !== target) throw new Error('Order ID mismatch');
+      store.orders = [mapped, ...store.orders.filter(item => item.id !== target)];
+    } catch {
+      if (pendingDeepLinkOrderId !== target) return;
+      pendingDeepLinkOrderId = null;
+      showToast('Could not load order details. Please try again.', { ico: 'alert' });
+      history.replaceState(null, '', '/orders/' + Re);
+      return;
+    }
+  }
+  pendingDeepLinkOrderId = null;
+  st(target);
+}
+
 function cn(e, t) {
   if (t) {
     if (e === `returns`) {
@@ -2130,8 +2149,9 @@ export const page = {
     if (!(same && n === Re && ze.has(n))) {
       sn(n);
     }
-    if (params[1] && n !== `returns` && !findOrderById(params[1])) {
-      pendingDeepLinkOrderId = params[1];
+    if (params[1] && n !== `returns` && (params[1].startsWith('api-') || !findOrderById(params[1]))) {
+      void openLinkedOrder(params[1]);
+      return;
     } else {
       pendingDeepLinkOrderId = null;
       cn(n, params[1]);

@@ -88,6 +88,26 @@ export function serializeInvoice(inv) {
   };
 }
 
+// Keep database transitions intact while separating receipt from capture on the customer timeline.
+function trackingEvent(order, h) {
+  const event = {
+    fromStatus: h.fromStatus ?? null,
+    toStatus: h.toStatus,
+    note: h.note ?? null,
+    createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
+  };
+  if (order.paymentMethod !== 'ONLINE') return event;
+  if (h.toStatus === 'PAYMENT_PENDING' && order.status !== 'PAYMENT_PENDING' &&
+      h.note === 'Awaiting online payment confirmation') {
+    event.note = 'Order received';
+  }
+  if (h.fromStatus === 'PAYMENT_PENDING' && h.toStatus === 'PLACED') {
+    event.status = 'paymentConfirmed';
+    event.note = 'Payment confirmed';
+  }
+  return event;
+}
+
 export function serializeOrder(order, { includeHistory = false, includeInvoices = true } = {}) {
   const latestPayment = Array.isArray(order.payments) && order.payments.length > 0
     ? order.payments.find((p) => p.status === 'PAID') ||
@@ -201,11 +221,8 @@ export function serializeOrder(order, { includeHistory = false, includeInvoices 
       Array.isArray(order.statusHistory) && {
         statusHistory: order.statusHistory.map((h) => ({
           id: Number(h.id),
-          fromStatus: h.fromStatus ?? null,
-          toStatus: h.toStatus,
-          note: h.note ?? null,
+          ...trackingEvent(order, h),
           changedByType: h.changedByType ?? null,
-          createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
         })),
       }),
     notes: order.notes ?? null,
@@ -1403,12 +1420,7 @@ export async function trackPublicOrder(orderNumber, contact, prisma = getPrisma(
       pincode: order.shipPincode,
     },
     itemCount: Array.isArray(order.items) ? order.items.reduce((s, it) => s + Number(it.quantity || 0), 0) : 0,
-    statusHistory: (order.statusHistory || []).map((h) => ({
-      fromStatus: h.fromStatus ?? null,
-      toStatus: h.toStatus,
-      note: h.note ?? null,
-      createdAt: h.createdAt ? new Date(h.createdAt).toISOString() : null,
-    })),
+    statusHistory: (order.statusHistory || []).map(h => trackingEvent(order, h)),
   };
 }
 

@@ -94,6 +94,8 @@ function hydrateOrder(o) {
     invoices: invoicesTable
       .filter((inv) => inv.orderId === o.id)
       .map((inv) => ({ ...inv, items: invoiceItemsTable.filter((ii) => ii.invoiceId === inv.id) })),
+    shipments: [],
+    returnRequests: [],
     statusHistory: orderHistoryTable.filter((h) => h.orderId === o.id),
   };
 }
@@ -590,6 +592,9 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     const created = orderRes.body.data.order;
     const razorpay = orderRes.body.data.razorpay;
     assert.equal(created.status, 'PAYMENT_PENDING');
+    assert.equal(created.appStatus, 'placed');
+    assert.equal(created.timeline[1].done, false);
+    assert.equal(created.statusHistory[0].note, 'Awaiting online payment confirmation');
     assert.equal(productsTable[0].stockQty, 8);
     assert.equal(cartItemsTable.length, 0);
     assert.equal(razorpay.amountPaise, 116000);
@@ -644,6 +649,17 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.equal(alerts.filter(a => a.title === 'Payment received').length, 1);
     assert.equal(okPay.body.data.status, 'PLACED');
     assert.equal(okPay.body.data.payment.status, 'PAID');
+    const detail = await api(`/api/v1/customer/orders/${created.id}`, { token });
+    const paid = detail.body.data;
+    assert.equal(paid.status, 'PLACED');
+    assert.equal(paid.appStatus, 'paymentConfirmed');
+    assert.equal(paid.timeline[1].current, true);
+    assert.equal(paid.timeline[1].at, paid.payment.paidAt);
+    assert.equal(paid.timeline[2].done, false);
+    assert.equal(paid.statusHistory[0].note, 'Order received');
+    assert.equal(paid.statusHistory[1].status, 'paymentConfirmed');
+    assert.equal(paid.statusHistory[1].toStatus, 'PLACED');
+    assert.equal(orderHistoryTable[0].note, 'Awaiting online payment confirmation');
     assert.ok(okPay.body.data.invoice.cgstAmount > 0);
     assert.equal(okPay.body.data.invoice.igstAmount, 0);
 
@@ -657,6 +673,7 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     const trackRes = await api(`/api/v1/orders/track?orderNumber=${created.orderNumber}&contact=9800000055`);
     assert.equal(trackRes.status, 200);
     assert.equal(trackRes.body.data.status, 'PLACED');
+    assert.equal(trackRes.body.data.statusHistory[0].note, 'Order received');
   });
 
   it('places COD order (inter-state IGST), allows admin shipping & delivery, and restores stock/coupon on customer cancel', async () => {

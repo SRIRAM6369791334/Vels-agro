@@ -1,3 +1,4 @@
+import { sectionPath } from './sectionPath';
 import { gsap, motionDuration } from './motion';
 import { FeaturePage } from '../types/common';
 import { domQuery, queryOne, domQueryAll, escapeHtml } from '../utils/dom';
@@ -107,8 +108,6 @@ export const ROUTES_CONFIG: Record<string, RouteMeta> = {
     icon: 'users',
     subs: [
       ['farmers', 'Customers'],
-      ['stockists', 'Stockists'],
-      ['shoppers', 'Shoppers'],
     ],
   },
   settings: {
@@ -175,6 +174,10 @@ export function parseRoute(input: string): { name: string; params: string[]; sea
 
   if (section === 'offers') {
     return { name: 'promotions', params: ['coupons', ...rest], search };
+  }
+
+  if (section === 'customers' && rest[1] && ['stockists', 'shoppers'].includes(rest[0])) {
+    return { name: section, params: rest, search };
   }
 
   if (section === 'farmers') {
@@ -250,7 +253,7 @@ export function renderSubtabs(routeName: string, activeSub: string, animate = fa
     tabsTrack.innerHTML = `<span class="tabs__pill" aria-hidden="true"></span>${meta.subs
       .map(
         ([sub, label], idx) =>
-          `<a class="tab" href="/${routeName}/${sub}" data-sub="${sub}">${
+          `<a class="tab" href="${sectionPath(routeName, sub)}" data-sub="${sub}">${
             idx === 0 ? `<span class="tab__sec">${escapeHtml(meta.label)}</span>` : ''
           }<span>${escapeHtml(label)}</span></a>`
       )
@@ -343,7 +346,7 @@ export async function executeRouteTransition(skipAnimation = false): Promise<voi
   }
 
   const { name, params, search } = parseRoute(raw);
-  const canonicalPath = name === 'login' ? '/login' : `/${name}/${params.map(encodeURIComponent).join('/')}${search}`;
+  const canonicalPath = name === 'login' ? '/login' : sectionPath(name, ...params) + search;
 
   if (`${location.pathname}${location.search || ''}` !== canonicalPath || location.hash) {
     history.replaceState(null, '', canonicalPath);

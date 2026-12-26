@@ -56,4 +56,35 @@ router.get('/', authenticate, requirePermission('customers.read'), validate(quer
     return sendError(res, 500, 'Could not load customers.');
   }
 });
+const customerId = z.object({
+  id: z.string().regex(/^[1-9]\d{0,19}$/).refine(id => id.length < 20 || id <= '18446744073709551615'),
+});
+
+router.get('/:id/orders', authenticate, requirePermission('customers.read'), requirePermission('orders.read'),
+  validate(customerId, 'params'), validate(query.pick({ page: true, limit: true }), 'query'), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const { page, limit } = req.valid.query;
+      const customer = await getPrisma().customer.findFirst({
+        where: { id: BigInt(req.valid.params.id), deletedAt: null },
+        select: {
+          _count: { select: { orders: true } },
+          orders: {
+            orderBy: [{ placedAt: 'desc' }, { id: 'desc' }],
+            skip: (page - 1) * limit, take: limit,
+            select: {
+              id: true, orderNumber: true, placedAt: true, status: true, paymentMethod: true, grandTotal: true,
+              items: { orderBy: { id: 'asc' }, select: { productName: true, quantity: true } },
+            },
+          },
+        },
+      });
+      if (!customer) return sendError(res, 404, 'Customer not found.');
+      return sendSuccess(res, 200, 'Order history loaded.', { orders: customer.orders.map(order => ({ ...order, id: String(order.id) })), total: customer._count.orders });
+    } catch (error) {
+      console.error('Customer order history failed', error.code);
+      return sendError(res, 500, 'Could not load order history.');
+    }
+  });
+
 export default router;

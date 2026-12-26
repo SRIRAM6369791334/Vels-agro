@@ -1,3 +1,4 @@
+import { sectionPath } from './core/sectionPath';
 import { initStore } from './core/store';
 import { INITIAL_AGRO_PRODUCTS } from './features/products/agro-products-data';
 import { INITIAL_AGRO_ORDERS, AGRO_FARMER_CUSTOMERS } from './features/orders/agro-orders-data';
@@ -4205,8 +4206,6 @@ var Lu = `modulepreload`,
       icon: `users`,
       subs: [
         [`farmers`, `Customers`],
-        [`stockists`, `Stockists`],
-        [`shoppers`, `Shoppers`],
       ],
     },
     settings: {
@@ -4262,6 +4261,7 @@ function Gu(e) {
   if (t === `payments`) return { name: `orders`, params: [`payments`, ...n], search };
   if (t === `shipments`) return { name: `orders`, params: [`shipments`, ...n], search };
   if (t === `offers`) return { name: `promotions`, params: [`coupons`, ...n], search };
+  if (t === `customers` && n[1] && [`stockists`, `shoppers`].includes(n[0])) return { name: t, params: n, search };
   if (t === `farmers`) return { name: `customers`, params: [`farmers`, ...n], search };
   if (t === `ratings`) return { name: `reviews`, params: [`products`, ...n], search };
   if (!Hu.includes(t)) return { name: `dashboard`, params: [`overview`], search };
@@ -4369,7 +4369,7 @@ function nd(e, t, n) {
   if (!r) return;
   if (td !== e || !io(`.tabs__pill`, ed)) {
     td = e;
-    ed.innerHTML = `<span class="tabs__pill" aria-hidden="true"></span>${r.subs.map(([t, n], i) => `<a class="tab" href="/${e}/${t}" data-sub="${t}">${i === 0 ? `<span class="tab__sec">${q(r.label)}</span>` : ``}<span>${q(n)}</span></a>`).join(``)}`;
+    ed.innerHTML = `<span class="tabs__pill" aria-hidden="true"></span>${r.subs.map(([t, n], i) => `<a class="tab" href="${sectionPath(e, t)}" data-sub="${t}">${i === 0 ? `<span class="tab__sec">${q(r.label)}</span>` : ``}<span>${q(n)}</span></a>`).join(``)}`;
     if (n) co(K(`.tab`, ed), { y: -8, stagger: 0.05 });
   }
   K(`.tab`, ed).forEach((e) =>
@@ -4417,7 +4417,7 @@ async function sd(e = !1) {
     raw = `/dashboard/overview`;
   }
   let { name: n, params: r, search } = Gu(raw);
-  let canonicalPath = n === `login` ? `/login` : `/${n}/${r.map(encodeURIComponent).join(`/`)}${search}`;
+  let canonicalPath = n === `login` ? `/login` : sectionPath(n, ...r) + search;
   if (`${location.pathname}${location.search || ''}` !== canonicalPath || location.hash) {
     history.replaceState(null, ``, canonicalPath);
   }
@@ -4564,7 +4564,7 @@ function md(e) {
           group: `Pages`,
           label: e.full,
           meta: `Go to page`,
-          href: `/${e.r}/${e.sub}`,
+          href: sectionPath(e.r, e.sub),
           lead: `<span class="lead">${Tc(Vu[e.r].icon)}</span>`,
         }),
       ),
@@ -4878,7 +4878,7 @@ function Sd(e) {
     { label: `Move stock`, icon: `swap`, onSelect: () => { navigateTo(`#/warehouses/transfers`); yu({}, e); } },
     { label: `Schedule a count`, icon: `clipCheck`, onSelect: () => { navigateTo(`#/warehouses/counts`); Cu(e); } },
     `-`,
-    { label: `Customer`, icon: `userPlus`, onSelect: () => { navigateTo(`#/customers/stockists`); Du(e); } },
+    { label: `Customer`, icon: `userPlus`, onSelect: () => { navigateTo(`#/customers`); Du(e); } },
     { label: `Invite teammate`, icon: `users`, onSelect: () => { navigateTo(`#/settings/team`); Ou(e); } },
     `-`,
     {
@@ -4911,7 +4911,7 @@ function Sd(e) {
           icon: Vu[e].icon,
           checked: Gu(location.pathname).name === e ? !0 : void 0,
           onSelect: () => {
-            navigateTo(`/${e}/${Vu[e].subs[0][0]}`);
+            navigateTo(sectionPath(e, Vu[e].subs[0][0]));
           },
         })),
         { align: `end` },
@@ -5114,7 +5114,7 @@ var Fd = 0,
   }
   let n = e.key.toLowerCase();
   if (Fd && Date.now() - Fd < 1200 && Id[n]) {
-    ((navigateTo(`/${Id[n]}/${Vu[Id[n]].subs[0][0]}`)), (Fd = 0));
+    ((navigateTo(sectionPath(Id[n], Vu[Id[n]].subs[0][0]))), (Fd = 0));
     return;
   }
   ((Fd = 0),

@@ -29,7 +29,7 @@ export function querySearchIndex(query: string): SearchResult[] {
     { label: 'Warehouses', meta: 'Locations, transfers & cycle counts', href: '/warehouses/locations' },
     { label: 'Dealers', meta: 'Dealer network, registrations, pricing & inventory', href: '/dealers/locations' },
     { label: 'Analytics', meta: 'Reports, revenue & stock velocity', href: '/analytics/overview' },
-    { label: 'Customers', meta: 'Stockists, retail shoppers & RFM ledger', href: '/customers/stockists' },
+    { label: 'Customers', meta: 'Mobile app customers', href: '/customers' },
     { label: 'Settings', meta: 'Account, team roles, billing & alerts', href: '/settings/account' },
     { label: 'Help center', meta: 'Knowledge base, shortcuts & tickets', href: '/help/center' },
   ];

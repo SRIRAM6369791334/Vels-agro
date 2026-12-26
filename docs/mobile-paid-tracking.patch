@@ -1,0 +1,37 @@
+--- a/lib/api/domain_service/api_mappers.dart
++++ b/lib/api/domain_service/api_mappers.dart
+@@ -302,7 +302,11 @@
+     ];
+     final double items = m.subtotal > 0 ? m.subtotal : lines.fold(0, (s, l) => s + l.total);
+     final double mrp = m.mrpTotal > 0 ? m.mrpTotal : lines.fold(0, (s, l) => s + l.product.mrp * l.qty);
+-    final OrderStatus status = orderStatus(m.status);
++    final bool paidOnline = m.paymentMethod.toUpperCase() != 'COD' &&
++        paymentStatus(m.paymentStatus) == PaymentStatus.success;
++    final OrderStatus status = paidOnline && m.status.toUpperCase() == 'PLACED'
++        ? OrderStatus.paymentConfirmed
++        : orderStatus(m.status);
+     final DateTime placed = m.placedAt ?? DateTime.now();
+     final Address delivery = m.shippingAddress != null
+         ? address(m.shippingAddress!)
+@@ -311,13 +315,20 @@
+ 
+     final List<TrackingEvent> events = [
+       for (final h in m.history)
+-        TrackingEvent(status: orderStatus(h.status), time: h.at ?? placed, note: h.note),
++        TrackingEvent(
++          status: orderStatus(h.status),
++          time: h.at ?? placed,
++          note: paidOnline && h.note == 'Awaiting online payment confirmation' ? 'Order received' : h.note,
++        ),
+     ];
+     if (events.isEmpty) {
+       events.add(TrackingEvent(status: OrderStatus.placed, time: placed, note: 'Order received'));
+       if (status != OrderStatus.placed) {
+         events.add(TrackingEvent(status: status, time: placed));
+       }
++    }
++    if (paidOnline && m.paidAt != null && !events.any((e) => e.status == OrderStatus.paymentConfirmed)) {
++      events.add(TrackingEvent(status: OrderStatus.paymentConfirmed, time: m.paidAt!));
+     }
+     events.sort((a, b) => a.time.compareTo(b.time));
+ 

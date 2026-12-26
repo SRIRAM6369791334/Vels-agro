@@ -177,7 +177,7 @@ export function renderSalesSubtab(): string {
       <div class="an-heat__key"><span>Fewer</span><i></i><span>More</span></div>
     </section>
     <section class="card" aria-labelledby="sa-st-t">
-      <header class="card__head"><div><h2 class="card__title" id="sa-st-t">Top stockists</h2><p class="card__sub">Wholesale accounts by revenue</p></div><div class="card__tools"><a class="btn btn--ghost btn--sm" href="/customers/stockists">${renderIcon('users')}All</a></div></header>
+      <header class="card__head"><div><h2 class="card__title" id="sa-st-t">Top stockists</h2><p class="card__sub">Wholesale accounts by revenue</p></div><div class="card__tools"><a class="btn btn--ghost btn--sm" href="/customers">${renderIcon('users')}All</a></div></header>
       <div class="rows" data-k="sa-stockists"></div>
     </section>
   </div>`;

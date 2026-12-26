@@ -52,8 +52,11 @@ export function computeAppStatus(order) {
     case 'CONFIRMED':
     case 'PLACED':
       if (shipment && PACKED_SHIPMENT.includes(shipment.status)) return 'packed';
-      if (order.status === 'PLACED') return 'placed';
-      // Online orders become CONFIRMED when the payment is verified; COD orders when admin confirms.
+      // Capture moves online orders to PLACED. Admin confirmation is separate.
+      if (order.status === 'PLACED') {
+        return order.paymentMethod === 'ONLINE' && order.payments?.some(p => p.status === 'PAID')
+          ? 'paymentConfirmed' : 'placed';
+      }
       return order.paymentMethod === 'COD' ? 'processing' : 'paymentConfirmed';
     case 'PAYMENT_PENDING':
     default:
