@@ -99,6 +99,18 @@ router.get('/coupons', resolveCustomerOrGuest({ allowAnonymous: true }), listPub
 // Checkout, Orders, Payments & Invoices (API-C038 to C047)
 router.post('/checkout/quote', signedIn, validate(orderSchema.checkoutQuoteSchema), async (req, res) =>
   ok(res, await orderService.getCheckoutQuote(req.customer.id, body(req))));
+// Installed Flutter clients read status instead of appStatus to highlight the
+// current tracking step. Keep the fulfilment state intact for all other clients.
+function mobileOrderView(req, res, order) {
+  res.vary('User-Agent');
+  if (!/^Dart\//i.test(req.get('User-Agent') || '') ||
+      order.status !== 'PLACED' || order.paymentMethod !== 'ONLINE' ||
+      order.payment?.status !== 'PAID' || order.appStatus !== 'paymentConfirmed') {
+    return order;
+  }
+  return { ...order, fulfillmentStatus: order.status, status: 'PAYMENT_CONFIRMED' };
+}
+
 router.post('/orders', signedIn, checkoutOrderLimiter, validate(orderSchema.placeOrderSchema), async (req, res) =>
   ok(res, await orderService.placeOrder(req.customer.id, body(req), req.get('Idempotency-Key')), 201));
 router.post('/orders/:id/payment', signedIn, checkoutOrderLimiter, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
@@ -108,12 +120,14 @@ router.post(
   signedIn,
   validate(orderSchema.orderIdParamSchema, 'params'),
   validate(orderSchema.verifyPaymentSchema),
-  async (req, res) => ok(res, await orderService.verifyOrderPayment(req.customer.id, id(req), body(req)))
+  async (req, res) => ok(res, mobileOrderView(req, res, await orderService.verifyOrderPayment(req.customer.id, id(req), body(req))))
 );
-router.get('/orders', signedIn, validate(orderSchema.customerOrdersQuerySchema, 'query'), async (req, res) =>
-  ok(res, await orderService.listCustomerOrders(req.customer.id, req.valid.query)));
+router.get('/orders', signedIn, validate(orderSchema.customerOrdersQuerySchema, 'query'), async (req, res) => {
+  const page = await orderService.listCustomerOrders(req.customer.id, req.valid.query);
+  return ok(res, { ...page, items: page.items.map(order => mobileOrderView(req, res, order)) });
+});
 router.get('/orders/:id', signedIn, validate(orderSchema.orderIdParamSchema, 'params'), async (req, res) =>
-  ok(res, await orderService.getCustomerOrderDetail(req.customer.id, id(req))));
+  ok(res, mobileOrderView(req, res, await orderService.getCustomerOrderDetail(req.customer.id, id(req)))));
 router.post(
   '/orders/:id/cancel',
   signedIn,

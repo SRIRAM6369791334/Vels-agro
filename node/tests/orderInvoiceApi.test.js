@@ -592,6 +592,10 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     const created = orderRes.body.data.order;
     const razorpay = orderRes.body.data.razorpay;
     assert.equal(created.status, 'PAYMENT_PENDING');
+    const mobilePending = await api(`/api/v1/customer/orders/${created.id}`, {
+      token, headers: { 'User-Agent': 'Dart/3.7 (dart:io)' },
+    });
+    assert.equal(mobilePending.body.data.status, 'PAYMENT_PENDING');
     assert.equal(created.appStatus, 'placed');
     assert.equal(created.timeline[1].done, false);
     assert.equal(created.statusHistory[0].note, 'Awaiting online payment confirmation');
@@ -653,6 +657,15 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     const paid = detail.body.data;
     assert.equal(paid.status, 'PLACED');
     assert.equal(paid.appStatus, 'paymentConfirmed');
+    const flutter = { token, headers: { 'User-Agent': 'Dart/3.7 (dart:io)' } };
+    const mobileDetail = await api(`/api/v1/customer/orders/${created.id}`, flutter);
+    const mobileList = await api('/api/v1/customer/orders', flutter);
+    for (const view of [mobileDetail.body.data, mobileList.body.data.items[0]]) {
+      assert.equal(view.status, 'PAYMENT_CONFIRMED');
+      assert.equal(view.fulfillmentStatus, 'PLACED');
+      assert.equal(view.payment.status, 'PAID');
+    }
+    assert.equal(ordersTable[0].status, 'PLACED');
     assert.equal(paid.timeline[1].current, true);
     assert.equal(paid.timeline[1].at, paid.payment.paidAt);
     assert.equal(paid.timeline[2].done, false);
@@ -690,6 +703,10 @@ describe('Checkout, Orders, Razorpay/COD Payments & GST Invoices APIs', () => {
     assert.ok(alerts.some(a => a.title === 'Order placed'));
     const codOrder = codRes.body.data.order;
     assert.equal(codOrder.status, 'PLACED');
+    const mobileCod = await api(`/api/v1/customer/orders/${codOrder.id}`, {
+      token, headers: { 'User-Agent': 'Dart/3.7 (dart:io)' },
+    });
+    assert.equal(mobileCod.body.data.status, 'PLACED');
     assert.equal(codOrder.totals.shippingCharge, 0);
     assert.ok(codOrder.invoice.igstAmount > 0);
     assert.equal(codOrder.invoice.cgstAmount, 0);
